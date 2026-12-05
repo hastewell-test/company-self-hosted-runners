@@ -3,25 +3,28 @@ name: End-to-end Linux host
 on:
   workflow_dispatch:
     inputs:
-      minutes:
-        description: How long the host runs before it is stopped.
-        default: "60"
+      phases:
+        description: >-
+          Phases in order, separated by spaces. btrfs, xfs or none starts a new host with new storage and allows only
+          that storage (none allows neither btrfs nor XFS); restart starts the host again with its storage and every
+          file system allowed.
+        default: btrfs
+      signal-issue:
+        description: The issue whose new comment "next" ends the current phase.
+        required: true
+      phase-timeout-minutes:
+        description: How long a phase waits for its signal at most.
+        default: "40"
       settings:
         description: Lines added to host/.env, without secrets.
+        default: ""
+      restart-settings:
+        description: Lines that replace or add settings in host/.env before each restart, without secrets.
         default: ""
       lift-user-namespace-limit:
         description: Whether the machine's limit on user namespaces is lifted before the host starts.
         type: boolean
         default: true
-      storage-kind:
-        description: The storage the machine allows at the first start (btrfs, xfs or none for no copy-on-write).
-        default: btrfs
-      restart-minutes:
-        description: When above 0, the host is stopped after the first period and started again with every file system allowed, then runs this long.
-        default: "0"
-      restart-settings:
-        description: Lines that replace or add settings in host/.env before the second start, without secrets.
-        default: ""
 
 jobs:
   host:
@@ -29,6 +32,7 @@ jobs:
     timeout-minutes: 360
     permissions:
       contents: read
+      issues: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -44,28 +48,6 @@ jobs:
         if: inputs.lift-user-namespace-limit
         run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: Block file systems for the first start
-        env:
-          STORAGE_KIND: ${{ inputs.storage-kind }}
-        run: |
-          case $STORAGE_KIND in
-            btrfs) blocked="" ;;
-            xfs) blocked="btrfs" ;;
-            none) blocked="btrfs xfs" ;;
-            *) echo "unknown storage kind $STORAGE_KIND"; exit 1 ;;
-          esac
-          for module in $blocked; do
-            if grep -q "/$module.ko" "/lib/modules/$(uname -r)/modules.builtin"; then
-              echo "$module is built into the kernel and cannot be blocked"; exit 1
-            fi
-            echo "install $module /bin/false" | sudo tee "/etc/modprobe.d/e2e-block-$module.conf"
-            sudo modprobe -r "$module" || true
-            if [ -d "/sys/module/$module" ]; then
-              echo "$module is still loaded"; exit 1
-            fi
-          done
-          lsmod | grep -E '^(btrfs|xfs) ' || echo "neither btrfs nor xfs is loaded"
-
       - name: Write the host settings
         env:
           APP_PRIVATE_KEY: ${{ secrets.TEST_RUNNERS_APP_PRIVATE_KEY }}
@@ -77,55 +59,105 @@ jobs:
             printf '%s\n' "$SETTINGS"
           } > host/.env
 
-      - name: Run the host
+      - name: Run the phases
         working-directory: host
         env:
-          MINUTES: ${{ inputs.minutes }}
+          GH_TOKEN: ${{ github.token }}
+          PHASES: ${{ inputs.phases }}
+          SIGNAL_ISSUE: ${{ inputs.signal-issue }}
+          PHASE_TIMEOUT_MINUTES: ${{ inputs.phase-timeout-minutes }}
+          RESTART_SETTINGS: ${{ inputs.restart-settings }}
         run: |
-          docker compose up --detach --wait --wait-timeout 1200
-          docker compose ps
-          docker compose exec --no-TTY host sh -c 'grep " /storage " /proc/mounts || echo "storage is no mount"; ls -A /storage'
-          end=$(( $(date +%s) + MINUTES * 60 ))
-          while (( $(date +%s) < end )); do
-            sleep 30
-            if (( $(date +%s) % 300 < 30 )); then df -h / | tail -n +2; fi
-          done
+          allow_only() {
+            local blocked module
+            case $1 in
+              btrfs) blocked="xfs" ;;
+              xfs) blocked="btrfs" ;;
+              none) blocked="btrfs xfs" ;;
+              all) blocked="" ;;
+              *) echo "unknown phase $1"; exit 1 ;;
+            esac
+            sudo rm -f /etc/modprobe.d/e2e-block-*.conf
+            for module in $blocked; do
+              if grep -q "/$module.ko" "/lib/modules/$(uname -r)/modules.builtin"; then
+                echo "$module is built into the kernel and cannot be blocked"; exit 1
+              fi
+              echo "install $module /bin/false" | sudo tee "/etc/modprobe.d/e2e-block-$module.conf"
+              sudo modprobe -r "$module" || true
+              if [ -d "/sys/module/$module" ]; then
+                echo "$module is still loaded"; exit 1
+              fi
+            done
+            lsmod | grep -E '^(btrfs|xfs) ' || echo "neither btrfs nor xfs is loaded"
+          }
 
-      - name: Start the host again with every file system allowed
-        if: inputs.restart-minutes != '0'
-        working-directory: host
-        env:
-          MINUTES: ${{ inputs.restart-minutes }}
-          SETTINGS: ${{ inputs.restart-settings }}
-        run: |
-          docker compose logs --timestamps host > ../first-start-host.log || true
-          docker compose exec --no-TTY host su rootless -c \
-            "docker compose --project-directory /inner-docker-services logs --timestamps" > ../first-start-inner.log || true
-          docker compose down --timeout 120
-          sudo rm -f /etc/modprobe.d/e2e-block-*.conf
-          while IFS= read -r line; do
-            if [ -n "$line" ]; then
-              sed -i "/^${line%%=*}=/d" .env
-              printf '%s\n' "$line" >> .env
+          apply_restart_settings() {
+            local line
+            while IFS= read -r line; do
+              if [ -n "$line" ]; then
+                sed -i "/^${line%%=*}=/d" .env
+                printf '%s\n' "$line" >> .env
+              fi
+            done <<< "$RESTART_SETTINGS"
+          }
+
+          wait_for_signal() {
+            local since=$1 comments end=$(( $(date +%s) + PHASE_TIMEOUT_MINUTES * 60 )) next_df=0
+            while (( $(date +%s) < end )); do
+              comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$SIGNAL_ISSUE/comments?since=$since&per_page=100" \
+                --jq '.[].body') || comments=""
+              if grep -qx next <<< "$comments"; then
+                echo "signal received"; return
+              fi
+              if (( $(date +%s) >= next_df )); then
+                df -h / | tail -n +2; next_df=$(( $(date +%s) + 300 ))
+              fi
+              sleep 15
+            done
+            echo "no signal within $PHASE_TIMEOUT_MINUTES minutes"
+          }
+
+          save_logs() {
+            docker compose logs --timestamps host > "../phase-$1-host.log" 2>&1 || true
+            docker compose exec --no-TTY host su rootless -c \
+              "docker compose --project-directory /inner-docker-services logs --timestamps" \
+              > "../phase-$1-inner.log" 2>&1 || true
+          }
+
+          number=0
+          for phase in $PHASES; do
+            number=$(( number + 1 ))
+            echo "::group::Phase $number: $phase"
+            if [ "$phase" = restart ]; then
+              docker compose down --timeout 120
+              allow_only all
+              apply_restart_settings
+            else
+              docker compose down --volumes --timeout 120
+              allow_only "$phase"
             fi
-          done <<< "$SETTINGS"
-          docker compose up --detach --wait --wait-timeout 1200
-          docker compose ps
-          docker compose exec --no-TTY host sh -c 'grep " /storage " /proc/mounts || echo "storage is no mount"; ls -A /storage'
-          end=$(( $(date +%s) + MINUTES * 60 ))
-          while (( $(date +%s) < end )); do
-            sleep 30
-            if (( $(date +%s) % 300 < 30 )); then df -h / | tail -n +2; fi
+            started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            docker compose up --detach --wait --wait-timeout 1200
+            docker compose ps
+            docker compose exec --no-TTY host sh -c 'grep " /storage " /proc/mounts || echo "storage is no mount"; ls -A /storage'
+            echo "phase $number ($phase) is up at $(date -u +%H:%M:%SZ)"
+            echo "::endgroup::"
+            wait_for_signal "$started"
+            save_logs "$number"
           done
 
       - name: Show the logs
         if: always()
         working-directory: host
         run: |
-          cat ../first-start-host.log ../first-start-inner.log 2> /dev/null || true
+          for log in ../phase-*.log; do
+            if [ -f "$log" ]; then echo "::group::$log"; cat "$log"; echo "::endgroup::"; fi
+          done
+          echo "::group::current host"
           docker compose logs --timestamps || true
           docker compose exec --no-TTY host su rootless -c \
             "docker compose --project-directory /inner-docker-services logs --timestamps" || true
+          echo "::endgroup::"
 
       - name: Stop the host
         if: always()
