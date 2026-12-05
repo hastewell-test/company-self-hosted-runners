@@ -6,15 +6,16 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     steps:
+      - run: ls -l /dev/loop* | head -20; losetup -a | head; lsmod | grep -E '^(btrfs|xfs|loop) ' || true; uname -r
       - run: |
-          since=$(date +%s)
-          docker run --privileged -d --name inner docker:29.10.1-dind
-          until docker exec inner docker info > /dev/null 2>&1; do sleep 1; done
-          docker exec inner docker pull -q alpine:3.22 > /dev/null
-          docker exec inner docker pull -q busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec > /dev/null
-          sleep 5
-          echo "== events since script start"
-          docker exec inner timeout 3 docker events --since "$since" --filter type=image --filter event=pull --format '{{.Time}} {{.Actor.ID}}' || true
-          echo "== ids"
-          docker exec inner docker image inspect --format '{{.Id}}' alpine:3.22 busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
-          docker exec inner sh -c 'ctr --address /var/run/docker/containerd/containerd.sock -n moby images ls' | cut -c1-200
+          docker volume create e2e-storage > /dev/null
+          docker run --privileged --rm -v e2e-storage:/storage alpine:3.22 sh -c '
+            apk add --no-cache --quiet btrfs-progs xfsprogs
+            ls -l /dev/loop* | head -20
+            truncate -s 2G /storage/f.btrfs && mkfs.btrfs -q /storage/f.btrfs && mkdir -p /mnt/b
+            mount -o loop,discard,user_subvol_rm_allowed /storage/f.btrfs /mnt/b; echo "btrfs mount rc=$?"
+            truncate -s 2G /storage/f.xfs && mkfs.xfs -q -m reflink=1 /storage/f.xfs && mkdir -p /mnt/x
+            mount -o loop,discard /storage/f.xfs /mnt/x; echo "xfs mount rc=$?"
+            grep /mnt /proc/mounts
+            ls -l /dev/loop* | head -20'
+          lsmod | grep -E '^(btrfs|xfs|loop) ' || true; losetup -a | head
