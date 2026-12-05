@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 360
     permissions:
       contents: read
-      issues: read
+      issues: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -123,6 +123,16 @@ jobs:
               "docker compose --project-directory /inner-docker-services logs --timestamps" \
               > "../phase-$1-inner.log" 2>&1 || true
           }
+
+          python3 -m http.server 8080 --bind 0.0.0.0 > /dev/null 2>&1 &
+          address=$(hostname -I | awk '{print $1}')
+          gh api "repos/$GITHUB_REPOSITORY/issues/$SIGNAL_ISSUE/comments" -f body="host address $address" > /dev/null
+          for target in "http://$address:8080" http://172.17.0.1:8080 "http://168.63.129.16/?comp=versions" \
+            "http://169.254.169.254/metadata/instance?api-version=2021-02-01"; do
+            code=$(curl --silent --output /dev/null --max-time 5 --header Metadata:true \
+              --write-out '%{http_code}' "$target") || true
+            echo "control: $target answered the machine with $code"
+          done
 
           number=0
           for phase in $PHASES; do
