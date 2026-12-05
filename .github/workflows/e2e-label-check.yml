@@ -6,19 +6,15 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     steps:
-      - run: docker run --privileged -d --name inner docker:29.10.1-dind && sleep 15
-      - run: docker exec -d inner sh -c 'docker events --filter type=image --format "{{.Time}} {{.Action}} {{.Actor.ID}} {{json .Actor.Attributes}}" > /tmp/events.log'
-      - run: docker exec inner apk add --no-cache --quiet nodejs npm
       - run: |
-          docker exec inner sh -c '
-            docker pull -q alpine:3.22 > /dev/null
-            printf "FROM alpine:3.22\nRUN touch /x\n" | docker buildx build -q --load -t built-base - > /dev/null
-            mkdir -p /work && cd /work &&
-            echo "{\"image\": \"mcr.microsoft.com/devcontainers/base:ubuntu\"}" |
-            npx --yes @devcontainers/cli@0.90.0 up --workspace-folder /work --override-config /dev/stdin --no-lockfile \
-              --additional-features "{\"ghcr.io/hastewell-test/dev-container-features/claude-code:2.0.0@sha256:f39b64e556e8408244172cbfcb7bf504706e65bbec86b5e4e28270ee4591901e\":{\"version\":\"2.1.325\"}}" \
-              --skip-post-create > /dev/null 2> /tmp/up.log; echo "up exit $?"; grep -i "pull" /tmp/up.log | head -5
-            docker run --rm busybox:1.37 true
-            sleep 2
-            echo "== images"; docker image ls --format "{{.Repository}}:{{.Tag}}"
-            echo "== events"; cat /tmp/events.log'
+          since=$(date +%s)
+          docker run --privileged -d --name inner docker:29.10.1-dind
+          until docker exec inner docker info > /dev/null 2>&1; do sleep 1; done
+          docker exec inner docker pull -q alpine:3.22 > /dev/null
+          docker exec inner docker pull -q busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec > /dev/null
+          sleep 5
+          echo "== events since script start"
+          docker exec inner timeout 3 docker events --since "$since" --filter type=image --filter event=pull --format '{{.Time}} {{.Actor.ID}}' || true
+          echo "== ids"
+          docker exec inner docker image inspect --format '{{.Id}}' alpine:3.22 busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+          docker exec inner sh -c 'ctr --address /var/run/docker/containerd/containerd.sock -n moby images ls' | cut -c1-200
