@@ -30,11 +30,14 @@ type scaleSetController struct {
 func (c *scaleSetController) takeJobsUntilDisconnected(
 	ctx context.Context, app githubapp.App, record scaleSetRecord, wanted scaleSetSettings, host string,
 ) error {
+	if err := removeScaleSetRegisteredOtherwise(ctx, app, record, wanted); err != nil {
+		return err
+	}
 	client, err := scaleSetClient(ctx, app, wanted.URL)
 	if err != nil {
 		return err
 	}
-	scaleSet, err := reconcileScaleSet(ctx, app, client, record, wanted)
+	scaleSet, err := reconcileScaleSet(ctx, client, record, wanted)
 	if err != nil {
 		return err
 	}

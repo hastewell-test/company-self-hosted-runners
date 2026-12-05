@@ -70,12 +70,22 @@ func (r scaleSetRecord) remove() error {
 	return nil
 }
 
-func reconcileScaleSet(
-	ctx context.Context, app githubapp.App, client *scaleset.Client, record scaleSetRecord, wanted scaleSetSettings,
-) (*scaleset.RunnerScaleSet, error) {
-	if err := removeScaleSetRegisteredOtherwise(ctx, app, record, wanted); err != nil {
-		return nil, err
+func removeScaleSetRegisteredOtherwise(
+	ctx context.Context, app githubapp.App, record scaleSetRecord, wanted scaleSetSettings,
+) error {
+	registered, found, err := record.read()
+	if err != nil || !found || registered.isRegisteredAs(wanted) {
+		return err
 	}
+	if err := removeScaleSet(ctx, app, registered); err != nil {
+		return err
+	}
+	return record.remove()
+}
+
+func reconcileScaleSet(
+	ctx context.Context, client *scaleset.Client, record scaleSetRecord, wanted scaleSetSettings,
+) (*scaleset.RunnerScaleSet, error) {
 	groupID, err := runnerGroupID(ctx, client, wanted.RunnerGroup)
 	if err != nil {
 		return nil, err
@@ -98,19 +108,6 @@ func reconcileScaleSet(
 		return nil, err
 	}
 	return scaleSet, nil
-}
-
-func removeScaleSetRegisteredOtherwise(
-	ctx context.Context, app githubapp.App, record scaleSetRecord, wanted scaleSetSettings,
-) error {
-	registered, found, err := record.read()
-	if err != nil || !found || registered.isRegisteredAs(wanted) {
-		return err
-	}
-	if err := removeScaleSet(ctx, app, registered); err != nil {
-		return err
-	}
-	return record.remove()
 }
 
 func runnerGroupID(ctx context.Context, client *scaleset.Client, runnerGroup string) (int, error) {
