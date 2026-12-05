@@ -7,15 +7,18 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - run: docker run --privileged -d --name inner docker:29.10.1-dind && sleep 15
+      - run: docker exec -d inner sh -c 'docker events --filter type=image --format "{{.Time}} {{.Action}} {{.Actor.ID}} {{json .Actor.Attributes}}" > /tmp/events.log'
+      - run: docker exec inner apk add --no-cache --quiet nodejs npm
       - run: |
           docker exec inner sh -c '
             docker pull -q alpine:3.22 > /dev/null
             printf "FROM alpine:3.22\nRUN touch /x\n" | docker buildx build -q --load -t built-base - > /dev/null
-            printf "FROM built-base\nRUN touch /y\n" | docker buildx build -q --load -t built-on-built - > /dev/null
-            s=/var/run/docker/containerd/containerd.sock
-            for name in $(ctr --address $s -n moby images ls -q); do
-              digest=$(ctr --address $s -n moby images ls | awk -v n="$name" "\$1 == n { print \$3 }")
-              echo "== $name"
-              ctr --address $s -n moby content ls | awk -v d="$digest" "\$1 == d { print \$NF }" | tr , "\n" | grep -v gc.ref
-              docker image inspect --format "RepoDigests={{json .RepoDigests}}" "$name"
-            done'
+            mkdir -p /work && cd /work &&
+            echo "{\"image\": \"mcr.microsoft.com/devcontainers/base:ubuntu\"}" |
+            npx --yes @devcontainers/cli@0.90.0 up --workspace-folder /work --override-config /dev/stdin --no-lockfile \
+              --additional-features "{\"ghcr.io/hastewell-test/dev-container-features/claude-code:2.0.0@sha256:f39b64e556e8408244172cbfcb7bf504706e65bbec86b5e4e28270ee4591901e\":{\"version\":\"2.1.325\"}}" \
+              --skip-post-create > /dev/null 2> /tmp/up.log; echo "up exit $?"; grep -i "pull" /tmp/up.log | head -5
+            docker run --rm busybox:1.37 true
+            sleep 2
+            echo "== images"; docker image ls --format "{{.Repository}}:{{.Tag}}"
+            echo "== events"; cat /tmp/events.log'
