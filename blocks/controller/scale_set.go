@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 
 	"company-self-hosted-runners/blocks/go-library/githubapp"
@@ -147,11 +148,40 @@ func registerOrUpdateScaleSet(
 		log.Info("registered the scale set", "scale_set", wanted.Name, "group", wanted.RunnerGroup)
 		return scaleSet, nil
 	}
+	if !sameLabels(scaleSet.Labels, wantedScaleSet.Labels) {
+		if err := client.DeleteRunnerScaleSet(ctx, scaleSet.ID); err != nil {
+			return nil, fmt.Errorf(
+				"could not remove the scale set %q to register it with its new labels: %w", wanted.Name, err,
+			)
+		}
+		if scaleSet, err = client.CreateRunnerScaleSet(ctx, wantedScaleSet); err != nil {
+			return nil, fmt.Errorf("could not register the scale set %q: %w", wanted.Name, err)
+		}
+		log.Info(
+			"registered the scale set again with its new labels, "+
+				"because GitHub keeps the labels that a registered scale set has",
+			"scale_set", wanted.Name, "group", wanted.RunnerGroup,
+		)
+		return scaleSet, nil
+	}
 	if scaleSet, err = client.UpdateRunnerScaleSet(ctx, scaleSet.ID, wantedScaleSet); err != nil {
 		return nil, fmt.Errorf("could not update the scale set %q: %w", wanted.Name, err)
 	}
 	log.Info("updated the scale set", "scale_set", wanted.Name, "group", wanted.RunnerGroup)
 	return scaleSet, nil
+}
+
+func sameLabels(registered, wanted []scaleset.Label) bool {
+	return slices.Equal(sortedLabelNames(registered), sortedLabelNames(wanted))
+}
+
+func sortedLabelNames(labels []scaleset.Label) []string {
+	names := make([]string, 0, len(labels))
+	for _, label := range labels {
+		names = append(names, strings.ToLower(label.Name))
+	}
+	slices.Sort(names)
+	return names
 }
 
 func removeScaleSet(ctx context.Context, app githubapp.App, registered registeredScaleSet) error {
