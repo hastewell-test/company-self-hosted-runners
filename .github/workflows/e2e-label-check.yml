@@ -18,9 +18,9 @@ jobs:
             apk add --no-cache --quiet btrfs-progs xfsprogs
             mkfs.btrfs --version; mkfs.xfs -V
             truncate -s 2G /storage/f.btrfs && mkfs.btrfs -q /storage/f.btrfs && mkdir -p /mnt/b
-            mount -o loop,discard,user_subvol_rm_allowed /storage/f.btrfs /mnt/b; echo "btrfs mount rc=$?"
+            mount -t btrfs -o loop,discard,user_subvol_rm_allowed /storage/f.btrfs /mnt/b; echo "btrfs mount rc=$?"
             truncate -s 2G /storage/f.xfs && mkfs.xfs -q -m reflink=1 /storage/f.xfs && mkdir -p /mnt/x
-            mount -o loop,discard /storage/f.xfs /mnt/x; echo "xfs mount rc=$?"
+            mount -t xfs -o loop,discard /storage/f.xfs /mnt/x; echo "xfs mount rc=$?"
             grep /mnt /proc/mounts'
           lsmod | grep -E '^(btrfs|xfs) ' || true
-          sudo dmesg | tail -15
+          sudo dmesg | grep -iE "btrfs|xfs|loop" | tail -15
