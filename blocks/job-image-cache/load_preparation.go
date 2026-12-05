@@ -10,7 +10,7 @@ import (
 )
 
 func (c *imageCache) prepareLoadingInto(storage string, layout storageLayout) error {
-	present, err := readDockerStorage(storage, layout.dockerData, "")
+	present, err := readDockerStorage(storage, layout.runnerDocker)
 	if err != nil {
 		return err
 	}
@@ -28,7 +28,7 @@ func (c *imageCache) prepareLoadingInto(storage string, layout storageLayout) er
 		log.Info("found every cached image in the storage", "storage", storage)
 		return nil
 	}
-	owner, err := os.Lstat(filepath.Join(storage, layout.dockerData))
+	owner, err := os.Lstat(filepath.Join(storage, layout.runnerDocker.data))
 	if err != nil || !owner.IsDir() {
 		return fmt.Errorf("the storage holds no Docker data: %s", storage)
 	}

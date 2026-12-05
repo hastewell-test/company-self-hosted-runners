@@ -10,10 +10,13 @@ services:
       RUNNER_IMAGES_FOLDER: /storage/saved-runner-images/saved
       DOCKER_DATA_IN_STORAGE: docker
       CONTAINER_CREATIONS_IN_STORAGE: images-of-created-containers
+      IMAGE_PULLS_IN_STORAGE: pulled-images
       IMAGES_TO_LOAD_IN_STORAGE: images-to-load
       JOB_DOCKER_DATA_IN_STORAGE: docker/volumes/${JOB_DOCKER_DATA_VOLUME:?}/_data
       JOB_DOCKER_CONTAINER_CREATIONS_IN_STORAGE: >-
         docker/volumes/${JOB_DOCKER_DATA_VOLUME:?}/_data/images-of-created-containers
+      JOB_DOCKER_IMAGE_PULLS_IN_STORAGE: >-
+        docker/volumes/${JOB_DOCKER_DATA_VOLUME:?}/_data/pulled-images
       LOCAL_NETWORK_ADDRESS_RANGES_FILE: /blocks/sandbox/local-network-address-ranges.txt
     volumes:
       - /storage/job-image-cache:/storage/job-image-cache

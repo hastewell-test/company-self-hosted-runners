@@ -16,7 +16,7 @@ sh "$(dirname "$0")/prevent-connections-to-local-network.sh" "$rootless_user_id"
 
 ln -sf "/run/user/$rootless_user_id/docker.sock" /run/docker.sock
 
-for command in extract-into-folder record-container-creations remove-all-but-images \
+for command in extract-into-folder record-container-creations record-image-pulls remove-all-but-images \
   remove-unused-images-and-build-cache; do
   install --mode 755 "$(dirname "$0")/$command.sh" "/usr/local/bin/$command"
 done

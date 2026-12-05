@@ -17,6 +17,7 @@ services:
       PROJECT_ONLY_IMAGES_FOLDER: ""
       USES_COPY_ON_WRITE_STORAGE: "no"
       CONTAINER_CREATION_RECORD_FILES: ""
+      IMAGE_PULL_RECORD_FILE: ""
       COMMAND_ONCE_STARTED: ""
     volumes:
       - ..:/blocks:ro

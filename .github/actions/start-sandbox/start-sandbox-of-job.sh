@@ -66,12 +66,14 @@ start_sandbox() {
   fi
 }
 
-record_container_creations_in_kept_docker_data() {
+record_container_creations_and_image_pulls_in_kept_docker_data() {
   local docker_data_folder
   if ! docker_data_folder=$(docker exec "$container_id" docker info --format '{{.DockerRootDir}}') ||
     ! docker exec --detach --user rootless "$container_id" \
       record-container-creations "$docker_data_folder/images-of-created-containers" \
-      "$docker_data_folder/images-of-created-containers-for-image-removal"
+      "$docker_data_folder/images-of-created-containers-for-image-removal" ||
+    ! docker exec --detach --user rootless "$container_id" \
+      record-image-pulls "$docker_data_folder/pulled-images"
   then
     docker logs "$container_id" || true
     run_sandbox_block_script stop-sandbox.sh "$project_name"
@@ -99,7 +101,7 @@ remove_sandboxes_of_earlier_runs
 choose_docker_data_volume
 start_sandbox
 if [[ -n $DOCKER_DATA_VOLUME ]]; then
-  record_container_creations_in_kept_docker_data
+  record_container_creations_and_image_pulls_in_kept_docker_data
 fi
 echo "container-id=$container_id" >> "$GITHUB_OUTPUT"
 install_commands

@@ -3,9 +3,9 @@ set -eu
 
 mount_storage() {
   if [ "$1" = btrfs ]; then
-    mount -o loop,discard,user_subvol_rm_allowed "/storage/copy-on-write-storage.$1" /storage
+    mount -t "$1" -o loop,discard,user_subvol_rm_allowed "/storage/copy-on-write-storage.$1" /storage
   else
-    mount -o loop,discard "/storage/copy-on-write-storage.$1" /storage
+    mount -t "$1" -o loop,discard "/storage/copy-on-write-storage.$1" /storage
   fi
 }
 

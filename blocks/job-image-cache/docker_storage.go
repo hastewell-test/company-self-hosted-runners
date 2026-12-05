@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -28,7 +29,7 @@ const (
 	largestContainerConfig       = 1 << 20
 )
 
-var containerCreationLine = regexp.MustCompile(`^([0-9]{1,12}) (sha256:[0-9a-f]{64})$`)
+var recordLine = regexp.MustCompile(`^([0-9]{1,12}) (sha256:[0-9a-f]{64})$`)
 
 type storedImage struct {
 	name      string
@@ -50,15 +51,14 @@ func (i storedImage) namedAt() time.Time {
 }
 
 type dockerStorage struct {
-	root               string
-	dockerData         string
-	containerCreations string
-	images             []storedImage
+	root   string
+	layout dockerLayout
+	images []storedImage
 }
 
-func readDockerStorage(root, dockerData, containerCreations string) (storage dockerStorage, err error) {
-	storage = dockerStorage{root: root, dockerData: dockerData, containerCreations: containerCreations}
-	metadata, err := openBeneath(root, filepath.Join(dockerData, metadataFileInDockerData), false)
+func readDockerStorage(root string, layout dockerLayout) (storage dockerStorage, err error) {
+	storage = dockerStorage{root: root, layout: layout}
+	metadata, err := openBeneath(root, filepath.Join(layout.data, metadataFileInDockerData), false)
 	if errors.Is(err, os.ErrNotExist) {
 		return storage, nil
 	}
@@ -154,7 +154,7 @@ func (s dockerStorage) openBlob(digest string) (*os.File, error) {
 		return nil, fmt.Errorf("%q is not a digest", digest)
 	}
 	return openBeneath(
-		s.root, filepath.Join(s.dockerData, contentFolderInDockerData, strings.TrimPrefix(digest, "sha256:")), false,
+		s.root, filepath.Join(s.layout.data, contentFolderInDockerData, strings.TrimPrefix(digest, "sha256:")), false,
 	)
 }
 
@@ -184,7 +184,7 @@ func (s dockerStorage) lastContainerCreations() map[string]time.Time {
 			lastCreations[digest] = createdAt
 		}
 	}
-	containersFolder := filepath.Join(s.dockerData, containersFolderInDockerData)
+	containersFolder := filepath.Join(s.layout.data, containersFolderInDockerData)
 	if folder, err := openBeneath(s.root, containersFolder, true); err == nil {
 		names, _ := folder.Readdirnames(-1)
 		folder.Close()
@@ -202,27 +202,66 @@ func (s dockerStorage) lastContainerCreations() map[string]time.Time {
 			}
 		}
 	}
-	if s.containerCreations == "" {
-		return lastCreations
-	}
-	data, err := s.readEndOfFile(s.containerCreations, largestContainerCreations)
+	data, err := s.readEndOfFile(s.layout.containerCreations, largestContainerCreations)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			log.Warn(
 				"could not read the record of container creations, so it is not counted",
-				"file", s.containerCreations, "error", err,
+				"file", s.layout.containerCreations, "error", err,
 			)
 		}
 		return lastCreations
 	}
 	for _, line := range strings.Split(string(data), "\n") {
-		if match := containerCreationLine.FindStringSubmatch(line); match != nil {
-			if createdAt, err := strconv.ParseInt(match[1], 10, 64); err == nil {
-				note(match[2], time.Unix(createdAt, 0))
-			}
+		if digest, createdAt, ok := parseRecordLine(line); ok {
+			note(digest, createdAt)
 		}
 	}
 	return lastCreations
+}
+
+func (s dockerStorage) pulledImages() map[string]bool {
+	pulled := map[string]bool{}
+	record, err := openBeneath(s.root, s.layout.imagePulls, false)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Warn(
+				"could not read the record of image pulls, so no image counts as pulled",
+				"file", s.layout.imagePulls, "error", err,
+			)
+		}
+		return pulled
+	}
+	defer record.Close()
+	present := map[string]bool{}
+	for _, image := range s.images {
+		present[image.digest] = true
+	}
+	lines := bufio.NewScanner(record)
+	for lines.Scan() {
+		if digest, _, ok := parseRecordLine(lines.Text()); ok && present[digest] {
+			pulled[digest] = true
+		}
+	}
+	if err := lines.Err(); err != nil {
+		log.Warn(
+			"could not read the whole record of image pulls, so images in the rest of it do not count as pulled",
+			"file", s.layout.imagePulls, "error", err,
+		)
+	}
+	return pulled
+}
+
+func parseRecordLine(line string) (digest string, at time.Time, ok bool) {
+	match := recordLine.FindStringSubmatch(line)
+	if match == nil {
+		return "", time.Time{}, false
+	}
+	seconds, err := strconv.ParseInt(match[1], 10, 64)
+	if err != nil {
+		return "", time.Time{}, false
+	}
+	return match[2], time.Unix(seconds, 0), true
 }
 
 func (s dockerStorage) readEndOfFile(relative string, limit int64) ([]byte, error) {

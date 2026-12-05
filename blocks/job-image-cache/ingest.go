@@ -22,35 +22,34 @@ func (c *imageCache) ingestFromStorage(ctx context.Context, s settings) error {
 	maxUnused := time.Duration(s.unusedDays) * 24 * time.Hour
 	registryClient := newRegistryClient(s.localNetwork)
 	if err := c.ingestImages(
-		ctx, registryClient, runner, maxUnused,
-		imagecache.RunnerDocker, s.storageToTakeFrom, s.layout.dockerData, s.layout.containerCreations,
+		ctx, registryClient, runner, maxUnused, imagecache.RunnerDocker, s.storageToTakeFrom, s.layout.runnerDocker,
 	); err != nil {
 		return err
 	}
-	jobDockerData, err := openBeneath(s.storageToTakeFrom, s.layout.jobDockerData, true)
+	jobDockerData, err := openBeneath(s.storageToTakeFrom, s.layout.jobDocker.data, true)
 	if err != nil {
 		return nil
 	}
 	jobDockerData.Close()
 	return c.ingestImages(
-		ctx, registryClient, runner, maxUnused,
-		imagecache.JobDocker, s.storageToTakeFrom, s.layout.jobDockerData, s.layout.jobContainerCreations,
+		ctx, registryClient, runner, maxUnused, imagecache.JobDocker, s.storageToTakeFrom, s.layout.jobDocker,
 	)
 }
 
 func (c *imageCache) ingestImages(
 	ctx context.Context, registryClient *http.Client, runner imagecache.RunnerImages, maxUnused time.Duration,
-	docker, root, dockerData, containerCreations string,
+	docker, root string, layout dockerLayout,
 ) error {
-	takenFrom, err := readDockerStorage(root, dockerData, containerCreations)
+	takenFrom, err := readDockerStorage(root, layout)
 	if err != nil {
 		return err
 	}
 	now := time.Now().UTC()
 	uses := newImageUses(c, runner, takenFrom)
 	c.countUses(uses)
+	pulled := takenFrom.pulledImages()
 	for _, image := range takenFrom.images {
-		if err := c.takeImage(ctx, registryClient, image, docker, takenFrom, uses, maxUnused, now); err != nil {
+		if err := c.takeImage(ctx, registryClient, image, docker, takenFrom, uses, pulled, maxUnused, now); err != nil {
 			return err
 		}
 	}
@@ -110,7 +109,7 @@ func (c *imageCache) countUses(uses imageUses) {
 
 func (c *imageCache) takeImage(
 	ctx context.Context, registryClient *http.Client,
-	image storedImage, docker string, takenFrom dockerStorage, uses imageUses,
+	image storedImage, docker string, takenFrom dockerStorage, uses imageUses, pulled map[string]bool,
 	maxUnused time.Duration, now time.Time,
 ) error {
 	if strings.HasPrefix(image.name, "moby-dangling") || isRunnerImage(uses.runner, image) {
@@ -127,7 +126,7 @@ func (c *imageCache) takeImage(
 		return nil
 	}
 	registry, repository, tag, ok := imagecache.SplitImageName(image.name)
-	if !ok || !pulledFrom(image, registry, repository) {
+	if !ok || !pulled[image.digest] || !pulledFrom(image, registry, repository) {
 		return nil
 	}
 	checked, err := checkImage(takenFrom, image.digest)
