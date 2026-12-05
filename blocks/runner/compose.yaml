@@ -1,0 +1,13 @@
+services:
+  runner:
+    image: ghcr.io/actions/actions-runner:latest
+    user: root
+    entrypoint: ["bash", "/blocks/runner/start-runner.sh"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/run/started"]
+      start_period: 10m
+      start_interval: 2s
+    volumes:
+      - ..:/blocks:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /storage/runners:/storage/runners

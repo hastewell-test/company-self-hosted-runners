@@ -1,0 +1,20 @@
+name: persisted-runners-registrar
+
+services:
+  registrar:
+    extends:
+      file: ../../../../blocks/registrar/compose.yaml
+      service: registrar
+    environment:
+      RUNNER_COUNT: ${RUNNER_COUNT:?}
+      NAME_PREFIX: ${NAME_PREFIX:-}
+      URL: ${URL:-}
+      RUNNER_GROUP: ${RUNNER_GROUP:-}
+      LABELS: ${LABELS:-}
+      APP_CLIENT_ID: ${APP_CLIENT_ID:-}
+      APP_PRIVATE_KEY: ${APP_PRIVATE_KEY:-}
+      RUNNERS_FOLDER: /persisted-runners-storage/runners
+      REGISTRATIONS_FOLDER: /storage/registrations
+    volumes:
+      - /persisted-runners-storage:/persisted-runners-storage
+      - /storage/registrations:/storage/registrations

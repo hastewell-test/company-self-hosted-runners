@@ -1,0 +1,15 @@
+name: template-image-loader
+
+services:
+  sandbox:
+    extends:
+      file: ../../../../blocks/sandbox-with-inner-docker-services/compose.yaml
+      service: sandbox
+    environment:
+      INNER_DOCKER_SERVICES_MODE: run-to-the-end
+      PROJECT_ONLY_IMAGES_FOLDER: /images/project-only
+      JOB_DOCKER_DATA_VOLUME: ${JOB_DOCKER_DATA_VOLUME:?}
+    volumes:
+      - ${STORAGE_FOLDER:?}:/storage
+      - ${IMAGES_FOLDER:?}:/images:ro
+      - ./inner-docker-services:/inner-docker-services:ro

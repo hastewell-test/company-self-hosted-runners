@@ -1,0 +1,13 @@
+services:
+  sandbox:
+    extends:
+      file: ../../../../blocks/sandbox-with-inner-docker-services/compose.yaml
+      service: sandbox
+    environment:
+      INNER_DOCKER_SERVICES_MODE: run-to-the-end
+      CONTAINER_CREATION_RECORD_FILES: /storage/images-of-created-containers
+      JITCONFIG: ${JITCONFIG:-}
+      JOB_DOCKER_DATA_VOLUME: ${JOB_DOCKER_DATA_VOLUME:?}
+    volumes:
+      - ${STORAGE_FOLDER:?}:/storage
+      - ./inner-docker-services:/inner-docker-services:ro

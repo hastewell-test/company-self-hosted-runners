@@ -1,0 +1,17 @@
+name: Stop sandbox
+description: >-
+  Stops a sandbox and removes its containers, networks and volumes. Keeps the Docker data volume when the sandbox has
+  one. Does not fail when the sandbox is already gone.
+
+inputs:
+  container-id:
+    description: The ID of the sandbox's container.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CONTAINER_ID: ${{ inputs.container-id }}
+      run: bash "$GITHUB_ACTION_PATH/stop-sandbox-of-job.sh"

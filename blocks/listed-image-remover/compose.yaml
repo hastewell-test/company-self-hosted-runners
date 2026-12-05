@@ -1,0 +1,12 @@
+services:
+  listed-image-remover:
+    extends:
+      file: ../docker-image/compose.yaml
+      service: docker-image
+    user: root
+    entrypoint: ["sh", "/blocks/listed-image-remover/remove-listed-images.sh"]
+    environment:
+      DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - ..:/blocks:ro
+      - /var/run/docker.sock:/var/run/docker.sock

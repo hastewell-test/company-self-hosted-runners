@@ -1,0 +1,6 @@
+services:
+  deduplicator:
+    build: .
+    entrypoint: ["sh", "/blocks/deduplicator/deduplicate-folders.sh"]
+    volumes:
+      - ..:/blocks:ro

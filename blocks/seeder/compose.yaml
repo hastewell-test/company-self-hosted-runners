@@ -1,0 +1,6 @@
+services:
+  seeder:
+    build: .
+    entrypoint: ["sh", "/blocks/seeder/seed-folder.sh"]
+    volumes:
+      - ..:/blocks:ro

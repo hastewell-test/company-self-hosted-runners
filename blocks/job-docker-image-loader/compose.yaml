@@ -1,0 +1,16 @@
+services:
+  job-docker-image-loader:
+    extends:
+      file: ../sandbox/compose.yaml
+      service: sandbox
+    entrypoint:
+      - sh
+      - /blocks/job-docker-image-loader/load-images-into-job-docker.sh
+      - sh
+      - /sandbox/entrypoint.sh
+    healthcheck:
+      disable: true
+    volumes:
+      - ..:/blocks:ro
+    tmpfs:
+      - /var/lib/docker

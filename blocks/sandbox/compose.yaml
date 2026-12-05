@@ -1,0 +1,16 @@
+services:
+  sandbox:
+    extends:
+      file: ../docker-image/compose.yaml
+      service: docker-image
+    privileged: true
+    user: root
+    entrypoint: ["sh", "/sandbox/entrypoint.sh"]
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      start_period: 1m
+      start_interval: 2s
+    environment:
+      SUBUID_AND_SUBGID_COUNT: "65536"
+    volumes:
+      - .:/sandbox:ro

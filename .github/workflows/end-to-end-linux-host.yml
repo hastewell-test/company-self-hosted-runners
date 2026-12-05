@@ -1,0 +1,65 @@
+name: End-to-end Linux host
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: How long the host runs before it is stopped.
+        default: "60"
+      settings:
+        description: Lines added to host/.env, without secrets.
+        default: ""
+      lift-user-namespace-limit:
+        description: Whether the machine's limit on user namespaces is lifted before the host starts.
+        type: boolean
+        default: true
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Lift the limit on user namespaces
+        if: inputs.lift-user-namespace-limit
+        run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Write the host settings
+        env:
+          APP_PRIVATE_KEY: ${{ secrets.TEST_RUNNERS_APP_PRIVATE_KEY }}
+          SETTINGS: ${{ inputs.settings }}
+        run: |
+          {
+            echo "GITHUB_APP_CLIENT_ID=Iv23li9P2PDyIGoTQ0xm"
+            printf 'GITHUB_APP_PRIVATE_KEY="%s"\n' "$APP_PRIVATE_KEY"
+            printf '%s\n' "$SETTINGS"
+          } > host/.env
+
+      - name: Run the host
+        working-directory: host
+        env:
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          docker compose up --detach --wait --wait-timeout 1200
+          docker compose ps
+          end=$(( $(date +%s) + MINUTES * 60 ))
+          while (( $(date +%s) < end )); do
+            sleep 30
+          done
+
+      - name: Show the logs
+        if: always()
+        working-directory: host
+        run: |
+          docker compose logs --timestamps || true
+          docker compose exec --no-TTY host su rootless -c \
+            "docker compose --project-directory /inner-docker-services logs --timestamps" || true
+
+      - name: Stop the host
+        if: always()
+        working-directory: host
+        run: docker compose down --volumes --timeout 120 || true

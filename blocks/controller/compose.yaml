@@ -1,0 +1,17 @@
+services:
+  controller:
+    build:
+      context: ..
+      dockerfile: go-program.Dockerfile
+      target: on-docker-image
+      args:
+        PROGRAM: controller
+    user: root
+    entrypoint: ["controller"]
+    volumes:
+      - ..:/blocks:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    tmpfs:
+      - /var/lib/docker
+      - /home/rootless/.local/share/docker
+    restart: on-failure

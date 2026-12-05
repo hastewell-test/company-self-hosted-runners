@@ -1,0 +1,15 @@
+services:
+  job-image-cache:
+    build:
+      context: ..
+      dockerfile: go-program.Dockerfile
+      target: on-docker-image
+      args:
+        PROGRAM: job-image-cache
+    user: root
+    entrypoint: ["job-image-cache"]
+    volumes:
+      - ..:/blocks:ro
+    tmpfs:
+      - /var/lib/docker
+      - /home/rootless/.local/share/docker

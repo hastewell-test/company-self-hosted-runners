@@ -1,0 +1,30 @@
+name: template-image-loader
+
+services:
+  just-in-time-runner-preparer:
+    extends:
+      file: ../../../../../blocks/runner/compose.yaml
+      service: runner
+    command: ["prepare-just-in-time"]
+
+  runner-docker-image-remover:
+    extends:
+      file: ../../../../../blocks/listed-image-remover/compose.yaml
+      service: listed-image-remover
+    command: ["/images/images-to-remove"]
+    volumes:
+      - /images:/images:ro
+
+  job-docker-image-loader:
+    extends:
+      file: ../../../../../blocks/job-docker-image-loader/compose.yaml
+      service: job-docker-image-loader
+    environment:
+      IMAGES_FOLDER: /images/for-job-docker
+    volumes:
+      - /images:/images:ro
+      - job-docker-data:/home/rootless/.local/share/docker
+
+volumes:
+  job-docker-data:
+    name: ${JOB_DOCKER_DATA_VOLUME:?}

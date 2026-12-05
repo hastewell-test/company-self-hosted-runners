@@ -1,0 +1,12 @@
+services:
+  registrar:
+    build:
+      context: ..
+      dockerfile: go-program.Dockerfile
+      target: on-runner-image
+      args:
+        PROGRAM: registrar
+    pull_policy: build
+    user: root
+    entrypoint: ["registrar"]
+    restart: on-failure

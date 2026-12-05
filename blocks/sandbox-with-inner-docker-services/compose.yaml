@@ -1,0 +1,26 @@
+services:
+  sandbox:
+    extends:
+      file: ../sandbox/compose.yaml
+      service: sandbox
+    entrypoint: ["sh", "/blocks/sandbox-with-inner-docker-services/entrypoint.sh", "sh", "/sandbox/entrypoint.sh"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/run/started"]
+      start_period: 10m
+      start_interval: 2s
+    stop_grace_period: 30s
+    environment:
+      SUBUID_AND_SUBGID_COUNT: "200000"
+      INNER_DOCKER_SERVICES_MODE: keep-running
+      IMAGE_PULL_POLICY: missing
+      IMAGES_TO_LOAD_ONCE_FOLDER: ""
+      PROJECT_ONLY_IMAGES_FOLDER: ""
+      USES_COPY_ON_WRITE_STORAGE: "no"
+      CONTAINER_CREATION_RECORD_FILES: ""
+      COMMAND_ONCE_STARTED: ""
+    volumes:
+      - ..:/blocks:ro
+      - ./daemon.json:/home/rootless/.config/docker/daemon.json:ro
+    tmpfs:
+      - /var/lib/docker
+      - /home/rootless/.local/share/docker

@@ -1,0 +1,29 @@
+services:
+  refresh:
+    extends:
+      file: ../../../blocks/ephemeral-runner-template/compose.yaml
+      service: ephemeral-runner-template
+    image: pool-ephemeral-runner-template
+    command: ["refresh"]
+    environment:
+      JOB_IMAGE_CACHE_FOLDER: /storage/job-image-cache
+      RUNNER_IMAGES_FOLDER: /storage/saved-runner-images/saved
+      RUNNER_IMAGE_IDS_FILE: /storage/saved-runner-images/saved-image-ids
+      TEMPLATE_DOCKER_STORAGE: /storage/sandboxes/ephemeral-runner-template
+      STATE_FOLDER: /storage/ephemeral-runner-template-state
+      TEMPLATE_IMAGE_LOADER_COMPOSE_FILE: /inner-docker-services/ephemeral-runner-template/template-image-loader/compose.yaml
+      TEMPLATE_IMAGE_LOADER_INNER_DOCKER_SERVICES_FILE: >-
+        /inner-docker-services/ephemeral-runner-template/template-image-loader/inner-docker-services/compose.yaml
+      JOB_DOCKER_DATA_IN_STORAGE: docker/volumes/${JOB_DOCKER_DATA_VOLUME:?}/_data
+      JOB_DOCKER_DATA_VOLUME: ${JOB_DOCKER_DATA_VOLUME:?}
+    volumes:
+      - /storage/job-image-cache:/storage/job-image-cache:ro
+      - /storage/saved-runner-images:/storage/saved-runner-images:ro
+      - /storage/sandboxes:/storage/sandboxes
+      - /storage/ephemeral-runner-template-state:/storage/ephemeral-runner-template-state
+      - .:/inner-docker-services/ephemeral-runner-template:ro
+
+  keep-refreshed:
+    extends:
+      service: refresh
+    command: ["keep-refreshed"]

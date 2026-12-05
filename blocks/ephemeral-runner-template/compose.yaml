@@ -1,0 +1,16 @@
+services:
+  ephemeral-runner-template:
+    build:
+      context: ..
+      dockerfile: go-program.Dockerfile
+      target: on-docker-image
+      args:
+        PROGRAM: ephemeral-runner-template
+    user: root
+    entrypoint: ["ephemeral-runner-template"]
+    volumes:
+      - ..:/blocks:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    tmpfs:
+      - /var/lib/docker
+      - /home/rootless/.local/share/docker
