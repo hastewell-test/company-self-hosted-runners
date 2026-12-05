@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -17,6 +18,8 @@ import (
 )
 
 const apiAddress = "https://api.github.com/"
+
+var ErrNotInstalled = errors.New("the app is not installed")
 
 type App struct {
 	clientID string
@@ -106,6 +109,9 @@ func installationID(ctx context.Context, configURL, appJWT string) (int64, error
 	status, err := CallAPI(ctx, http.MethodGet, apiPath, appJWT, &installation)
 	if err != nil {
 		return 0, fmt.Errorf("could not ask GitHub for the app's installation: %w", err)
+	}
+	if status == http.StatusNotFound {
+		return 0, fmt.Errorf("%w at %s", ErrNotInstalled, placePath)
 	}
 	if status != http.StatusOK || installation.ID == 0 {
 		return 0, fmt.Errorf(

@@ -9,6 +9,9 @@ runners_folder=/storage/runners
 just_in_time_runner_folder=$runners_folder/just-in-time
 claimed_numbers_folder=$runners_folder/.claimed-numbers
 installed_marker=.runner-program-installed
+forget_registration_request=.forget-registration
+checks_without_job_before_stopping=5
+checks_without_job=0
 
 group_ids=$(id --groups runner | tr ' ' ,),$(stat --format %g /var/run/docker.sock)
 as_runner="setpriv --reuid=runner --regid=runner --groups=$group_ids --"
@@ -52,10 +55,21 @@ install_runner_program() {
   fi
 }
 
-run_forwarding_signals() {
-  env --default-signal=INT "$@" 9>&- &
+never() {
+  false
+}
+
+run_forwarding_signals_until() {
+  local stop_condition=$1
+  env --default-signal=INT "${@:2}" 9>&- &
   runner_process_id=$!
-  trap 'kill -TERM "$runner_process_id"; wait "$runner_process_id"; exit' TERM INT
+  trap 'kill -TERM "$runner_process_id" 2> /dev/null || true; wait "$runner_process_id"; exit' TERM INT
+  while kill -0 "$runner_process_id" 2> /dev/null; do
+    if "$stop_condition"; then
+      kill -TERM "$runner_process_id" 2> /dev/null || true
+    fi
+    wait_one_second
+  done
   exit_code=0
   wait "$runner_process_id" || exit_code=$?
   trap 'exit 143' TERM INT
@@ -97,6 +111,40 @@ forget_registration() {
   rm --force .runner .runner_migrated .credentials .credentials_migrated .credentials_rsaparams
 }
 
+runner_runs_job() {
+  local process_name_file process_name
+  for process_name_file in /proc/[0-9]*/comm; do
+    if read -r process_name 2> /dev/null < "$process_name_file" && [ "$process_name" = Runner.Worker ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+is_asked_to_forget_registration() {
+  [ -e "$forget_registration_request" ]
+}
+
+is_asked_to_forget_registration_and_has_had_no_job_for_a_while() {
+  if ! is_asked_to_forget_registration || runner_runs_job; then
+    checks_without_job=0
+    return 1
+  fi
+  checks_without_job=$((checks_without_job + 1))
+  if ((checks_without_job < checks_without_job_before_stopping)); then
+    return 1
+  fi
+  checks_without_job=0
+}
+
+forget_registration_if_asked() {
+  if is_asked_to_forget_registration; then
+    log "$runner_name forgets its registration, because the registrar asked for it, and waits for a new one."
+    forget_registration
+    rm --force "$forget_registration_request"
+  fi
+}
+
 prepare_just_in_time_runner() {
   install_runner_program "$just_in_time_runner_folder"
 }
@@ -106,7 +154,7 @@ run_just_in_time_runner() {
   cd "$just_in_time_runner_folder"
   touch /run/started
   export ACTIONS_RUNNER_INPUT_JITCONFIG="$JITCONFIG"
-  run_forwarding_signals env --unset JITCONFIG $as_runner ./run.sh
+  run_forwarding_signals_until never env --unset JITCONFIG $as_runner ./run.sh
   exit "$exit_code"
 }
 
@@ -118,8 +166,12 @@ run_persisted_runner() {
   cd "$runners_folder/$runner_name"
   touch /run/started
   while :; do
+    forget_registration_if_asked
     wait_for_registration
-    run_forwarding_signals $as_runner ./run.sh
+    run_forwarding_signals_until is_asked_to_forget_registration_and_has_had_no_job_for_a_while $as_runner ./run.sh
+    if is_asked_to_forget_registration; then
+      continue
+    fi
     if ! registration_was_removed; then
       exit "$exit_code"
     fi

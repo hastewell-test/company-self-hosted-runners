@@ -156,6 +156,14 @@ func registerOrUpdateScaleSet(
 
 func removeScaleSet(ctx context.Context, app githubapp.App, registered registeredScaleSet) error {
 	client, err := scaleSetClient(ctx, app, registered.URL)
+	if errors.Is(err, githubapp.ErrNotInstalled) {
+		log.Warn(
+			"the app is not installed where the scale set is registered, so the scale set stays registered there "+
+				"until someone removes it",
+			"scale_set", registered.Name, "group", registered.RunnerGroup, "url", registered.URL,
+		)
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("could not remove the scale set %q from GitHub: %w", registered.Name, err)
 	}

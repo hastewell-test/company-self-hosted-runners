@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 
 	"company-self-hosted-runners/blocks/go-library/githubapp"
 )
+
+const forgetRegistrationRequest = ".forget-registration"
 
 func (r *registrar) register(name, folder string, folderInfo os.FileInfo, registrationToken string) error {
 	runnerFolder, owner, err := openRunnerFolder(folder, folderInfo)
@@ -18,7 +23,10 @@ func (r *registrar) register(name, folder string, folderInfo os.FileInfo, regist
 	if err := r.program.reset(); err != nil {
 		return err
 	}
-	err = r.program.configure(name, registrationToken, r.wanted)
+	err = removeRequestToForgetRegistration(runnerFolder)
+	if err == nil {
+		err = r.program.configure(name, registrationToken, r.wanted)
+	}
 	if err == nil {
 		err = r.recordRegistration(name)
 	}
@@ -51,13 +59,58 @@ func (r *registrar) unregister(ctx context.Context, name string) error {
 	if !runnerIDPattern.MatchString(record.runnerID) {
 		return r.registrations.remove(name)
 	}
-	if err := removeRunnerFromGitHub(ctx, record.setting("url"), record.runnerID); err != nil {
+	err = removeRunnerFromGitHub(ctx, record.setting("url"), record.runnerID)
+	if errors.Is(err, githubapp.ErrNotInstalled) {
+		return r.leaveRegistrationOnGitHub(name, record)
+	}
+	if err != nil {
 		return err
 	}
 	if err := r.registrations.remove(name); err != nil {
 		return err
 	}
 	log.Info("removed the runner from GitHub", "runner", name)
+	return nil
+}
+
+func (r *registrar) leaveRegistrationOnGitHub(name string, record registrationRecord) error {
+	if err := askRunnerToForgetRegistration(filepath.Join(r.runnersFolder, name)); err != nil {
+		return err
+	}
+	if err := r.registrations.remove(name); err != nil {
+		return err
+	}
+	log.Warn(
+		"the app is not installed where the runner is registered, so the runner forgets that registration once it "+
+			"has no job, and stays listed there as offline until someone removes it",
+		"runner", name, "url", record.setting("url"),
+	)
+	return nil
+}
+
+func askRunnerToForgetRegistration(folder string) error {
+	folderInfo, err := os.Lstat(folder)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("could not look at the folder of the runner: %w", err)
+	}
+	runnerFolder, _, err := openRunnerFolder(folder, folderInfo)
+	if err != nil {
+		return err
+	}
+	defer runnerFolder.Close()
+	if err := runnerFolder.WriteFile(forgetRegistrationRequest, nil, 0o644); err != nil {
+		return fmt.Errorf("could not ask the runner to forget its registration: %w", err)
+	}
+	return nil
+}
+
+func removeRequestToForgetRegistration(runnerFolder *os.Root) error {
+	if err := runnerFolder.Remove(forgetRegistrationRequest); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("could not remove the request to forget the registration: %w", err)
+	}
 	return nil
 }
 
