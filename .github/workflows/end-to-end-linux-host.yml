@@ -19,6 +19,9 @@ on:
       restart-minutes:
         description: When above 0, the host is stopped after the first period and started again with every file system allowed, then runs this long.
         default: "0"
+      restart-settings:
+        description: Lines that replace or add settings in host/.env before the second start, without secrets.
+        default: ""
 
 jobs:
   host:
@@ -85,10 +88,19 @@ jobs:
         working-directory: host
         env:
           MINUTES: ${{ inputs.restart-minutes }}
+          SETTINGS: ${{ inputs.restart-settings }}
         run: |
           docker compose logs --timestamps host > ../first-start-host.log || true
+          docker compose exec --no-TTY host su rootless -c \
+            "docker compose --project-directory /inner-docker-services logs --timestamps" > ../first-start-inner.log || true
           docker compose down --timeout 120
           sudo rm -f /etc/modprobe.d/e2e-block-*.conf
+          while IFS= read -r line; do
+            if [ -n "$line" ]; then
+              sed -i "/^${line%%=*}=/d" .env
+              printf '%s\n' "$line" >> .env
+            fi
+          done <<< "$SETTINGS"
           docker compose up --detach --wait --wait-timeout 1200
           docker compose ps
           docker compose exec --no-TTY host sh -c 'grep " /storage " /proc/mounts || echo "storage is no mount"; ls -A /storage'
@@ -101,7 +113,7 @@ jobs:
         if: always()
         working-directory: host
         run: |
-          cat ../first-start-host.log 2> /dev/null || true
+          cat ../first-start-host.log ../first-start-inner.log 2> /dev/null || true
           docker compose logs --timestamps || true
           docker compose exec --no-TTY host su rootless -c \
             "docker compose --project-directory /inner-docker-services logs --timestamps" || true
