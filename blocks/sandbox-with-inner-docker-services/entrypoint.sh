@@ -3,6 +3,7 @@ set -eu
 
 : "${INNER_DOCKER_SERVICES_MODE:?}" "${IMAGE_PULL_POLICY:?}" "${USES_COPY_ON_WRITE_STORAGE:?}"
 container_creation_record_files=${CONTAINER_CREATION_RECORD_FILES:-}
+image_pull_record_file=${IMAGE_PULL_RECORD_FILE:-}
 command_once_started=${COMMAND_ONCE_STARTED:-}
 script_folder=$(dirname "$0")
 compose_command="docker compose --project-directory /inner-docker-services"
@@ -56,6 +57,10 @@ record_container_creations() {
   su rootless -c "record-container-creations $container_creation_record_files" &
 }
 
+record_image_pulls() {
+  su rootless -c "record-image-pulls $image_pull_record_file" &
+}
+
 run_command_once_started() {
   su rootless -c "$command_once_started" &
 }
@@ -65,6 +70,9 @@ set_up_inner_docker_services() {
   wait_for_docker
   if [ -n "$container_creation_record_files" ]; then
     record_container_creations
+  fi
+  if [ -n "$image_pull_record_file" ]; then
+    record_image_pulls
   fi
   image_ids_before=$(su rootless -c "docker image ls --no-trunc --filter dangling=false --format '{{.ID}}'")
   prepare_images

@@ -18,9 +18,9 @@ inputs:
       Whether the images in the sandbox's Docker outlive the sandbox, which is true or false. Its containers, volumes
       and networks are removed either way. The images are kept in the Docker data volume that the runner offers by
       naming it in the environment variable SANDBOX_DOCKER_DATA_VOLUME, and the volume is made when the runner has none
-      with that name. The volume also holds a record of the images that the containers of the sandbox's Docker were
-      created from. The images are not kept while another sandbox uses the volume, or when the runner offers none. The
-      default is false, so the images end with the sandbox.
+      with that name. The volume also holds records of the images that the sandbox's Docker pulled and of the images
+      that its containers were created from. The images are not kept while another sandbox uses the volume, or when
+      the runner offers none. The default is false, so the images end with the sandbox.
     default: "false"
 
 outputs:

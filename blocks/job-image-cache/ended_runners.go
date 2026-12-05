@@ -172,14 +172,16 @@ func (e *endedRunners) remove(ctx context.Context, storage string) {
 
 func trimToCacheInputs(ctx context.Context, root string, layout storageLayout) error {
 	var kept [][]string
-	for _, dockerData := range []string{layout.dockerData, layout.jobDockerData} {
+	for _, docker := range layout.dockers() {
 		kept = append(kept,
-			pathParts(filepath.Join(dockerData, contentFolderInDockerData)),
-			pathParts(filepath.Join(dockerData, metadataFileInDockerData)),
-			pathParts(filepath.Join(dockerData, containersFolderInDockerData, "*", "config.v2.json")),
+			pathParts(filepath.Join(docker.data, contentFolderInDockerData)),
+			pathParts(filepath.Join(docker.data, metadataFileInDockerData)),
+			pathParts(filepath.Join(docker.data, containersFolderInDockerData, "*", "config.v2.json")),
 		)
 	}
-	kept = append(kept, pathParts(layout.containerCreations), pathParts(layout.jobContainerCreations))
+	for _, record := range layout.records() {
+		kept = append(kept, pathParts(record))
+	}
 	return trimFolder(ctx, root, nil, kept)
 }
 

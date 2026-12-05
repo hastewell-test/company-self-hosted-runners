@@ -39,11 +39,27 @@ type settings struct {
 }
 
 type storageLayout struct {
-	dockerData            string
-	containerCreations    string
-	imagesToLoad          string
-	jobDockerData         string
-	jobContainerCreations string
+	runnerDocker dockerLayout
+	jobDocker    dockerLayout
+	imagesToLoad string
+}
+
+type dockerLayout struct {
+	data               string
+	containerCreations string
+	imagePulls         string
+}
+
+func (l storageLayout) dockers() []dockerLayout {
+	return []dockerLayout{l.runnerDocker, l.jobDocker}
+}
+
+func (l storageLayout) records() []string {
+	var records []string
+	for _, docker := range l.dockers() {
+		records = append(records, docker.containerCreations, docker.imagePulls)
+	}
+	return records
 }
 
 func main() {
@@ -89,11 +105,13 @@ func readSettings() (settings, error) {
 		runnerImagesFolder: required["RUNNER_IMAGES_FOLDER"],
 	}
 	for name, field := range map[string]*string{
-		"DOCKER_DATA_IN_STORAGE":                    &s.layout.dockerData,
-		"CONTAINER_CREATIONS_IN_STORAGE":            &s.layout.containerCreations,
+		"DOCKER_DATA_IN_STORAGE":                    &s.layout.runnerDocker.data,
+		"CONTAINER_CREATIONS_IN_STORAGE":            &s.layout.runnerDocker.containerCreations,
+		"IMAGE_PULLS_IN_STORAGE":                    &s.layout.runnerDocker.imagePulls,
 		"IMAGES_TO_LOAD_IN_STORAGE":                 &s.layout.imagesToLoad,
-		"JOB_DOCKER_DATA_IN_STORAGE":                &s.layout.jobDockerData,
-		"JOB_DOCKER_CONTAINER_CREATIONS_IN_STORAGE": &s.layout.jobContainerCreations,
+		"JOB_DOCKER_DATA_IN_STORAGE":                &s.layout.jobDocker.data,
+		"JOB_DOCKER_CONTAINER_CREATIONS_IN_STORAGE": &s.layout.jobDocker.containerCreations,
+		"JOB_DOCKER_IMAGE_PULLS_IN_STORAGE":         &s.layout.jobDocker.imagePulls,
 	} {
 		if *field = setting.Text(name); *field == "" || !filepath.IsLocal(*field) {
 			return s, fmt.Errorf("the setting %s is not a path inside a storage: %q", name, *field)
@@ -180,7 +198,8 @@ func (c *imageCache) takeFromStorage(ctx context.Context, s settings) {
 		log.Error("could not take the pulled images from the storage", "storage", s.storageToTakeFrom, "error", err)
 		return
 	}
-	for _, record := range []string{s.layout.containerCreations, s.layout.jobContainerCreations} {
+	for _, docker := range s.layout.dockers() {
+		record := docker.containerCreations
 		if err := removeBeneath(s.storageToTakeFrom, record); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Error(
 				"could not remove the record of container creations that was taken",
