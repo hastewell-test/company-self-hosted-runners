@@ -6,12 +6,10 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     steps:
-      - run: docker version --format '{{.Server.Version}}'; docker info --format '{{.Driver}} {{json .DriverStatus}}'
-      - run: docker pull -q alpine:3.22
-      - run: printf 'FROM alpine:3.22\nRUN touch /x\n' | docker buildx build -q --load -t vsc-test-features -
+      - run: docker run --privileged -d --name inner docker:29.10.1-dind && sleep 15
+      - run: docker exec inner docker info --format '{{.Driver}} {{json .DriverStatus}}'
+      - run: docker exec inner docker pull -q alpine:3.22
+      - run: docker exec inner sh -c "printf 'FROM alpine:3.22\nRUN touch /x\n' | docker buildx build -q --load -t vsc-test-features -"
       - run: |
-          for image in docker.io/library/alpine:3.22 docker.io/library/vsc-test-features:latest; do
-            digest=$(sudo ctr -n moby images ls | awk -v name="$image" '$1 == name { print $3 }')
-            echo "$image $digest"
-            sudo ctr -n moby content ls | awk -v digest="$digest" '$1 == digest'
-          done
+          docker exec inner sh -c 'ls /var/run/docker/containerd/ 2>&1; which ctr; ls /run/containerd 2>&1'
+          docker exec inner sh -c 'for s in /var/run/docker/containerd/containerd.sock /run/containerd/containerd.sock; do [ -S $s ] && ctr --address $s -n moby images ls && ctr --address $s -n moby content ls; done' | cut -c1-400
