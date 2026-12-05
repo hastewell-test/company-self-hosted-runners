@@ -33,6 +33,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
+      - name: Move Docker's data to the larger disk
+        run: |
+          df -h / /mnt
+          sudo systemctl stop docker.service docker.socket
+          sudo mkdir -p /mnt/docker
+          if [ -f /etc/docker/daemon.json ]; then
+            sudo jq '. + {"data-root": "/mnt/docker"}' /etc/docker/daemon.json > daemon.json
+          else
+            echo '{"data-root": "/mnt/docker"}' > daemon.json
+          fi
+          sudo mv daemon.json /etc/docker/daemon.json
+          sudo systemctl start docker.socket docker.service
+          docker info --format '{{.DockerRootDir}}'
+
       - name: Lift the limit on user namespaces
         if: inputs.lift-user-namespace-limit
         run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
@@ -81,6 +95,7 @@ jobs:
           end=$(( $(date +%s) + MINUTES * 60 ))
           while (( $(date +%s) < end )); do
             sleep 30
+            if (( $(date +%s) % 300 < 30 )); then df -h / /mnt | tail -n +2; fi
           done
 
       - name: Start the host again with every file system allowed
@@ -107,6 +122,7 @@ jobs:
           end=$(( $(date +%s) + MINUTES * 60 ))
           while (( $(date +%s) < end )); do
             sleep 30
+            if (( $(date +%s) % 300 < 30 )); then df -h / /mnt | tail -n +2; fi
           done
 
       - name: Show the logs
