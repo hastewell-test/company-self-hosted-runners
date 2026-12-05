@@ -7,9 +7,20 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - run: docker run --privileged -d --name inner docker:29.10.1-dind && sleep 15
-      - run: docker exec inner docker info --format '{{.Driver}} {{json .DriverStatus}}'
-      - run: docker exec inner docker pull -q alpine:3.22
-      - run: docker exec inner sh -c "printf 'FROM alpine:3.22\nRUN touch /x\n' | docker buildx build -q --load -t vsc-test-features -"
+      - run: docker exec inner apk add --no-cache --quiet nodejs npm
       - run: |
-          docker exec inner sh -c 'ls /var/run/docker/containerd/ 2>&1; which ctr; ls /run/containerd 2>&1'
-          docker exec inner sh -c 'for s in /var/run/docker/containerd/containerd.sock /run/containerd/containerd.sock; do [ -S $s ] && ctr --address $s -n moby images ls && ctr --address $s -n moby content ls; done' | cut -c1-400
+          docker exec inner sh -c '
+            mkdir -p /work && cd /work &&
+            echo "{\"image\": \"mcr.microsoft.com/devcontainers/base:ubuntu\"}" |
+            npx --yes @devcontainers/cli@0.90.0 up --workspace-folder /work --override-config /dev/stdin --no-lockfile \
+              --additional-features "{\"ghcr.io/hastewell-test/dev-container-features/claude-code:2.0.0@sha256:f39b64e556e8408244172cbfcb7bf504706e65bbec86b5e4e28270ee4591901e\":{\"version\":\"2.1.325\"}}" \
+              --skip-post-create > /dev/null 2> /tmp/up.log; echo "up exit $?"; tail -5 /tmp/up.log'
+      - run: |
+          docker exec inner sh -c '
+            s=/var/run/docker/containerd/containerd.sock
+            ctr --address $s -n moby images ls | cut -c1-220
+            for name in $(ctr --address $s -n moby images ls -q); do
+              digest=$(ctr --address $s -n moby images ls | awk -v n="$name" "\$1 == n { print \$3 }")
+              echo "== $name $digest"
+              ctr --address $s -n moby content ls | awk -v d="$digest" "\$1 == d { print \$NF }" | tr , "\n" | grep -v gc.ref
+            done'
