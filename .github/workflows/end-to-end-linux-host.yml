@@ -13,6 +13,12 @@ on:
         description: Whether the machine's limit on user namespaces is lifted before the host starts.
         type: boolean
         default: true
+      storage-kind:
+        description: The storage the machine allows at the first start (btrfs, xfs or none for no copy-on-write).
+        default: btrfs
+      restart-minutes:
+        description: When above 0, the host is stopped after the first period and started again with every file system allowed, then runs this long.
+        default: "0"
 
 jobs:
   host:
@@ -27,6 +33,28 @@ jobs:
       - name: Lift the limit on user namespaces
         if: inputs.lift-user-namespace-limit
         run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Block file systems for the first start
+        env:
+          STORAGE_KIND: ${{ inputs.storage-kind }}
+        run: |
+          case $STORAGE_KIND in
+            btrfs) blocked="" ;;
+            xfs) blocked="btrfs" ;;
+            none) blocked="btrfs xfs" ;;
+            *) echo "unknown storage kind $STORAGE_KIND"; exit 1 ;;
+          esac
+          for module in $blocked; do
+            if grep -q "/$module.ko" "/lib/modules/$(uname -r)/modules.builtin"; then
+              echo "$module is built into the kernel and cannot be blocked"; exit 1
+            fi
+            echo "install $module /bin/false" | sudo tee "/etc/modprobe.d/e2e-block-$module.conf"
+            sudo modprobe -r "$module" || true
+            if [ -d "/sys/module/$module" ]; then
+              echo "$module is still loaded"; exit 1
+            fi
+          done
+          lsmod | grep -E '^(btrfs|xfs) ' || echo "neither btrfs nor xfs is loaded"
 
       - name: Write the host settings
         env:
@@ -46,6 +74,24 @@ jobs:
         run: |
           docker compose up --detach --wait --wait-timeout 1200
           docker compose ps
+          docker compose exec --no-TTY host sh -c 'grep " /storage " /proc/mounts || echo "storage is no mount"; ls -A /storage'
+          end=$(( $(date +%s) + MINUTES * 60 ))
+          while (( $(date +%s) < end )); do
+            sleep 30
+          done
+
+      - name: Start the host again with every file system allowed
+        if: inputs.restart-minutes != '0'
+        working-directory: host
+        env:
+          MINUTES: ${{ inputs.restart-minutes }}
+        run: |
+          docker compose logs --timestamps host > ../first-start-host.log || true
+          docker compose down --timeout 120
+          sudo rm -f /etc/modprobe.d/e2e-block-*.conf
+          docker compose up --detach --wait --wait-timeout 1200
+          docker compose ps
+          docker compose exec --no-TTY host sh -c 'grep " /storage " /proc/mounts || echo "storage is no mount"; ls -A /storage'
           end=$(( $(date +%s) + MINUTES * 60 ))
           while (( $(date +%s) < end )); do
             sleep 30
@@ -55,6 +101,7 @@ jobs:
         if: always()
         working-directory: host
         run: |
+          cat ../first-start-host.log 2> /dev/null || true
           docker compose logs --timestamps || true
           docker compose exec --no-TTY host su rootless -c \
             "docker compose --project-directory /inner-docker-services logs --timestamps" || true
