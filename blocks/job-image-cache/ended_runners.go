@@ -37,6 +37,14 @@ func takeFromEndedRunners(ctx context.Context, s settings) error {
 		return fmt.Errorf("could not make the folder of ended runners: %w", err)
 	}
 	ended := &endedRunners{folder: s.endedRunnersFolder, layout: s.layout, maxWaiting: s.maxWaitingEndedRunners}
+	if !copyonwrite.CopiesShareData(s.endedRunnersFolder) {
+		log.Info(
+			"removes the storages of ended runners without caching their images, " +
+				"because the storage makes full copies, so no runner would get them from the cache",
+		)
+		ended.removeAllUntilStopped(ctx)
+		return nil
+	}
 	var batchDone chan struct{}
 	for {
 		ended.removeBeyondLimit(ctx)
@@ -58,6 +66,19 @@ func takeFromEndedRunners(ctx context.Context, s settings) error {
 			return nil
 		case <-batchDone:
 			batchDone = nil
+		case <-time.After(endedRunnersCheckInterval):
+		}
+	}
+}
+
+func (e *endedRunners) removeAllUntilStopped(ctx context.Context) {
+	for {
+		for _, storage := range e.storages() {
+			e.remove(ctx, storage)
+		}
+		select {
+		case <-ctx.Done():
+			return
 		case <-time.After(endedRunnersCheckInterval):
 		}
 	}

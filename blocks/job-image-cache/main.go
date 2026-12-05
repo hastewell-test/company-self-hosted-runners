@@ -194,7 +194,12 @@ func update(ctx context.Context, cache *imageCache, s settings) error {
 }
 
 func (c *imageCache) takeFromStorage(ctx context.Context, s settings) {
-	if err := c.ingestFromStorage(ctx, s); err != nil {
+	if !copyonwrite.CopiesShareData(s.storageToTakeFrom) {
+		log.Info(
+			"took no images from the storage, because it makes full copies, so no runner would get them from the cache",
+			"storage", s.storageToTakeFrom,
+		)
+	} else if err := c.ingestFromStorage(ctx, s); err != nil {
 		log.Error("could not take the pulled images from the storage", "storage", s.storageToTakeFrom, "error", err)
 		return
 	}
