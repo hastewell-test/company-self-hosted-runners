@@ -6,8 +6,8 @@ on:
       phases:
         description: >-
           Phases in order, separated by spaces. btrfs, xfs or none starts a new host with new storage and allows only
-          that storage (none allows neither btrfs nor XFS); restart starts the host again with its storage and every
-          file system allowed.
+          that storage (none allows neither btrfs nor XFS), and with +no-ipv6-reject also blocks the kernel modules for
+          rejecting IPv6; restart starts the host again with its storage and every module allowed.
         default: btrfs
       signal-issue:
         description: The issue whose new comment "next" ends the current phase.
@@ -70,13 +70,16 @@ jobs:
         run: |
           allow_only() {
             local blocked module
-            case $1 in
+            case ${1%+no-ipv6-reject} in
               btrfs) blocked="xfs" ;;
               xfs) blocked="btrfs" ;;
               none) blocked="btrfs xfs" ;;
               all) blocked="" ;;
               *) echo "unknown phase $1"; exit 1 ;;
             esac
+            if [ "${1%+no-ipv6-reject}" != "$1" ]; then
+              blocked="$blocked ip6t_REJECT nft_reject_ipv6 nf_reject_ipv6"
+            fi
             sudo rm -f /etc/modprobe.d/e2e-block-*.conf
             for module in $blocked; do
               if grep -q "/$module.ko" "/lib/modules/$(uname -r)/modules.builtin"; then
@@ -88,7 +91,7 @@ jobs:
                 echo "$module is still loaded"; exit 1
               fi
             done
-            lsmod | grep -E '^(btrfs|xfs) ' || echo "neither btrfs nor xfs is loaded"
+            lsmod | grep -E '^(btrfs|xfs|ip6t_REJECT|nft_reject_ipv6|nf_reject_ipv6) ' || echo "none of the watched modules is loaded"
           }
 
           apply_restart_settings() {
@@ -118,6 +121,7 @@ jobs:
           }
 
           save_logs() {
+            docker compose exec --no-TTY host sh -c 'echo "ended runner storages: $(ls -A /storage/sandboxes/ended-ephemeral-runners | wc -l)"' || true
             docker compose logs --timestamps host > "../phase-$1-host.log" 2>&1 || true
             docker compose exec --no-TTY host su rootless -c \
               "docker compose --project-directory /inner-docker-services logs --timestamps" \
