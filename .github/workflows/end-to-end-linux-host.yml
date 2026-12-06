@@ -105,6 +105,13 @@ jobs:
             done <<< "$RESTART_SETTINGS"
           }
 
+          show_health() {
+            echo "health $(date -u +%H:%M:%S): $(docker inspect --format '{{json .State.Health}}' "$(docker compose ps --quiet host)" \
+              | jq --compact-output '[.Status, .FailingStreak, (.Log[-1].Output // "")]')"
+            docker compose exec --no-TTY host su rootless -c \
+              "docker ps --all --format '  {{.Names}}: {{.Status}}'" || true
+          }
+
           wait_for_signal() {
             local since=$1 comments end=$(( $(date +%s) + PHASE_TIMEOUT_MINUTES * 60 )) next_df=0
             while (( $(date +%s) < end )); do
@@ -116,6 +123,7 @@ jobs:
               if (( $(date +%s) >= next_df )); then
                 df -h / | tail -n +2; next_df=$(( $(date +%s) + 300 ))
               fi
+              show_health
               sleep 15
             done
             echo "no signal within $PHASE_TIMEOUT_MINUTES minutes"
