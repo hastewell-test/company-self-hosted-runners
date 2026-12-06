@@ -3,8 +3,6 @@ services:
     extends:
       file: ../../../blocks/sandbox-with-inner-docker-services/compose.yaml
       service: sandbox
-    healthcheck:
-      disable: true
     environment:
       INNER_DOCKER_SERVICES_MODE: run-to-the-end
     volumes:

@@ -65,6 +65,7 @@ func (c *scaleSetController) takeJobsUntilDisconnected(
 	c.mutex.Lock()
 	c.client, c.session, c.scaleSetID = client, session, scaleSet.ID
 	c.mutex.Unlock()
+	problems.Clear(takingJobs)
 	log.Info(
 		"started listening for jobs",
 		"scale_set", scaleSet.Name, "labels", wanted.Labels, "max_runners", c.maxRunners,
@@ -86,7 +87,10 @@ func (c *scaleSetController) removeEndedProjectsEvery(ctx context.Context, inter
 				err = c.startWantedRunners(ctx, c.runnerRemoval.staying(running))
 			}
 			c.mutex.Unlock()
-			if err != nil && ctx.Err() == nil {
+			if err == nil {
+				problems.Clear(lookingAfterRunners)
+			} else if ctx.Err() == nil {
+				problems.Report(lookingAfterRunners, err)
 				log.Error("could not remove the projects that have ended or start the wanted runners", "error", err)
 			}
 		}

@@ -11,10 +11,13 @@ import (
 	"time"
 
 	"company-self-hosted-runners/blocks/go-library/githubapp"
+	"company-self-hosted-runners/blocks/go-library/health"
 	"company-self-hosted-runners/blocks/go-library/setting"
 )
 
 var log = slog.New(slog.NewTextHandler(os.Stdout, nil))
+
+var problems = health.NewProblems(log)
 
 const (
 	runnerProgramFolder            = "/home/runner"
@@ -61,7 +64,9 @@ func run(ctx context.Context) error {
 		return err
 	}
 	for {
+		roundStart := time.Now()
 		somethingToCleanUpStays := r.lookAfterRunners(ctx)
+		r.forgetProblemsSolvedSince(roundStart)
 		if runnerCount == 0 && !somethingToCleanUpStays {
 			return nil
 		}

@@ -12,7 +12,11 @@ ARG PROGRAM
 USER root
 RUN apk add --no-cache coreutils btrfs-progs
 COPY --from=build /program /usr/local/bin/${PROGRAM}
+HEALTHCHECK --interval=10s --retries=1 --start-period=10s --start-interval=2s \
+  CMD if [ -e /run/problems ]; then cat /run/problems; exit 1; fi
 
 FROM ghcr.io/actions/actions-runner:latest AS on-runner-image
 ARG PROGRAM
 COPY --from=build /program /usr/local/bin/${PROGRAM}
+HEALTHCHECK --interval=10s --retries=1 --start-period=10s --start-interval=2s \
+  CMD if [ -e /run/problems ]; then cat /run/problems; exit 1; fi

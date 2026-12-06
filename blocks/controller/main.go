@@ -11,12 +11,15 @@ import (
 	"time"
 
 	"company-self-hosted-runners/blocks/go-library/githubapp"
+	"company-self-hosted-runners/blocks/go-library/health"
 	"company-self-hosted-runners/blocks/go-library/setting"
 
 	"github.com/actions/scaleset"
 )
 
 var log = slog.New(slog.NewTextHandler(os.Stdout, nil))
+
+var problems = health.NewProblems(log)
 
 var systemInfo = scaleset.SystemInfo{System: "controller", Version: "1"}
 
@@ -25,6 +28,9 @@ const (
 	longestWaitBeforeReconnecting  = 2 * time.Minute
 	endedProjectsCheckInterval     = 5 * time.Second
 	startedNoRunnersMessage        = "started no runners, because the setting MAX_RUNNERS is 0"
+	takingJobs                     = "taking jobs from GitHub"
+	lookingAfterRunners            = "removing the ended runners and starting the wanted ones"
+	removingWaitingRunners         = "removing the runners that wait without a job"
 )
 
 func main() {
@@ -113,6 +119,7 @@ func takeJobsAndReconnect(ctx context.Context, takeJobsUntilDisconnected func() 
 		if time.Since(connectedAt) > longestWaitBeforeReconnecting {
 			wait = shortestWaitBeforeReconnecting
 		}
+		problems.Report(takingJobs, err)
 		log.Error(
 			"could not take jobs from GitHub, so the controller tries again after a wait",
 			"error", err, "wait", wait.String(),
@@ -156,9 +163,11 @@ func waitForRunnersToEnd(
 				registry, registeredID, err = clientOfRegisteredScaleSet(ctx, record)
 			}
 			if registry != nil {
+				problems.Clear(removingWaitingRunners)
 				runnerRemoval.removeIdle(ctx, registry, registeredID, staying, 0)
 			} else if !loggedMissingRegistry {
 				loggedMissingRegistry = true
+				problems.Report(removingWaitingRunners, err)
 				log.Error(
 					"could not remove the runners that wait without a job, so the controller waits for them",
 					"error", err,

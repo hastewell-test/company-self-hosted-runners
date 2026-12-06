@@ -6,6 +6,10 @@ container_creation_record_files=${CONTAINER_CREATION_RECORD_FILES:-}
 image_pull_record_file=${IMAGE_PULL_RECORD_FILE:-}
 command_once_started=${COMMAND_ONCE_STARTED:-}
 script_folder=$(dirname "$0")
+started_marker=/run/started
+image_preparation_failed_marker=/run/image-preparation-failed
+problems_since_file=/run/problems-since
+checked_since_start_marker=/run/checked-since-start
 compose_command="docker compose --project-directory /inner-docker-services"
 
 case $INNER_DOCKER_SERVICES_MODE in
@@ -40,7 +44,10 @@ stop_services_started_by_docker_itself() {
 
 prepare_images() {
   su rootless -c "sh $script_folder/prepare-images.sh" &
-  wait $! || exit_code=$?
+  wait $! || {
+    exit_code=$?
+    touch "$image_preparation_failed_marker"
+  }
 }
 
 run_project_to_the_end() {
@@ -88,7 +95,8 @@ set_up_inner_docker_services() {
   echo "$image_ids_before" | su rootless -c "sh $script_folder/remove-replaced-images.sh"
 }
 
-rm -f /run/started /tmp/project-only-image-ids /tmp/image-names-before-project-only
+rm -f "$started_marker" "$image_preparation_failed_marker" "$problems_since_file" "$checked_since_start_marker" \
+  /tmp/project-only-image-ids /tmp/image-names-before-project-only
 prepare_storage
 
 "$@" &
@@ -98,7 +106,7 @@ trap 'kill -TERM "$sandbox_process_id"; wait "$sandbox_process_id"; exit 0' TERM
 if [ -f /inner-docker-services/compose.yaml ]; then
   set_up_inner_docker_services
 fi
-touch /run/started
+touch "$started_marker"
 if [ -n "$command_once_started" ]; then
   run_command_once_started
 fi

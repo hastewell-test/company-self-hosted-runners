@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,6 +126,20 @@ func (r *registrar) retryLater(ctx context.Context, name, problem string, err er
 	}
 	log.Error(problem+", so the registrar tries again in a minute", "runner", name, "error", err)
 	r.retryAfter[name] = time.Now().Add(waitBeforeRetry)
+	problems.Report(lookingAfterRunner(name), fmt.Errorf("%s: %w", problem, err))
+}
+
+func (r *registrar) forgetProblemsSolvedSince(roundStart time.Time) {
+	for name, retryTime := range r.retryAfter {
+		if !retryTime.After(roundStart) {
+			delete(r.retryAfter, name)
+			problems.Clear(lookingAfterRunner(name))
+		}
+	}
+}
+
+func lookingAfterRunner(name string) string {
+	return "looking after the runner " + name
 }
 
 const unfinishedSuffix = ".new"

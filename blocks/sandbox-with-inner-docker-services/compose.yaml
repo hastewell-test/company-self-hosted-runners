@@ -5,7 +5,9 @@ services:
       service: sandbox
     entrypoint: ["sh", "/blocks/sandbox-with-inner-docker-services/entrypoint.sh", "sh", "/sandbox/entrypoint.sh"]
     healthcheck:
-      test: ["CMD", "test", "-f", "/run/started"]
+      test: ["CMD", "sh", "/blocks/sandbox-with-inner-docker-services/check-health.sh"]
+      interval: 10s
+      retries: 1
       start_period: 10m
       start_interval: 2s
     stop_grace_period: 30s
