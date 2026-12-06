@@ -56,8 +56,15 @@ pull_missing_images() {
 }
 
 save_images() {
-  local images image_ids
+  local images image image_ids
   images=$(project_images)
+  for image in $images; do
+    if ! docker image inspect "$image" > /dev/null 2>&1; then
+      echo "prepare-images: could not pull the image $image and has no saved copy of it," \
+        "so the sandbox stops and tries again when it starts next." >&2
+      exit 1
+    fi
+  done
   image_ids=$(for image in $images; do docker image inspect --format "$image {{.Id}}" "$image"; done)
   if [ "$image_ids" != "$(cat /images/saved-image-ids 2> /dev/null)" ]; then
     rm -f /images/saved-image-ids
