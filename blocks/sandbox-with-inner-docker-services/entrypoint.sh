@@ -34,6 +34,10 @@ wait_for_docker() {
   done
 }
 
+stop_services_started_by_docker_itself() {
+  su rootless -c "$compose_command stop"
+}
+
 prepare_images() {
   su rootless -c "sh $script_folder/prepare-images.sh" &
   wait $! || exit_code=$?
@@ -68,6 +72,7 @@ run_command_once_started() {
 set_up_inner_docker_services() {
   local image_ids_before
   wait_for_docker
+  stop_services_started_by_docker_itself
   if [ -n "$container_creation_record_files" ]; then
     record_container_creations
   fi
