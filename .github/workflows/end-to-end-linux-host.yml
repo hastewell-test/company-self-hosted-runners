@@ -78,7 +78,7 @@ jobs:
               *) echo "unknown phase $1"; exit 1 ;;
             esac
             if [ "${1%+no-ipv6-reject}" != "$1" ]; then
-              blocked="$blocked ip6t_REJECT nft_reject_ipv6 nf_reject_ipv6"
+              blocked="$blocked ip6t_REJECT nft_reject_inet nft_reject_ipv6 nf_reject_ipv6"
             fi
             sudo rm -f /etc/modprobe.d/e2e-block-*.conf
             for module in $blocked; do
@@ -91,7 +91,7 @@ jobs:
                 echo "$module is still loaded"; exit 1
               fi
             done
-            lsmod | grep -E '^(btrfs|xfs|ip6t_REJECT|nft_reject_ipv6|nf_reject_ipv6) ' || echo "none of the watched modules is loaded"
+            lsmod | grep -E '^(btrfs|xfs|ip6t_REJECT|nft_reject_inet|nft_reject_ipv6|nf_reject_ipv6) ' || echo "none of the watched modules is loaded"
           }
 
           apply_restart_settings() {
@@ -122,6 +122,12 @@ jobs:
 
           save_logs() {
             docker compose exec --no-TTY host sh -c 'echo "ended runner storages: $(ls -A /storage/sandboxes/ended-ephemeral-runners | wc -l)"' || true
+            docker compose exec --no-TTY host sh -c '
+              echo "IPv6 in host: disable_ipv6=$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6) rules: $(ip6tables -S reject-local-network 2>&1 | wc -l)"
+              for name in $(su rootless -c "docker ps --format {{.Names}}"); do
+                su rootless -c "docker exec $name sh -c \"echo IPv6 in $name: disable_ipv6=\\\$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6) rules: \\\$(ip6tables -S reject-local-network 2>&1 | wc -l)\"" || true
+              done' || true
+            lsmod | grep -E '^(ip6t_REJECT|nft_reject_inet|nft_reject_ipv6|nf_reject_ipv6) ' || echo "no IPv6 reject module is loaded"
             docker compose logs --timestamps host > "../phase-$1-host.log" 2>&1 || true
             docker compose exec --no-TTY host su rootless -c \
               "docker compose --project-directory /inner-docker-services logs --timestamps" \
