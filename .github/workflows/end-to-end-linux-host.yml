@@ -7,7 +7,8 @@ on:
         description: >-
           Phases in order, separated by spaces. btrfs, xfs or none starts a new host with new storage and allows only
           that storage (none allows neither btrfs nor XFS), and with +no-ipv6-reject also blocks the kernel modules for
-          rejecting IPv6; restart starts the host again with its storage and every module allowed.
+          rejecting IPv6; restart starts the host again with its storage and every module allowed; hard-stop kills the
+          host's processes at once, as a crash or power loss does, and starts it again.
         default: btrfs
       signal-issue:
         description: The issue whose new comment "next" ends the current phase.
@@ -128,6 +129,8 @@ jobs:
                 su rootless -c "docker exec $name sh -c \"echo IPv6 in $name: disable_ipv6=\\\$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6) rules: \\\$(ip6tables -S reject-local-network 2>&1 | wc -l)\"" || true
               done' || true
             lsmod | grep -E '^(ip6t_REJECT|nft_reject_inet|nft_reject_ipv6|nf_reject_ipv6) ' || echo "no IPv6 reject module is loaded"
+            docker compose exec --no-TTY host su rootless -c \
+              'docker inspect --format "{{.Name}} started {{.State.StartedAt}} finished {{.State.FinishedAt}} exit {{.State.ExitCode}}" $(docker ps --all --quiet)' || true
             docker compose logs --timestamps host > "../phase-$1-host.log" 2>&1 || true
             docker compose exec --no-TTY host su rootless -c \
               "docker compose --project-directory /inner-docker-services logs --timestamps" \
@@ -152,6 +155,8 @@ jobs:
               docker compose down --timeout 120
               allow_only all
               apply_restart_settings
+            elif [ "$phase" = hard-stop ]; then
+              docker compose kill --signal KILL host
             else
               docker compose down --volumes --timeout 120
               allow_only "$phase"
