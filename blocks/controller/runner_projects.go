@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"company-self-hosted-runners/blocks/go-library/copyonwrite"
@@ -31,6 +32,10 @@ func (p composeProject) isAlive() bool {
 		strings.Contains(p.Status, "paused")
 }
 
+func (r runnerProjects) owns(project composeProject) bool {
+	return project.ConfigFiles == r.composeFile
+}
+
 func (r runnerProjects) storageFolder(project string) string {
 	return filepath.Join(r.storageParentFolder, project)
 }
@@ -46,7 +51,7 @@ func (r runnerProjects) removeEnded(ctx context.Context) (runningRunners []strin
 	}
 	storageInUse := map[string]bool{}
 	for _, project := range projects {
-		if project.ConfigFiles != r.composeFile {
+		if !r.owns(project) {
 			continue
 		}
 		storageInUse[project.Name] = true
@@ -58,6 +63,32 @@ func (r runnerProjects) removeEnded(ctx context.Context) (runningRunners []strin
 		return nil, err
 	}
 	return runningRunners, nil
+}
+
+func (r runnerProjects) stopRunning(ctx context.Context) error {
+	projects, err := listComposeProjects(ctx)
+	if err != nil {
+		return err
+	}
+	var running []string
+	for _, project := range projects {
+		if r.owns(project) && project.isAlive() {
+			running = append(running, project.Name)
+		}
+	}
+	if len(running) > 0 {
+		log.Info("stops the runners, each one once its running job ends", "runners", len(running))
+	}
+	var stopping sync.WaitGroup
+	for _, project := range running {
+		stopping.Go(func() {
+			if err := stopProject(ctx, project); err != nil {
+				log.Error("could not stop a runner project, so it is left running", "project", project, "error", err)
+			}
+		})
+	}
+	stopping.Wait()
+	return nil
 }
 
 func listComposeProjects(ctx context.Context) ([]composeProject, error) {
@@ -131,6 +162,15 @@ func startProject(ctx context.Context, project, composeFile string, variables ..
 	up.Stdout, up.Stderr = os.Stdout, os.Stderr
 	if err := up.Run(); err != nil {
 		return fmt.Errorf("could not start the project %s: %w", project, err)
+	}
+	return nil
+}
+
+func stopProject(ctx context.Context, project string) error {
+	stop := exec.CommandContext(ctx, "docker", "compose", "--project-name", project, "stop")
+	stop.Stdout, stop.Stderr = os.Stdout, os.Stderr
+	if err := stop.Run(); err != nil {
+		return fmt.Errorf("could not stop the project %s: %w", project, err)
 	}
 	return nil
 }

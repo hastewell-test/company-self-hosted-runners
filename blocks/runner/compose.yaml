@@ -7,6 +7,7 @@ services:
       test: ["CMD", "test", "-f", "/run/started"]
       start_period: 10m
       start_interval: 2s
+    stop_grace_period: -1s
     volumes:
       - ..:/blocks:ro
       - /var/run/docker.sock:/var/run/docker.sock

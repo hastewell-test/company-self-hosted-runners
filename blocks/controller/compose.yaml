@@ -8,6 +8,7 @@ services:
         PROGRAM: controller
     user: root
     entrypoint: ["controller"]
+    stop_grace_period: -1s
     volumes:
       - ..:/blocks:ro
       - /var/run/docker.sock:/var/run/docker.sock

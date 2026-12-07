@@ -97,6 +97,16 @@ func (c *scaleSetController) removeEndedProjectsEvery(ctx context.Context, inter
 	}
 }
 
+func (c *scaleSetController) stopRunnersAfterTheirJobs(ctx context.Context) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	running, err := c.projects.removeEnded(ctx)
+	if err == nil && c.client != nil {
+		c.runnerRemoval.removeIdle(ctx, c.client, c.scaleSetID, c.runnerRemoval.staying(running), 0)
+	}
+	stopRunnersAfterTheirJobs(ctx, c.projects)
+}
+
 func (c *scaleSetController) Scale(ctx context.Context, message *scaleset.RunnerScaleSetMessage) error {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()

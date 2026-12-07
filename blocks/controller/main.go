@@ -105,6 +105,7 @@ func serve(ctx context.Context, maxRunners int, projects runnerProjects, record 
 	go controller.removeEndedProjectsEvery(ctx, endedProjectsCheckInterval)
 	takeJobs := func() error { return controller.takeJobsUntilDisconnected(ctx, app, record, wanted, host) }
 	takeJobsAndReconnect(ctx, takeJobs)
+	controller.stopRunnersAfterTheirJobs(context.WithoutCancel(ctx))
 	return nil
 }
 
@@ -132,7 +133,12 @@ func takeJobsAndReconnect(ctx context.Context, takeJobsUntilDisconnected func() 
 }
 
 func stopServing(ctx context.Context, projects runnerProjects, record scaleSetRecord) error {
-	if stopped, err := waitForRunnersToEnd(ctx, projects, record); err != nil || stopped {
+	stopped, err := waitForRunnersToEnd(ctx, projects, record)
+	if stopped || ctx.Err() != nil {
+		stopRunnersAfterTheirJobs(context.WithoutCancel(ctx), projects)
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	registered, found, err := record.read()
@@ -177,6 +183,12 @@ func waitForRunnersToEnd(
 		if !waitUnlessStopped(ctx, endedProjectsCheckInterval) {
 			return true, nil
 		}
+	}
+}
+
+func stopRunnersAfterTheirJobs(ctx context.Context, projects runnerProjects) {
+	if err := projects.stopRunning(ctx); err != nil {
+		log.Error("could not stop the runners, so they are left running", "error", err)
 	}
 }
 

@@ -10,7 +10,7 @@ services:
       retries: 1
       start_period: 10m
       start_interval: 2s
-    stop_grace_period: 30s
+    stop_grace_period: -1s
     environment:
       SUBUID_AND_SUBGID_COUNT: "200000"
       INNER_DOCKER_SERVICES_MODE: keep-running

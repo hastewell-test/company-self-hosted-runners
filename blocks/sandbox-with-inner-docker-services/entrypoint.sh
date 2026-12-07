@@ -42,6 +42,21 @@ stop_services_started_by_docker_itself() {
   su rootless -c "$compose_command stop"
 }
 
+stop_inner_docker_services() {
+  if [ -f /inner-docker-services/compose.yaml ] && su rootless -c "docker info" > /dev/null 2>&1; then
+    su rootless -c "$compose_command stop" || true
+  fi
+}
+
+stop_sandbox() {
+  if [ -n "${sandbox_process_id:-}" ]; then
+    stop_inner_docker_services
+    kill -TERM "$sandbox_process_id"
+    wait "$sandbox_process_id"
+  fi
+  exit 0
+}
+
 prepare_images() {
   su rootless -c "sh $script_folder/prepare-images.sh" &
   wait $! || {
@@ -95,13 +110,13 @@ set_up_inner_docker_services() {
   echo "$image_ids_before" | su rootless -c "sh $script_folder/remove-replaced-images.sh"
 }
 
+trap stop_sandbox TERM INT
 rm -f "$started_marker" "$image_preparation_failed_marker" "$problems_since_file" "$checked_since_start_marker" \
   /tmp/project-only-image-ids /tmp/image-names-before-project-only
 prepare_storage
 
 "$@" &
 sandbox_process_id=$!
-trap 'kill -TERM "$sandbox_process_id"; wait "$sandbox_process_id"; exit 0' TERM INT
 
 if [ -f /inner-docker-services/compose.yaml ]; then
   set_up_inner_docker_services

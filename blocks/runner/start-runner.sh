@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-rm --force /run/started
 trap 'exit 143' TERM INT
+rm --force /run/started
 
 runner_program_folder=/home/runner
 runners_folder=/storage/runners
@@ -12,6 +12,7 @@ installed_marker=.runner-program-installed
 forget_registration_request=.forget-registration
 checks_without_job_before_stopping=5
 checks_without_job=0
+stop_was_requested=no
 
 group_ids=$(id --groups runner | tr ' ' ,),$(stat --format %g /var/run/docker.sock)
 as_runner="setpriv --reuid=runner --regid=runner --groups=$group_ids --"
@@ -24,7 +25,7 @@ log() {
 
 wait_one_second() {
   sleep 1 &
-  wait $!
+  wait $! || true
 }
 
 copy_runner_program_into() {
@@ -55,17 +56,24 @@ install_runner_program() {
   fi
 }
 
-never() {
-  false
+request_stop() {
+  if [ "$stop_was_requested" = no ]; then
+    log "the runner was asked to stop, so it lets a running job finish and stops once it has had no job for a few seconds."
+  fi
+  stop_was_requested=yes
 }
 
-run_forwarding_signals_until() {
-  local stop_condition=$1
+is_asked_to_stop() {
+  [ "$stop_was_requested" = yes ]
+}
+
+run_until_asked_and_without_job_for_a_while() {
+  local is_asked=$1
   env --default-signal=INT "${@:2}" 9>&- &
   runner_process_id=$!
-  trap 'kill -TERM "$runner_process_id" 2> /dev/null || true; wait "$runner_process_id"; exit' TERM INT
+  trap request_stop TERM INT
   while kill -0 "$runner_process_id" 2> /dev/null; do
-    if "$stop_condition"; then
+    if is_asked_and_has_had_no_job_for_a_while "$is_asked"; then
       kill -TERM "$runner_process_id" 2> /dev/null || true
     fi
     wait_one_second
@@ -125,8 +133,13 @@ is_asked_to_forget_registration() {
   [ -e "$forget_registration_request" ]
 }
 
-is_asked_to_forget_registration_and_has_had_no_job_for_a_while() {
-  if ! is_asked_to_forget_registration || runner_runs_job; then
+is_asked_to_stop_or_forget_registration() {
+  is_asked_to_stop || is_asked_to_forget_registration
+}
+
+is_asked_and_has_had_no_job_for_a_while() {
+  local is_asked=$1
+  if ! "$is_asked" || runner_runs_job; then
     checks_without_job=0
     return 1
   fi
@@ -154,7 +167,7 @@ run_just_in_time_runner() {
   cd "$just_in_time_runner_folder"
   touch /run/started
   export ACTIONS_RUNNER_INPUT_JITCONFIG="$JITCONFIG"
-  run_forwarding_signals_until never env --unset JITCONFIG $as_runner ./run.sh
+  run_until_asked_and_without_job_for_a_while is_asked_to_stop env --unset JITCONFIG $as_runner ./run.sh
   exit "$exit_code"
 }
 
@@ -168,7 +181,10 @@ run_persisted_runner() {
   while :; do
     forget_registration_if_asked
     wait_for_registration
-    run_forwarding_signals_until is_asked_to_forget_registration_and_has_had_no_job_for_a_while $as_runner ./run.sh
+    run_until_asked_and_without_job_for_a_while is_asked_to_stop_or_forget_registration $as_runner ./run.sh
+    if is_asked_to_stop; then
+      exit "$exit_code"
+    fi
     if is_asked_to_forget_registration; then
       continue
     fi
