@@ -173,6 +173,13 @@ jobs:
             docker compose up --detach --wait --wait-timeout 1200
             docker compose ps
             docker compose exec --no-TTY host sh -c 'grep " /storage " /proc/mounts || echo "storage is no mount"; ls -A /storage'
+            docker compose exec --no-TTY host sh <<'CHECK'
+          device=$(awk '$2 == "/storage" { device = $1 } END { print device }' /proc/mounts)
+          echo "storage device $device: direct I/O $(cat /sys/block/${device#/dev/}/loop/dio 2>&1)," \
+            "sector size $(cat /sys/block/${device#/dev/}/queue/logical_block_size 2>&1)"
+          CHECK
+            lsblk --nodeps --output NAME,LOG-SEC,FSTYPE | grep -v '^loop' || true
+            docker compose logs host 2>&1 | grep -E "mount-copy-on-write-storage|losetup" || echo "no storage messages"
             echo "phase $number ($phase) is up at $(date -u +%H:%M:%SZ)"
             echo "::endgroup::"
             wait_for_signal "$started"
