@@ -35,9 +35,19 @@ make_storage() {
   fi
 }
 
+turn_on_direct_io() {
+  local device
+  device=$(awk '$2 == "/storage" { device = $1 } END { print device }' /proc/self/mounts)
+  if ! losetup --direct-io=on "$device"; then
+    echo "mount-copy-on-write-storage: could not turn on direct I/O for the storage file," \
+      "so its data may be kept twice in memory." >&2
+  fi
+}
+
 for file_system in btrfs xfs; do
   if [ -f "/storage/copy-on-write-storage.$file_system" ]; then
     mount_storage "$file_system"
+    turn_on_direct_io
     exit 0
   fi
 done
@@ -48,10 +58,12 @@ if [ -n "$(ls -A /storage)" ]; then
 fi
 
 if make_storage btrfs; then
+  turn_on_direct_io
   exit 0
 fi
 echo "mount-copy-on-write-storage: could not make btrfs storage, so the sandbox tries XFS." >&2
 if make_storage xfs; then
+  turn_on_direct_io
   exit 0
 fi
 echo "mount-copy-on-write-storage: could not make btrfs or XFS storage, so the storage is not copy-on-write." >&2

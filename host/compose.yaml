@@ -5,13 +5,17 @@ services:
     extends:
       file: ../blocks/sandbox-with-inner-docker-services/compose.yaml
       service: sandbox
-    pull_policy: &image-pull-policy ${IMAGE_PULL_POLICY:-always}
+    image: !reset null
+    build:
+      context: ../blocks/docker-image
+      dockerfile: with-copy-on-write-storage-tools.Dockerfile
+    pull_policy: build
     stop_grace_period: 1m
     environment:
       SUBUID_AND_SUBGID_COUNT: "1000000"
       USES_COPY_ON_WRITE_STORAGE: "yes"
       JOB_DOCKER_DATA_VOLUME: job-docker-data
-      IMAGE_PULL_POLICY: *image-pull-policy
+      IMAGE_PULL_POLICY: ${IMAGE_PULL_POLICY:-always}
       EPHEMERAL_RUNNERS_SCALE_SET_NAME: >-
         ${EPHEMERAL_RUNNERS_SCALE_SET_NAME:-${RUNNERS_OWNER:+${RUNNERS_INSTANCE:+${RUNNERS_OWNER}-${RUNNERS_INSTANCE}-ephemeral}}}
       PERSISTED_RUNNERS_NAME_PREFIX: >-
