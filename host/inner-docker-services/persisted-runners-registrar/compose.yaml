@@ -7,3 +7,9 @@ services:
       INNER_DOCKER_SERVICES_MODE: run-to-the-end
     volumes:
       - ./inner-docker-services:/inner-docker-services:ro
+
+  image-preparation:
+    extends:
+      service: sandbox
+    environment:
+      INNER_DOCKER_SERVICES_MODE: prepare-images

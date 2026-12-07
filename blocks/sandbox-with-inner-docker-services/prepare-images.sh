@@ -48,6 +48,11 @@ update_images() {
       "so the sandbox goes on with those it has." >&2
 }
 
+pull_missing_and_build_images() {
+  $compose_command pull --ignore-buildable --policy missing --quiet
+  $compose_command build --quiet
+}
+
 pull_missing_images() {
   local image
   for image in $(project_images); do
@@ -82,6 +87,8 @@ load_project_only_images
 
 if [ "$IMAGE_PULL_POLICY" = always ]; then
   update_images
+elif [ "$INNER_DOCKER_SERVICES_MODE" = prepare-images ]; then
+  pull_missing_and_build_images
 elif [ "$INNER_DOCKER_SERVICES_MODE" = save-images ]; then
   pull_missing_images
 fi

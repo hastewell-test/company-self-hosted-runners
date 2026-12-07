@@ -13,10 +13,10 @@ checked_since_start_marker=/run/checked-since-start
 compose_command="docker compose --project-directory /inner-docker-services"
 
 case $INNER_DOCKER_SERVICES_MODE in
-  keep-running | run-to-the-end | save-images) ;;
+  keep-running | run-to-the-end | prepare-images | save-images) ;;
   *)
     echo "sandbox-with-inner-docker-services: the setting INNER_DOCKER_SERVICES_MODE is none of keep-running," \
-      "run-to-the-end and save-images: $INNER_DOCKER_SERVICES_MODE" >&2
+      "run-to-the-end, prepare-images and save-images: $INNER_DOCKER_SERVICES_MODE" >&2
     exit 1
     ;;
 esac

@@ -6,7 +6,7 @@ services:
       file: ../../../../blocks/registrar/compose.yaml
       service: registrar
     environment:
-      RUNNER_COUNT: ${RUNNER_COUNT:?}
+      RUNNER_COUNT: ${RUNNER_COUNT:-}
       NAME_PREFIX: ${NAME_PREFIX:-}
       URL: ${URL:-}
       RUNNER_GROUP: ${RUNNER_GROUP:-}

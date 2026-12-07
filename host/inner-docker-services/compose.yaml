@@ -29,6 +29,18 @@ services:
         condition: service_completed_successfully
         required: false
 
+  persisted-runners-registrar-image-preparation:
+    extends:
+      file: persisted-runners-registrar/compose.yaml
+      service: image-preparation
+    volumes:
+      - /storage/sandboxes/persisted-runners-registrar:/storage
+      - /storage/saved-runner-images:/images:ro
+    depends_on:
+      runner-image-fetcher:
+        condition: service_completed_successfully
+        required: false
+
   persisted-runners-registrar:
     extends:
       file: persisted-runners-registrar/compose.yaml
@@ -48,6 +60,9 @@ services:
     restart: on-failure
     depends_on:
       persisted-runners-storage-seeder:
+        condition: service_completed_successfully
+        required: false
+      persisted-runners-registrar-image-preparation:
         condition: service_completed_successfully
         required: false
 
@@ -115,6 +130,9 @@ services:
       - /storage/job-image-cache:/storage/job-image-cache
       - /storage/deduplicator:/storage/deduplicator
     depends_on:
+      persisted-runners-registrar-image-preparation:
+        condition: service_completed_successfully
+        required: false
       persisted-runners:
         condition: service_healthy
         required: false
