@@ -10,17 +10,7 @@ mount_storage() {
 }
 
 make_storage() {
-  local file=/storage/copy-on-write-storage.$1 tools
-  if [ "$1" = btrfs ]; then
-    tools=btrfs-progs
-  else
-    tools=xfsprogs
-  fi
-  if ! apk add --no-cache --quiet "$tools"; then
-    echo "mount-copy-on-write-storage: could not install $tools," \
-      "so the sandbox stops and tries again when it starts next." >&2
-    exit 1
-  fi
+  local file=/storage/copy-on-write-storage.$1
   rm -f "$file.new"
   truncate -s "$(df -Pk /storage | awk 'NR == 2 { print $2 }')K" "$file.new"
   if [ "$1" = btrfs ]; then
