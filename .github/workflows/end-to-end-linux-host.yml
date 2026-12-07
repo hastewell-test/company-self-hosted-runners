@@ -8,7 +8,9 @@ on:
           Phases in order, separated by spaces. btrfs, xfs or none starts a new host with new storage and allows only
           that storage (none allows neither btrfs nor XFS), and with +no-ipv6-reject also blocks the kernel modules for
           rejecting IPv6; restart starts the host again with its storage and every module allowed; hard-stop kills the
-          host's processes at once, as a crash or power loss does, and starts it again.
+          host's processes at once, as a crash or power loss does, and starts it again; settings-change applies the
+          restart settings and lets docker compose up recreate the host; stop runs docker compose stop and starts the
+          host again (both with no time limit, timed).
         default: btrfs
       signal-issue:
         description: The issue whose new comment "next" ends the current phase.
@@ -165,12 +167,21 @@ jobs:
               apply_restart_settings
             elif [ "$phase" = hard-stop ]; then
               docker compose kill --signal KILL host
+            elif [ "$phase" = settings-change ]; then
+              apply_restart_settings
+              echo "settings changed, recreate starts at $(date -u +%H:%M:%SZ)"
+            elif [ "$phase" = stop ]; then
+              echo "stop starts at $(date -u +%H:%M:%SZ)"
+              docker compose stop host
+              echo "stop ended at $(date -u +%H:%M:%SZ)"
+              docker compose logs --timestamps --since 30m host 2>&1 | tail -n 40
             else
               docker compose down --volumes --timeout 120
               allow_only "$phase"
             fi
             started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
             docker compose up --detach --wait --wait-timeout 1200
+            echo "host is up again at $(date -u +%H:%M:%SZ)"
             docker compose ps
             docker compose exec --no-TTY host sh -c 'grep " /storage " /proc/mounts || echo "storage is no mount"; ls -A /storage'
             docker compose exec --no-TTY host sh <<'CHECK'
