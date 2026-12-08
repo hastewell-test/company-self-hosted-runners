@@ -1,5 +1,0 @@
-services:
-  sandbox:
-    labels:
-      runner-of-job: ${RUNNER_NAME:?}
-      run-of-job: ${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}

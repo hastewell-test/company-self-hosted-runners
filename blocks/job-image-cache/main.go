@@ -19,6 +19,7 @@ import (
 	"company-self-hosted-runners/blocks/go-library/copyonwrite"
 	"company-self-hosted-runners/blocks/go-library/imagecache"
 	"company-self-hosted-runners/blocks/go-library/setting"
+	"company-self-hosted-runners/blocks/go-library/slotstorage"
 )
 
 var log = slog.New(slog.NewTextHandler(os.Stdout, nil))
@@ -26,16 +27,16 @@ var log = slog.New(slog.NewTextHandler(os.Stdout, nil))
 const longestUnusedDays = int(math.MaxInt64 / (24 * time.Hour))
 
 type settings struct {
-	cacheFolder            string
-	storageToTakeFrom      string
-	storageToGiveTo        string
-	runnerImagesFolder     string
-	layout                 storageLayout
-	unusedDays             int
-	maxBytes               int64
-	endedRunnersFolder     string
-	maxWaitingEndedRunners int
-	localNetwork           []netip.Prefix
+	cacheFolder                  string
+	slotStoragesFolderToTakeFrom string
+	slotStoragesFolderToGiveTo   string
+	runnerImagesFolder           string
+	layout                       storageLayout
+	unusedDays                   int
+	maxBytes                     int64
+	endedRunnersFolder           string
+	maxWaitingEndedRunners       int
+	localNetwork                 []netip.Prefix
 }
 
 type storageLayout struct {
@@ -99,10 +100,10 @@ func readSettings() (settings, error) {
 		return settings{}, err
 	}
 	s := settings{
-		cacheFolder:        required["CACHE_FOLDER"],
-		storageToTakeFrom:  setting.Text("DOCKER_STORAGE_TO_TAKE_FROM"),
-		storageToGiveTo:    setting.Text("DOCKER_STORAGE_TO_GIVE_TO"),
-		runnerImagesFolder: required["RUNNER_IMAGES_FOLDER"],
+		cacheFolder:                  required["CACHE_FOLDER"],
+		slotStoragesFolderToTakeFrom: setting.Text("SLOT_STORAGES_FOLDER_TO_TAKE_FROM"),
+		slotStoragesFolderToGiveTo:   setting.Text("SLOT_STORAGES_FOLDER_TO_GIVE_TO"),
+		runnerImagesFolder:           required["RUNNER_IMAGES_FOLDER"],
 	}
 	for name, field := range map[string]*string{
 		"DOCKER_DATA_IN_STORAGE":                    &s.layout.runnerDocker.data,
@@ -181,43 +182,55 @@ func runWithLockedCache(
 }
 
 func update(ctx context.Context, cache *imageCache, s settings) error {
-	if s.storageToTakeFrom != "" {
-		cache.takeFromStorage(ctx, s)
+	if s.slotStoragesFolderToTakeFrom != "" {
+		for _, storage := range slotStorages(s.slotStoragesFolderToTakeFrom) {
+			cache.takeFromStorage(ctx, storage, s)
+		}
 	}
 	if err := cache.keepWithinLimits(s); err != nil {
 		return err
 	}
-	if s.storageToGiveTo != "" {
-		cache.giveToStorage(s)
+	if s.slotStoragesFolderToGiveTo != "" {
+		for _, storage := range slotStorages(s.slotStoragesFolderToGiveTo) {
+			cache.giveToStorage(storage, s)
+		}
 	}
 	return nil
 }
 
-func (c *imageCache) takeFromStorage(ctx context.Context, s settings) {
-	if !copyonwrite.CopiesShareData(s.storageToTakeFrom) {
+func slotStorages(folder string) []string {
+	storages, err := slotstorage.Folders(folder)
+	if err != nil {
+		log.Error("could not list the slot storages, so the cache leaves them as they are", "folder", folder, "error", err)
+	}
+	return storages
+}
+
+func (c *imageCache) takeFromStorage(ctx context.Context, storage string, s settings) {
+	if !copyonwrite.CopiesShareData(storage) {
 		log.Info(
 			"took no images from the storage, because it makes full copies, so no runner would get them from the cache",
-			"storage", s.storageToTakeFrom,
+			"storage", storage,
 		)
-	} else if err := c.ingestFromStorage(ctx, s); err != nil {
-		log.Error("could not take the pulled images from the storage", "storage", s.storageToTakeFrom, "error", err)
+	} else if err := c.ingestFromStorage(ctx, storage, s); err != nil {
+		log.Error("could not take the pulled images from the storage", "storage", storage, "error", err)
 		return
 	}
 	for _, docker := range s.layout.dockers() {
 		record := docker.containerCreations
-		if err := removeBeneath(s.storageToTakeFrom, record); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := removeBeneath(storage, record); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Error(
 				"could not remove the record of container creations that was taken",
-				"record", record, "error", err,
+				"storage", storage, "record", record, "error", err,
 			)
 		}
 	}
 }
 
-func (c *imageCache) giveToStorage(s settings) {
-	if !copyonwrite.CopiesShareData(s.storageToGiveTo) {
-		log.Info("gave the storage no cached images, because it makes full copies", "storage", s.storageToGiveTo)
-	} else if err := c.prepareLoadingInto(s.storageToGiveTo, s.layout); err != nil {
-		log.Error("could not give the cached images to the storage", "storage", s.storageToGiveTo, "error", err)
+func (c *imageCache) giveToStorage(storage string, s settings) {
+	if !copyonwrite.CopiesShareData(storage) {
+		log.Info("gave the storage no cached images, because it makes full copies", "storage", storage)
+	} else if err := c.prepareLoadingInto(storage, s.layout); err != nil {
+		log.Error("could not give the cached images to the storage", "storage", storage, "error", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"company-self-hosted-runners/blocks/go-library/githubapp"
+	"company-self-hosted-runners/blocks/go-library/slotstorage"
 
 	"github.com/actions/scaleset"
 	"github.com/actions/scaleset/listener"
@@ -18,26 +19,27 @@ type scaleSetController struct {
 	client          *scaleset.Client
 	session         listener.Client
 	scaleSetID      int
+	record          scaleSetRecord
 	maxRunners      int
-	projects        runnerProjects
-	storageTemplate string
+	readyRunners    int
+	runners         *runners
+	storageTemplate storageTemplate
 	runnerNames     runnerNamer
-	runnerRemoval   runnerRemoval
 	assignedJobs    int
 	mutex           sync.Mutex
 }
 
 func (c *scaleSetController) takeJobsUntilDisconnected(
-	ctx context.Context, app githubapp.App, record scaleSetRecord, wanted scaleSetSettings, host string,
+	ctx context.Context, app githubapp.App, wanted scaleSetSettings, host string,
 ) error {
-	if err := removeScaleSetRegisteredOtherwise(ctx, app, record, wanted); err != nil {
+	if err := removeScaleSetRegisteredOtherwise(ctx, app, c.record, wanted); err != nil {
 		return err
 	}
 	client, err := scaleSetClient(ctx, app, wanted.URL)
 	if err != nil {
 		return err
 	}
-	scaleSet, err := reconcileScaleSet(ctx, client, record, wanted)
+	scaleSet, err := reconcileScaleSet(ctx, client, c.record, wanted)
 	if err != nil {
 		return err
 	}
@@ -68,12 +70,26 @@ func (c *scaleSetController) takeJobsUntilDisconnected(
 	problems.Clear(takingJobs)
 	log.Info(
 		"started listening for jobs",
-		"scale_set", scaleSet.Name, "labels", wanted.Labels, "max_runners", c.maxRunners,
+		"scale_set", scaleSet.Name, "labels", strings.Join(wanted.Labels, ","), "max_runners", c.maxRunners,
 	)
 	return jobListener.Run(ctx, c)
 }
 
-func (c *scaleSetController) removeEndedProjectsEvery(ctx context.Context, interval time.Duration) {
+func (c *scaleSetController) waitForTemplateIfEveryRunnerNeedsNewStorage(ctx context.Context) bool {
+	if c.runners.projects.keepStorage {
+		return true
+	}
+	return c.storageTemplate.waitForOutcome(ctx)
+}
+
+func (c *scaleSetController) registry() runnerRegistry {
+	if c.client == nil {
+		return nil
+	}
+	return c.client
+}
+
+func (c *scaleSetController) lookAfterRunnersEvery(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -82,9 +98,9 @@ func (c *scaleSetController) removeEndedProjectsEvery(ctx context.Context, inter
 			return
 		case <-ticker.C:
 			c.mutex.Lock()
-			running, err := c.projects.removeEnded(ctx)
+			live, storageInUse, err := c.runners.lookAfter(ctx, c.registry(), c.scaleSetID)
 			if err == nil && c.client != nil {
-				err = c.startWantedRunners(ctx, c.runnerRemoval.staying(running))
+				err = c.startWantedRunners(ctx, c.runners.staying(live), storageInUse)
 			}
 			c.mutex.Unlock()
 			if err == nil {
@@ -97,16 +113,6 @@ func (c *scaleSetController) removeEndedProjectsEvery(ctx context.Context, inter
 	}
 }
 
-func (c *scaleSetController) stopRunnersAfterTheirJobs(ctx context.Context) {
-	c.mutex.Lock()
-	defer c.mutex.Unlock()
-	running, err := c.projects.removeEnded(ctx)
-	if err == nil && c.client != nil {
-		c.runnerRemoval.removeIdle(ctx, c.client, c.scaleSetID, c.runnerRemoval.staying(running), 0)
-	}
-	stopRunnersAfterTheirJobs(ctx, c.projects)
-}
-
 func (c *scaleSetController) Scale(ctx context.Context, message *scaleset.RunnerScaleSetMessage) error {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -114,19 +120,18 @@ func (c *scaleSetController) Scale(ctx context.Context, message *scaleset.Runner
 	if err := c.acquireAvailableJobs(ctx, message); err != nil {
 		return err
 	}
-	running, err := c.projects.removeEnded(ctx)
-	if err != nil {
-		return err
-	}
 	if message != nil {
-		c.runnerRemoval.noteJobs(message)
+		c.runners.noteJobs(message)
 		if message.Statistics != nil {
 			c.assignedJobs = message.Statistics.TotalAssignedJobs
 		}
 	}
-	staying := c.runnerRemoval.staying(running)
-	c.runnerRemoval.removeIdle(ctx, c.client, c.scaleSetID, staying, c.wantedRunnerCount())
-	return c.startWantedRunners(ctx, c.runnerRemoval.staying(running))
+	live, storageInUse, err := c.runners.lookAfter(ctx, c.registry(), c.scaleSetID)
+	if err != nil {
+		return err
+	}
+	c.runners.removeIdle(ctx, c.client, c.scaleSetID, live, c.wantedRunnerCount())
+	return c.startWantedRunners(ctx, c.runners.staying(live), storageInUse)
 }
 
 func (c *scaleSetController) acquireAvailableJobs(ctx context.Context, message *scaleset.RunnerScaleSetMessage) error {
@@ -144,16 +149,44 @@ func (c *scaleSetController) acquireAvailableJobs(ctx context.Context, message *
 }
 
 func (c *scaleSetController) wantedRunnerCount() int {
-	return min(c.maxRunners, c.assignedJobs)
+	return min(c.maxRunners, c.readyRunners+c.assignedJobs)
 }
 
-func (c *scaleSetController) startWantedRunners(ctx context.Context, staying []string) error {
-	for running := len(staying); running < c.wantedRunnerCount(); running++ {
-		if err := c.startRunner(ctx); err != nil {
+func (c *scaleSetController) startWantedRunners(
+	ctx context.Context, staying []liveRunner, storageInUse map[string]bool,
+) error {
+	missing := c.wantedRunnerCount() - len(staying)
+	if c.runners.projects.keepStorage {
+		c.startSlotRunners(ctx, missing, storageInUse)
+		return nil
+	}
+	return c.startFreshRunners(ctx, missing)
+}
+
+func (c *scaleSetController) startFreshRunners(ctx context.Context, missing int) error {
+	for ; missing > 0; missing-- {
+		name, project := c.runnerNames.newRunner()
+		if err := c.startRunner(ctx, name, project, 0); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (c *scaleSetController) startSlotRunners(ctx context.Context, missing int, storageInUse map[string]bool) {
+	for slot := 1; slot <= c.maxRunners && missing > 0; slot++ {
+		if storageInUse[slotstorage.Name(slot)] || c.runners.slots.waits(slot) {
+			continue
+		}
+		if !c.storageTemplate.outcomeKnown() && !c.runners.projects.hasKeptStorage(slotstorage.Name(slot)) {
+			continue
+		}
+		missing--
+		name, project := c.runnerNames.newSlotRunner(slot)
+		if err := c.startRunner(ctx, name, project, slot); err != nil && ctx.Err() == nil {
+			c.runners.slots.noteStartFailed(slot, err)
+		}
+	}
 }
 
 func logGitHubMessage(message *scaleset.RunnerScaleSetMessage) {
@@ -192,23 +225,27 @@ func logGitHubMessage(message *scaleset.RunnerScaleSetMessage) {
 	}
 }
 
-func (c *scaleSetController) startRunner(ctx context.Context) error {
-	name := c.runnerNames.newName()
+func (c *scaleSetController) startRunner(ctx context.Context, name, project string, slot int) error {
+	registered := registration{Name: name, Project: project, Slot: slot, ScaleSetID: c.scaleSetID, RecordedAt: time.Now()}
+	if err := c.runners.registrations.record(registered); err != nil {
+		return err
+	}
 	jitConfig, err := c.client.GenerateJitRunnerConfig(
 		ctx, &scaleset.RunnerScaleSetJitRunnerSetting{Name: name, WorkFolder: "_work"}, c.scaleSetID,
 	)
 	if err != nil {
 		return fmt.Errorf("could not get a just-in-time configuration for a new runner: %w", err)
 	}
-	storage, err := makeRunnerStorage(ctx, c.projects.storageFolder(name), c.storageTemplate, name)
-	if err != nil {
+	if jitConfig.Runner == nil {
+		return fmt.Errorf("GitHub answered the just-in-time configuration of %s without its runner", name)
+	}
+	registered.RunnerID = jitConfig.Runner.ID
+	if err := c.runners.registrations.record(registered); err != nil {
 		return err
 	}
-	if err := c.projects.start(
-		ctx, name, "JITCONFIG="+jitConfig.EncodedJITConfig, "STORAGE_FOLDER="+storage,
-	); err != nil {
+	if err := c.runners.start(ctx, registered, jitConfig.EncodedJITConfig, c.storageTemplate.folder); err != nil {
 		return err
 	}
-	log.Info("started a runner", "project", name)
+	log.Info("started a runner", "project", project, "registration", name)
 	return nil
 }

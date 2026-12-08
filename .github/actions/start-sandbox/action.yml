@@ -1,8 +1,9 @@
 name: Start sandbox
 description: >-
   Starts a sandbox, which is a container with a Docker of its own. Keeps the containers of the sandbox's Docker from
-  connecting to the local network. Removes the sandboxes that earlier runs left on the same runner. The sandbox runs
-  until it is stopped. Makes commands that run the sandbox's Docker and copy the working directory into the sandbox.
+  connecting to the local network. Removes the sandboxes that earlier jobs left on the same runner. The sandbox runs
+  until the job ends, also when the job is cancelled, and is then stopped and removed. Makes commands that run the
+  sandbox's Docker and copy the working directory into the sandbox.
 
 inputs:
   name:
@@ -24,28 +25,17 @@ inputs:
     default: "false"
 
 outputs:
-  container-id:
-    description: The ID of the sandbox's container.
-    value: ${{ steps.start.outputs.container-id }}
   sandbox-docker-path:
     description: >-
       The path of a command that runs the sandbox's Docker, is called like docker itself, and always passes its
       standard input on to it.
-    value: ${{ steps.start.outputs.sandbox-docker-path }}
   copy-working-directory-into-sandbox-path:
     description: >-
       The path of a command that copies its working directory into the sandbox, to the same path, without the
       credentials that Git configuration files hold in URLs and extra headers. It takes the owner of the copied files
       as a user ID and a group ID, such as 1000:1000, as the containers of the sandbox's Docker see them.
-    value: ${{ steps.start.outputs.copy-working-directory-into-sandbox-path }}
 
 runs:
-  using: composite
-  steps:
-    - id: start
-      shell: bash
-      env:
-        SANDBOX_NAME: ${{ inputs.name }}
-        COMPOSE_OVERRIDE_CONTENT: ${{ inputs.compose-override-content }}
-        KEEP_IMAGES: ${{ inputs.keep-images }}
-      run: bash "$GITHUB_ACTION_PATH/start-sandbox-of-job.sh"
+  using: node24
+  main: main.js
+  post: post.js

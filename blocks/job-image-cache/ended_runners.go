@@ -159,9 +159,7 @@ func (e *endedRunners) startBatch() []string {
 func (e *endedRunners) cache(ctx context.Context, s settings, batch []string) {
 	err := runWithLockedCache(ctx, s, func(ctx context.Context, cache *imageCache, s settings) error {
 		for _, storage := range batch {
-			fromStorage := s
-			fromStorage.storageToTakeFrom = filepath.Join(e.folder, storage)
-			if err := cache.ingestFromStorage(ctx, fromStorage); err != nil {
+			if err := cache.ingestFromStorage(ctx, filepath.Join(e.folder, storage), s); err != nil {
 				log.Error(
 					"could not take the pulled images from the storage of an ended runner",
 					"storage", storage, "error", err,

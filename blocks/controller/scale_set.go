@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 
 	"company-self-hosted-runners/blocks/go-library/githubapp"
+	"company-self-hosted-runners/blocks/go-library/jsonfile"
 
 	"github.com/actions/scaleset"
 )
@@ -19,7 +21,7 @@ type scaleSetSettings struct {
 	URL         string
 	Name        string
 	RunnerGroup string
-	Labels      string
+	Labels      []string
 }
 
 type registeredScaleSet struct {
@@ -53,14 +55,7 @@ func (r scaleSetRecord) read() (registeredScaleSet, bool, error) {
 }
 
 func (r scaleSetRecord) write(registered registeredScaleSet) error {
-	data, err := json.Marshal(registered)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(r.file+".new", data, 0o600); err != nil {
-		return fmt.Errorf("could not write the record of the registered scale set: %w", err)
-	}
-	return os.Rename(r.file+".new", r.file)
+	return jsonfile.Write(r.file, registered)
 }
 
 func (r scaleSetRecord) remove() error {
@@ -121,12 +116,31 @@ func runnerGroupID(ctx context.Context, client *scaleset.Client, runnerGroup str
 	return group.ID, nil
 }
 
-func labelsOf(labelList string) []scaleset.Label {
-	var labels []scaleset.Label
-	for _, label := range strings.Split(labelList, ",") {
-		if label = strings.TrimSpace(label); label != "" {
-			labels = append(labels, scaleset.Label{Name: label})
+func scaleSetLabels(labelList string, addDefaultLabels bool) ([]string, error) {
+	var labels []string
+	if addDefaultLabels {
+		processorLabel, found := processorLabels[runtime.GOARCH]
+		if !found {
+			return nil, fmt.Errorf("the runner program has no label for the processor %s", runtime.GOARCH)
 		}
+		labels = append(labels, "self-hosted", "Linux", processorLabel)
+	}
+	for _, label := range strings.Split(labelList, ",") {
+		label = strings.TrimSpace(label)
+		isNew := !slices.ContainsFunc(labels, func(known string) bool { return strings.EqualFold(known, label) })
+		if label != "" && isNew {
+			labels = append(labels, label)
+		}
+	}
+	return labels, nil
+}
+
+var processorLabels = map[string]string{"amd64": "X64", "arm64": "ARM64", "arm": "ARM"}
+
+func labelsOf(names []string) []scaleset.Label {
+	labels := make([]scaleset.Label, 0, len(names))
+	for _, name := range names {
+		labels = append(labels, scaleset.Label{Name: name})
 	}
 	return labels
 }

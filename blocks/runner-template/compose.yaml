@@ -1,13 +1,13 @@
 services:
-  ephemeral-runner-template:
+  runner-template:
     build:
       context: ..
       dockerfile: go-program.Dockerfile
       target: on-docker-image
       args:
-        PROGRAM: ephemeral-runner-template
+        PROGRAM: runner-template
     user: root
-    entrypoint: ["ephemeral-runner-template"]
+    entrypoint: ["runner-template"]
     volumes:
       - ..:/blocks:ro
       - /var/run/docker.sock:/var/run/docker.sock

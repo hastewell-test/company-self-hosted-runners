@@ -1,18 +1,18 @@
 #!/bin/sh
 set -eu
 
-: "${JOB_DOCKER_DATA_VOLUME:?}" "${UNUSED_DAYS:?}" "${MAX_SIZE:?}"
+: "${JOB_DOCKER_DATA_VOLUME:?}" "${UNUSED_DAYS:?}" "${MAX_SIZE:?}" "${ROUND_DUE_IF_LAST_ROUND_BEFORE:?}"
 sandbox_block_folder=/blocks/sandbox
 helper_project_name=job-docker-image-and-build-cache-removal
 record_name=images-of-created-containers-for-image-removal
 last_uses_name=last-uses-of-images
+last_finished_round_file=/storage/last-finished-image-removal-round
 helper_exit_code_when_docker_data_is_in_use=75
 seconds_between_rounds=$((24 * 60 * 60))
-seconds_between_retries=$((60 * 60))
 helper_start_log=$(mktemp)
 
 log() {
-  echo "remove-unused-images-and-build-cache-daily: $1" >&2
+  echo "remove-unused-images-and-build-cache-when-due: $1" >&2
 }
 
 start_helper() {
@@ -46,7 +46,7 @@ remove_unused_images_and_build_cache_of_job_docker() {
   stop_helper
   container_id=$(start_helper) || exit_code=$?
   if [ "$exit_code" = "$helper_exit_code_when_docker_data_is_in_use" ]; then
-    log "a job uses the job Docker, so its unused images and build cache are removed in an hour"
+    log "a job uses the job Docker, so its unused images and build cache are removed at the next start"
     return 1
   fi
   if [ "$exit_code" != 0 ]; then
@@ -60,42 +60,40 @@ remove_unused_images_and_build_cache_of_job_docker() {
   stop_helper
 }
 
-wait_until() {
-  local time=$1 seconds_left
-  seconds_left=$((time - $(date +%s)))
-  if [ "$seconds_left" -gt 0 ]; then
-    sleep "$seconds_left"
+last_finished_round() {
+  local time
+  time=$(cat "$last_finished_round_file" 2> /dev/null) || return 1
+  case $time in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  echo "$time"
+}
+
+round_is_due() {
+  local last_round now
+  last_round=$(last_finished_round) || return 0
+  now=$(date +%s)
+  [ "$last_round" -lt "$ROUND_DUE_IF_LAST_ROUND_BEFORE" ] || [ "$last_round" -gt "$now" ] ||
+    [ "$((now - last_round))" -ge "$seconds_between_rounds" ]
+}
+
+note_finished_round() {
+  local time=$1
+  echo "$time" > "$last_finished_round_file.new"
+  mv "$last_finished_round_file.new" "$last_finished_round_file"
+}
+
+remove_unused_images_and_build_cache_when_due() {
+  local started_at job_docker_round_finished=yes
+  if ! round_is_due; then
+    return 0
+  fi
+  started_at=$(date +%s)
+  remove_unused_images_and_build_cache_of_job_docker || job_docker_round_finished=no
+  remove_unused_images_and_build_cache_of_runners_docker
+  if [ "$job_docker_round_finished" = yes ]; then
+    note_finished_round "$started_at"
   fi
 }
 
-earlier_of() {
-  local first=$1 second=$2
-  if [ "$first" -lt "$second" ]; then
-    echo "$first"
-  else
-    echo "$second"
-  fi
-}
-
-remove_unused_images_and_build_cache_daily() {
-  local now next_round_of_job_docker next_round_of_runners_docker
-  next_round_of_job_docker=$(date +%s)
-  next_round_of_runners_docker=$next_round_of_job_docker
-  while :; do
-    now=$(date +%s)
-    if [ "$now" -ge "$next_round_of_job_docker" ]; then
-      if remove_unused_images_and_build_cache_of_job_docker; then
-        next_round_of_job_docker=$((now + seconds_between_rounds))
-      else
-        next_round_of_job_docker=$((now + seconds_between_retries))
-      fi
-    fi
-    if [ "$now" -ge "$next_round_of_runners_docker" ]; then
-      remove_unused_images_and_build_cache_of_runners_docker
-      next_round_of_runners_docker=$((now + seconds_between_rounds))
-    fi
-    wait_until "$(earlier_of "$next_round_of_job_docker" "$next_round_of_runners_docker")"
-  done
-}
-
-remove_unused_images_and_build_cache_daily
+remove_unused_images_and_build_cache_when_due

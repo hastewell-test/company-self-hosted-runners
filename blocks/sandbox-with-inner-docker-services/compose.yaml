@@ -20,7 +20,7 @@ services:
       USES_COPY_ON_WRITE_STORAGE: "no"
       CONTAINER_CREATION_RECORD_FILES: ""
       IMAGE_PULL_RECORD_FILE: ""
-      COMMAND_ONCE_STARTED: ""
+      COMMAND_BEFORE_INNER_DOCKER_SERVICES: ""
     volumes:
       - ..:/blocks:ro
       - ./daemon.json:/home/rootless/.config/docker/daemon.json:ro

@@ -1,0 +1,11 @@
+name: persisted-runner
+
+services:
+  runner:
+    extends:
+      file: ../../../../../blocks/runner/compose.yaml
+      service: runner
+    command: ["run-just-in-time"]
+    environment:
+      JITCONFIG: ${JITCONFIG:?}
+      SANDBOX_DOCKER_DATA_VOLUME: ${JOB_DOCKER_DATA_VOLUME:?}

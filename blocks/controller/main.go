@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"strconv"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -24,13 +24,14 @@ var problems = health.NewProblems(log)
 var systemInfo = scaleset.SystemInfo{System: "controller", Version: "1"}
 
 const (
-	shortestWaitBeforeReconnecting = 5 * time.Second
-	longestWaitBeforeReconnecting  = 2 * time.Minute
-	endedProjectsCheckInterval     = 5 * time.Second
-	startedNoRunnersMessage        = "started no runners, because the setting MAX_RUNNERS is 0"
-	takingJobs                     = "taking jobs from GitHub"
-	lookingAfterRunners            = "removing the ended runners and starting the wanted ones"
-	removingWaitingRunners         = "removing the runners that wait without a job"
+	shortestWaitBeforeRetrying  = 5 * time.Second
+	longestWaitBeforeRetrying   = 2 * time.Minute
+	endedProjectsCheckInterval  = 5 * time.Second
+	startedNoRunnersMessage     = "started no runners, because the setting MAX_RUNNERS is 0"
+	takingJobs                  = "taking jobs from GitHub"
+	lookingAfterRunners         = "removing the ended runners and starting the wanted ones"
+	removingWaitingRunners      = "removing the runners that wait without a job"
+	removingUnusedRegistrations = "removing the registrations that no runner uses"
 )
 
 func main() {
@@ -43,15 +44,19 @@ func main() {
 }
 
 func run(ctx context.Context) error {
-	maxRunners, err := strconv.Atoi(setting.Text("MAX_RUNNERS"))
-	if err != nil || maxRunners < 0 {
-		return fmt.Errorf("the setting MAX_RUNNERS is not a whole number of 0 or more: %q", setting.Text("MAX_RUNNERS"))
+	maxRunners, err := setting.WholeNumber("MAX_RUNNERS")
+	if err != nil {
+		return err
+	}
+	keepStorage, err := setting.YesOrNo("KEEP_RUNNER_STORAGE")
+	if err != nil {
+		return err
 	}
 	locations, err := setting.Required(
 		"RUNNER_COMPOSE_FILE",
 		"RUNNER_STORAGE_PARENT_FOLDER",
 		"ENDED_RUNNER_STORAGE_FOLDER",
-		"SCALE_SET_RECORD_FILE",
+		"STATE_FOLDER",
 	)
 	if err != nil {
 		return err
@@ -60,16 +65,44 @@ func run(ctx context.Context) error {
 		composeFile:         locations["RUNNER_COMPOSE_FILE"],
 		storageParentFolder: locations["RUNNER_STORAGE_PARENT_FOLDER"],
 		endedStorageFolder:  locations["ENDED_RUNNER_STORAGE_FOLDER"],
+		keepStorage:         keepStorage,
+		maxRunners:          maxRunners,
 	}
-	record := scaleSetRecord{file: locations["SCALE_SET_RECORD_FILE"]}
+	recorded := registrations{folder: filepath.Join(locations["STATE_FOLDER"], "registrations")}
+	if err := recorded.prepareFolder(); err != nil {
+		return err
+	}
+	record := scaleSetRecord{file: filepath.Join(locations["STATE_FOLDER"], "registered-scale-set.json")}
+	controller := &scaleSetController{runners: newRunners(projects, recorded), record: record}
 	if maxRunners == 0 {
-		return stopServing(ctx, projects, record)
+		return stopServing(ctx, controller)
 	}
-	return serve(ctx, maxRunners, projects, record)
+	startedAnew := runnersStartedAnewRecord{file: filepath.Join(locations["STATE_FOLDER"], "runners-started-anew.json")}
+	controller.runners.startedAnewAt, err = noteWhenRunnersStartedAnew(ctx, controller.runners, startedAnew)
+	if err != nil {
+		return err
+	}
+	return serve(ctx, maxRunners, controller)
 }
 
-func serve(ctx context.Context, maxRunners int, projects runnerProjects, record scaleSetRecord) error {
+func serve(ctx context.Context, maxRunners int, controller *scaleSetController) error {
 	settings, err := setting.Required("URL", "SCALE_SET_NAME", "LABELS", "RUNNER_GROUP", "APP_CLIENT_ID", "APP_PRIVATE_KEY")
+	if err != nil {
+		return err
+	}
+	readyRunners, err := setting.WholeNumber("READY_RUNNERS")
+	if err != nil {
+		return err
+	}
+	addDefaultLabels, err := setting.YesOrNo("ADD_DEFAULT_RUNNER_LABELS")
+	if err != nil {
+		return err
+	}
+	labels, err := scaleSetLabels(settings["LABELS"], addDefaultLabels)
+	if err != nil {
+		return err
+	}
+	template, maker, err := readStorageTemplateSettings()
 	if err != nil {
 		return err
 	}
@@ -81,7 +114,7 @@ func serve(ctx context.Context, maxRunners int, projects runnerProjects, record 
 		URL:         settings["URL"],
 		Name:        settings["SCALE_SET_NAME"],
 		RunnerGroup: settings["RUNNER_GROUP"],
-		Labels:      settings["LABELS"],
+		Labels:      labels,
 	}
 	runnerNames, err := newRunnerNamer(wanted.Name)
 	if err != nil {
@@ -95,30 +128,32 @@ func serve(ctx context.Context, maxRunners int, projects runnerProjects, record 
 		return fmt.Errorf("could not read the controller's host name: %w", err)
 	}
 
-	controller := &scaleSetController{
-		maxRunners:      maxRunners,
-		projects:        projects,
-		storageTemplate: setting.Text("RUNNER_STORAGE_TEMPLATE"),
-		runnerNames:     runnerNames,
-		runnerRemoval:   newRunnerRemoval(),
+	controller.maxRunners = maxRunners
+	controller.readyRunners = readyRunners
+	controller.runnerNames = runnerNames
+	controller.storageTemplate = template
+	if maker != nil {
+		go template.learnOutcomeOf(ctx, *maker)
 	}
-	go controller.removeEndedProjectsEvery(ctx, endedProjectsCheckInterval)
-	takeJobs := func() error { return controller.takeJobsUntilDisconnected(ctx, app, record, wanted, host) }
-	takeJobsAndReconnect(ctx, takeJobs)
-	controller.stopRunnersAfterTheirJobs(context.WithoutCancel(ctx))
+	go controller.lookAfterRunnersEvery(ctx, endedProjectsCheckInterval)
+	if controller.waitForTemplateIfEveryRunnerNeedsNewStorage(ctx) {
+		takeJobs := func() error { return controller.takeJobsUntilDisconnected(ctx, app, wanted, host) }
+		takeJobsAndReconnect(ctx, takeJobs)
+	}
+	controller.endRunnersAfterTheirJobs(context.WithoutCancel(ctx))
 	return nil
 }
 
 func takeJobsAndReconnect(ctx context.Context, takeJobsUntilDisconnected func() error) {
-	wait := shortestWaitBeforeReconnecting
+	wait := shortestWaitBeforeRetrying
 	for {
 		connectedAt := time.Now()
 		err := takeJobsUntilDisconnected()
 		if ctx.Err() != nil {
 			return
 		}
-		if time.Since(connectedAt) > longestWaitBeforeReconnecting {
-			wait = shortestWaitBeforeReconnecting
+		if time.Since(connectedAt) > longestWaitBeforeRetrying {
+			wait = shortestWaitBeforeRetrying
 		}
 		problems.Report(takingJobs, err)
 		log.Error(
@@ -128,68 +163,21 @@ func takeJobsAndReconnect(ctx context.Context, takeJobsUntilDisconnected func() 
 		if !waitUnlessStopped(ctx, wait) {
 			return
 		}
-		wait = min(2*wait, longestWaitBeforeReconnecting)
+		wait = min(2*wait, longestWaitBeforeRetrying)
 	}
 }
 
-func stopServing(ctx context.Context, projects runnerProjects, record scaleSetRecord) error {
-	stopped, err := waitForRunnersToEnd(ctx, projects, record)
-	if stopped || ctx.Err() != nil {
-		stopRunnersAfterTheirJobs(context.WithoutCancel(ctx), projects)
+func stopServing(ctx context.Context, controller *scaleSetController) error {
+	controller.endRunnersAfterTheirJobs(context.WithoutCancel(ctx))
+	if ctx.Err() != nil {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	registered, found, err := record.read()
+	registered, found, err := controller.record.read()
 	if err == nil && found {
-		return removeRegisteredScaleSet(ctx, record, registered)
+		return removeRegisteredScaleSet(ctx, controller.record, registered)
 	}
 	log.Info(startedNoRunnersMessage)
 	return err
-}
-
-func waitForRunnersToEnd(
-	ctx context.Context, projects runnerProjects, record scaleSetRecord,
-) (stopped bool, err error) {
-	runnerRemoval := newRunnerRemoval()
-	var registry *scaleset.Client
-	var registeredID int
-	loggedMissingRegistry := false
-	for {
-		runningRunners, err := projects.removeEnded(ctx)
-		if err != nil {
-			return false, err
-		}
-		if len(runningRunners) == 0 {
-			return false, nil
-		}
-		if staying := runnerRemoval.staying(runningRunners); len(staying) > 0 {
-			if registry == nil {
-				registry, registeredID, err = clientOfRegisteredScaleSet(ctx, record)
-			}
-			if registry != nil {
-				problems.Clear(removingWaitingRunners)
-				runnerRemoval.removeIdle(ctx, registry, registeredID, staying, 0)
-			} else if !loggedMissingRegistry {
-				loggedMissingRegistry = true
-				problems.Report(removingWaitingRunners, err)
-				log.Error(
-					"could not remove the runners that wait without a job, so the controller waits for them",
-					"error", err,
-				)
-			}
-		}
-		if !waitUnlessStopped(ctx, endedProjectsCheckInterval) {
-			return true, nil
-		}
-	}
-}
-
-func stopRunnersAfterTheirJobs(ctx context.Context, projects runnerProjects) {
-	if err := projects.stopRunning(ctx); err != nil {
-		log.Error("could not stop the runners, so they are left running", "error", err)
-	}
 }
 
 func waitUnlessStopped(ctx context.Context, duration time.Duration) bool {

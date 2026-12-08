@@ -13,70 +13,91 @@ type runnerRegistry interface {
 }
 
 type runnerRemoval struct {
-	busy    map[string]bool
-	leaving map[string]bool
+	busy    map[int]*retryWait
+	leaving map[int]bool
 }
 
 func newRunnerRemoval() runnerRemoval {
-	return runnerRemoval{busy: map[string]bool{}, leaving: map[string]bool{}}
+	return runnerRemoval{busy: map[int]*retryWait{}, leaving: map[int]bool{}}
 }
 
 func (r runnerRemoval) noteJobs(message *scaleset.RunnerScaleSetMessage) {
 	for _, job := range message.JobStartedMessages {
-		r.busy[job.RunnerName] = true
+		r.noteBusy(job.RunnerID)
 	}
 	for _, job := range message.JobCompletedMessages {
-		r.leaving[job.RunnerName] = true
+		r.leaving[job.RunnerID] = true
 	}
 }
 
-func (r runnerRemoval) staying(running []string) []string {
-	isRunning := map[string]bool{}
-	var staying []string
-	for _, runner := range running {
-		isRunning[runner] = true
-		if !r.leaving[runner] {
+func (r runnerRemoval) noteBusy(runnerID int) {
+	busy, found := r.busy[runnerID]
+	if !found {
+		busy = &retryWait{}
+		r.busy[runnerID] = busy
+	}
+	busy.lengthen()
+}
+
+func (r runnerRemoval) staying(live []liveRunner) []liveRunner {
+	isLive := map[int]bool{}
+	var staying []liveRunner
+	for _, runner := range live {
+		isLive[runner.registration.RunnerID] = true
+		if !r.leaving[runner.registration.RunnerID] {
 			staying = append(staying, runner)
 		}
 	}
-	for _, known := range []map[string]bool{r.busy, r.leaving} {
-		for runner := range known {
-			if !isRunning[runner] {
-				delete(known, runner)
-			}
+	for runnerID := range r.busy {
+		if !isLive[runnerID] {
+			delete(r.busy, runnerID)
+		}
+	}
+	for runnerID := range r.leaving {
+		if !isLive[runnerID] {
+			delete(r.leaving, runnerID)
 		}
 	}
 	return staying
 }
 
 func (r runnerRemoval) removeIdle(
-	ctx context.Context, registry runnerRegistry, scaleSetID int, staying []string, wanted int,
-) {
+	ctx context.Context, registry runnerRegistry, scaleSetID int, live []liveRunner, wanted int,
+) (removed []int, err error) {
+	staying := r.staying(live)
 	surplus := len(staying) - wanted
 	for _, runner := range staying {
 		if surplus <= 0 {
-			return
+			break
 		}
-		if r.busy[runner] {
+		runnerID := runner.registration.RunnerID
+		if busy, found := r.busy[runnerID]; found && busy.waits() {
 			continue
 		}
-		registered, err := registry.GetRunnerByName(ctx, runner)
-		isRegistered := err == nil && registered != nil && registered.RunnerScaleSetID == scaleSetID
-		if isRegistered {
-			err = registry.RemoveRunner(ctx, int64(registered.ID))
+		if runner.registration.ScaleSetID != scaleSetID {
+			r.leaving[runnerID] = true
+			removed = append(removed, runnerID)
+			surplus--
+			continue
 		}
+		removalErr := removeFromGitHub(ctx, registry, scaleSetID, runner.registration)
 		switch {
-		case errors.Is(err, scaleset.JobStillRunningError):
-			r.busy[runner] = true
-		case err != nil:
-			log.Error("could not remove a runner that waits without a job", "project", runner, "error", err)
-		case !isRegistered:
-			r.leaving[runner] = true
-			surplus--
+		case errors.Is(removalErr, scaleset.JobStillRunningError):
+			r.noteBusy(runnerID)
+		case removalErr != nil:
+			err = removalErr
+			log.Error("could not remove a runner that waits without a job", "project", runner.project, "error", removalErr)
 		default:
-			r.leaving[runner] = true
+			r.leaving[runnerID] = true
+			removed = append(removed, runnerID)
 			surplus--
-			log.Info("removed a runner that waited without a job", "project", runner)
+			log.Info("removed a runner that waited without a job", "project", runner.project)
 		}
 	}
+	if err != nil {
+		problems.Report(removingWaitingRunners, err)
+	} else {
+		problems.Clear(removingWaitingRunners)
+	}
+	return removed, err
 }

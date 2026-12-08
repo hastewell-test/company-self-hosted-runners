@@ -12,7 +12,7 @@ import (
 
 const (
 	problemsFile             = "/run/problems"
-	timeBeforeAProblemCounts = 90 * time.Second
+	TimeBeforeAProblemCounts = 90 * time.Second
 )
 
 type Problems struct {
@@ -38,7 +38,7 @@ func (p *Problems) Report(work string, err error) {
 	reported, found := p.current[work]
 	if !found {
 		reported.since = time.Now()
-		time.AfterFunc(timeBeforeAProblemCounts, p.lockAndWrite)
+		time.AfterFunc(TimeBeforeAProblemCounts, p.lockAndWrite)
 	}
 	reported.message = fmt.Sprintf("%s: %v", work, err)
 	p.current[work] = reported
@@ -78,7 +78,7 @@ func (p *Problems) write() {
 func (p *Problems) counting() []string {
 	var messages []string
 	for _, current := range p.current {
-		if time.Since(current.since) >= timeBeforeAProblemCounts {
+		if time.Since(current.since) >= TimeBeforeAProblemCounts {
 			messages = append(messages, current.message)
 		}
 	}

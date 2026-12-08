@@ -11,25 +11,44 @@ import (
 	"company-self-hosted-runners/blocks/go-library/folderlock"
 )
 
-func makeRunnerStorage(ctx context.Context, storage, storageTemplate, project string) (string, error) {
+const unfinishedStorageSuffix = ".new"
+
+func makeRunnerStorage(ctx context.Context, storage, storageTemplate, project string) error {
+	unfinished := storage + unfinishedStorageSuffix
 	if err := os.MkdirAll(filepath.Dir(storage), 0o755); err != nil {
-		return "", fmt.Errorf("could not make the storage of the project %s: %w", project, err)
+		return fmt.Errorf("could not make the storage of the project %s: %w", project, err)
 	}
+	if err := copyonwrite.Remove(ctx, unfinished); err != nil {
+		return fmt.Errorf("could not remove an unfinished storage of the project %s: %w", project, err)
+	}
+	if err := fillStorage(ctx, unfinished, storageTemplate, project); err != nil {
+		return err
+	}
+	if err := os.Rename(unfinished, storage); err != nil {
+		return fmt.Errorf("could not make the storage of the project %s: %w", project, err)
+	}
+	return nil
+}
+
+func fillStorage(ctx context.Context, storage, storageTemplate, project string) error {
 	template, err := lockStorageTemplate(storageTemplate)
 	if err != nil {
-		return "", fmt.Errorf("could not lock the storage template for the project %s: %w", project, err)
+		return fmt.Errorf("could not lock the storage template for the project %s: %w", project, err)
 	}
 	if template == nil {
-		if err := os.Mkdir(storage, 0o755); err != nil {
-			return "", fmt.Errorf("could not make the storage of the project %s: %w", project, err)
+		if storageTemplate != "" {
+			log.Warn("makes the runner storage empty, because the storage template does not exist", "project", project)
 		}
-		return storage, nil
+		if err := os.Mkdir(storage, 0o755); err != nil {
+			return fmt.Errorf("could not make the storage of the project %s: %w", project, err)
+		}
+		return nil
 	}
 	defer template.Close()
-	if err := copyStorageTemplate(ctx, storageTemplate, storage, project); err != nil {
-		return "", err
+	if err := copyonwrite.Copy(ctx, storageTemplate, storage); err != nil {
+		return fmt.Errorf("could not copy the storage template for the project %s: %w", project, err)
 	}
-	return storage, nil
+	return nil
 }
 
 func lockStorageTemplate(storageTemplate string) (*os.File, error) {
@@ -41,11 +60,4 @@ func lockStorageTemplate(storageTemplate string) (*os.File, error) {
 		return nil, nil
 	}
 	return template, err
-}
-
-func copyStorageTemplate(ctx context.Context, storageTemplate, storage, project string) error {
-	if err := copyonwrite.Copy(ctx, storageTemplate, storage); err != nil {
-		return fmt.Errorf("could not copy the storage template for the project %s: %w", project, err)
-	}
-	return nil
 }

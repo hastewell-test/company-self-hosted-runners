@@ -9,6 +9,10 @@ services:
     user: root
     entrypoint: ["controller"]
     stop_grace_period: -1s
+    environment:
+      KEEP_RUNNER_STORAGE: "no"
+      READY_RUNNERS: "0"
+      ADD_DEFAULT_RUNNER_LABELS: "no"
     volumes:
       - ..:/blocks:ro
       - /var/run/docker.sock:/var/run/docker.sock

@@ -20,8 +20,18 @@ func newRunnerNamer(scaleSetName string) (runnerNamer, error) {
 	return runnerNamer{prefix: prefix + "-"}, nil
 }
 
-func (n runnerNamer) newName() string {
+func (n runnerNamer) newRunner() (name, project string) {
+	name = n.prefix + randomPart()
+	return name, name
+}
+
+func (n runnerNamer) newSlotRunner(slot int) (name, project string) {
+	project = fmt.Sprintf("%s%d", n.prefix, slot)
+	return project + "-" + randomPart(), project
+}
+
+func randomPart() string {
 	random := make([]byte, 4)
 	rand.Read(random)
-	return n.prefix + hex.EncodeToString(random)
+	return hex.EncodeToString(random)
 }

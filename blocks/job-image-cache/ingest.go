@@ -14,7 +14,7 @@ func isRunnerImage(runner imagecache.RunnerImages, image storedImage) bool {
 	return runner.Digests[image.digest] || runner.Names[image.name]
 }
 
-func (c *imageCache) ingestFromStorage(ctx context.Context, s settings) error {
+func (c *imageCache) ingestFromStorage(ctx context.Context, storage string, s settings) error {
 	runner, err := imagecache.ReadRunnerImages(s.runnerImagesFolder)
 	if err != nil {
 		return err
@@ -22,17 +22,17 @@ func (c *imageCache) ingestFromStorage(ctx context.Context, s settings) error {
 	maxUnused := time.Duration(s.unusedDays) * 24 * time.Hour
 	registryClient := newRegistryClient(s.localNetwork)
 	if err := c.ingestImages(
-		ctx, registryClient, runner, maxUnused, imagecache.RunnerDocker, s.storageToTakeFrom, s.layout.runnerDocker,
+		ctx, registryClient, runner, maxUnused, imagecache.RunnerDocker, storage, s.layout.runnerDocker,
 	); err != nil {
 		return err
 	}
-	jobDockerData, err := openBeneath(s.storageToTakeFrom, s.layout.jobDocker.data, true)
+	jobDockerData, err := openBeneath(storage, s.layout.jobDocker.data, true)
 	if err != nil {
 		return nil
 	}
 	jobDockerData.Close()
 	return c.ingestImages(
-		ctx, registryClient, runner, maxUnused, imagecache.JobDocker, s.storageToTakeFrom, s.layout.jobDocker,
+		ctx, registryClient, runner, maxUnused, imagecache.JobDocker, storage, s.layout.jobDocker,
 	)
 }
 

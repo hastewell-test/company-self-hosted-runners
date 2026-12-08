@@ -3,6 +3,7 @@ package setting
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -18,4 +19,23 @@ func Required(names ...string) (map[string]string, error) {
 		}
 	}
 	return values, nil
+}
+
+func YesOrNo(name string) (bool, error) {
+	switch Text(name) {
+	case "yes":
+		return true, nil
+	case "no":
+		return false, nil
+	default:
+		return false, fmt.Errorf("the setting %s is neither yes nor no: %q", name, Text(name))
+	}
+}
+
+func WholeNumber(name string) (int, error) {
+	number, err := strconv.Atoi(Text(name))
+	if err != nil || number < 0 {
+		return 0, fmt.Errorf("the setting %s is not a whole number of 0 or more: %q", name, Text(name))
+	}
+	return number, nil
 }

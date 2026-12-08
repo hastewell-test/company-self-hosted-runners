@@ -3,6 +3,7 @@ services:
     extends:
       file: ../../../blocks/controller/compose.yaml
       service: controller
+    image: pool-controller
     environment:
       RUNNER_COMPOSE_FILE: /inner-docker-services/ephemeral-runners-controller/ephemeral-runner/compose.yaml
       JOB_DOCKER_DATA_VOLUME: ${JOB_DOCKER_DATA_VOLUME:?}

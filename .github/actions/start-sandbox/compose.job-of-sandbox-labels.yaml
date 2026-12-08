@@ -1,0 +1,11 @@
+services:
+  sandbox:
+    labels:
+      runner-of-job: ${RUNNER_NAME:?}
+      job-of-sandbox: ${JOB_OF_SANDBOX:?}
+
+networks:
+  default:
+    labels:
+      runner-of-job: ${RUNNER_NAME:?}
+      job-of-sandbox: ${JOB_OF_SANDBOX:?}

@@ -4,15 +4,26 @@ set -eu
 : "${IMAGE_PULL_POLICY:?}" "${INNER_DOCKER_SERVICES_MODE:?}"
 images_to_load_once_folder=${IMAGES_TO_LOAD_ONCE_FOLDER:-}
 project_only_images_folder=${PROJECT_ONLY_IMAGES_FOLDER:-}
+images_folder=/images
+saved_images_folder=$images_folder/saved
+saved_image_ids_file=$images_folder/saved-image-ids
 compose_command="docker compose --project-directory /inner-docker-services"
 
 load_images_from() {
   tar --directory "$1" --create . | docker load --quiet
 }
 
+docker_has_saved_images() {
+  local image saved_image_id
+  [ -f "$saved_image_ids_file" ] || return 1
+  while read -r image saved_image_id; do
+    [ "$(docker image inspect --format '{{.Id}}' "$image" 2> /dev/null)" = "$saved_image_id" ] || return 1
+  done < "$saved_image_ids_file"
+}
+
 load_saved_images() {
-  if [ -d /images/saved ]; then
-    load_images_from /images/saved
+  if [ -d "$saved_images_folder" ] && ! docker_has_saved_images; then
+    load_images_from "$saved_images_folder"
   fi
 }
 
@@ -48,11 +59,6 @@ update_images() {
       "so the sandbox goes on with those it has." >&2
 }
 
-pull_missing_and_build_images() {
-  $compose_command pull --ignore-buildable --policy missing --quiet
-  $compose_command build --quiet
-}
-
 pull_missing_images() {
   local image
   for image in $(project_images); do
@@ -71,13 +77,13 @@ save_images() {
     fi
   done
   image_ids=$(for image in $images; do docker image inspect --format "$image {{.Id}}" "$image"; done)
-  if [ "$image_ids" != "$(cat /images/saved-image-ids 2> /dev/null)" ]; then
-    rm -f /images/saved-image-ids
-    rm -rf /images/saved /images/saved.new
-    mkdir /images/saved.new
-    docker save $images | tar --directory /images/saved.new --extract
-    mv /images/saved.new /images/saved
-    echo "$image_ids" > /images/saved-image-ids
+  if [ "$image_ids" != "$(cat "$saved_image_ids_file" 2> /dev/null)" ]; then
+    rm -f "$saved_image_ids_file"
+    rm -rf "$saved_images_folder" "$saved_images_folder.new"
+    mkdir "$saved_images_folder.new"
+    docker save $images | tar --directory "$saved_images_folder.new" --extract
+    mv "$saved_images_folder.new" "$saved_images_folder"
+    echo "$image_ids" > "$saved_image_ids_file"
   fi
 }
 
@@ -87,12 +93,10 @@ load_project_only_images
 
 if [ "$IMAGE_PULL_POLICY" = always ]; then
   update_images
-elif [ "$INNER_DOCKER_SERVICES_MODE" = prepare-images ]; then
-  pull_missing_and_build_images
 elif [ "$INNER_DOCKER_SERVICES_MODE" = save-images ]; then
   pull_missing_images
 fi
 
-if [ "$INNER_DOCKER_SERVICES_MODE" = save-images ] && [ -d /images ]; then
+if [ "$INNER_DOCKER_SERVICES_MODE" = save-images ] && [ -d "$images_folder" ]; then
   save_images
 fi

@@ -15,64 +15,13 @@ services:
       - /storage/sandboxes/runner-image-fetcher:/storage
       - /storage/saved-runner-images:/images
 
-  persisted-runners-storage-seeder:
-    extends:
-      file: ../../blocks/seeder/compose.yaml
-      service: seeder
-    environment:
-      SOURCE: /storage/sandboxes/runner-image-fetcher
-      DESTINATION: /storage/sandboxes/persisted-runners
-    volumes:
-      - /storage/sandboxes:/storage/sandboxes
-    depends_on:
-      runner-image-fetcher:
-        condition: service_completed_successfully
-        required: false
-
-  persisted-runners-registrar-image-preparation:
-    extends:
-      file: persisted-runners-registrar/compose.yaml
-      service: image-preparation
-    volumes:
-      - /storage/sandboxes/persisted-runners-registrar:/storage
-      - /storage/saved-runner-images:/images:ro
-    depends_on:
-      runner-image-fetcher:
-        condition: service_completed_successfully
-        required: false
-
-  persisted-runners-registrar:
-    extends:
-      file: persisted-runners-registrar/compose.yaml
-      service: sandbox
-    environment:
-      RUNNER_COUNT: ${PERSISTED_RUNNERS_COUNT:-0}
-      NAME_PREFIX: ${PERSISTED_RUNNERS_NAME_PREFIX:-}
-      URL: ${PERSISTED_RUNNERS_URL:-${RUNNERS_URL:-}}
-      RUNNER_GROUP: ${PERSISTED_RUNNERS_GROUP:-${RUNNERS_GROUP:-}}
-      LABELS: ${PERSISTED_RUNNERS_LABELS:-${RUNNERS_LABELS:-}}
-      APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
-      APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
-    volumes:
-      - /storage/sandboxes/persisted-runners-registrar:/storage
-      - /storage/saved-runner-images:/images:ro
-      - /storage/sandboxes/persisted-runners:/persisted-runners-storage
-    restart: on-failure
-    depends_on:
-      persisted-runners-storage-seeder:
-        condition: service_completed_successfully
-        required: false
-      persisted-runners-registrar-image-preparation:
-        condition: service_completed_successfully
-        required: false
-
   job-image-cache-update:
     extends:
       file: job-image-cache/compose.yaml
       service: update
     environment:
-      DOCKER_STORAGE_TO_TAKE_FROM: /storage/sandboxes/persisted-runners
-      DOCKER_STORAGE_TO_GIVE_TO: /storage/sandboxes/persisted-runners
+      SLOT_STORAGES_FOLDER_TO_TAKE_FROM: /storage/sandboxes/persisted-runners
+      SLOT_STORAGES_FOLDER_TO_GIVE_TO: /storage/sandboxes/persisted-runners
       <<: *job-image-cache-limits
     volumes:
       - /storage/sandboxes/persisted-runners:/storage/sandboxes/persisted-runners
@@ -80,38 +29,49 @@ services:
       runner-image-fetcher:
         condition: service_completed_successfully
         required: false
-      persisted-runners-storage-seeder:
-        condition: service_completed_successfully
-        required: false
 
-  ephemeral-runner-template-refresh:
+  runner-template-refresh:
     extends:
-      file: ephemeral-runner-template/compose.yaml
+      file: runner-template/compose.yaml
       service: refresh
     depends_on:
       job-image-cache-update:
         condition: service_completed_successfully
         required: false
 
-  persisted-runners:
+  persisted-runners-controller:
     extends:
-      file: persisted-runners/compose.yaml
-      service: sandbox
+      file: persisted-runners-controller/compose.yaml
+      service: controller
     environment:
-      RUNNER_COUNT: ${PERSISTED_RUNNERS_COUNT:-0}
-      NAME_PREFIX: ${PERSISTED_RUNNERS_NAME_PREFIX:-}
-      UNUSED_DAYS: ${PERSISTED_RUNNERS_IMAGES_UNUSED_DAYS:-7}
-      MAX_SIZE: ${PERSISTED_RUNNERS_IMAGES_MAX_SIZE:-20G}
+      MAX_RUNNERS: ${PERSISTED_RUNNERS_COUNT:-0}
+      READY_RUNNERS: ${PERSISTED_RUNNERS_COUNT:-0}
+      SCALE_SET_NAME: ${PERSISTED_RUNNERS_SCALE_SET_NAME:-}
+      URL: ${PERSISTED_RUNNERS_URL:-${RUNNERS_URL:-}}
+      RUNNER_GROUP: ${PERSISTED_RUNNERS_GROUP:-${RUNNERS_GROUP:-}}
+      LABELS: ${PERSISTED_RUNNERS_LABELS:-${RUNNERS_LABELS:-}}
+      APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
+      APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      RUNNER_STORAGE_PARENT_FOLDER: /storage/sandboxes/persisted-runners
+      RUNNER_STORAGE_TEMPLATE: /storage/sandboxes/runner-template
+      RUNNER_STORAGE_TEMPLATE_MAKER_PROJECT: ${COMPOSE_PROJECT_NAME}
+      RUNNER_STORAGE_TEMPLATE_MAKER_SERVICE: runner-template-refresh
+      ENDED_RUNNER_STORAGE_FOLDER: /storage/sandboxes/ended-runners
+      STATE_FOLDER: /storage/persisted-runners-controller
+      PERSISTED_RUNNERS_IMAGES_UNUSED_DAYS: ${PERSISTED_RUNNERS_IMAGES_UNUSED_DAYS:-7}
+      PERSISTED_RUNNERS_IMAGES_MAX_SIZE: ${PERSISTED_RUNNERS_IMAGES_MAX_SIZE:-20G}
     volumes:
-      - /storage/sandboxes/persisted-runners:/storage
-      - /storage/saved-runner-images:/images:ro
-    restart: on-failure
+      - /storage/sandboxes:/storage/sandboxes
+      - /storage/persisted-runners-controller:/storage/persisted-runners-controller
     depends_on:
-      persisted-runners-storage-seeder:
+      runner-image-fetcher:
         condition: service_completed_successfully
         required: false
       job-image-cache-update:
         condition: service_completed_successfully
+        required: false
+      runner-template-refresh:
+        condition: service_started
         required: false
 
   deduplicator:
@@ -121,8 +81,8 @@ services:
     environment:
       FOLDERS: >-
         /storage/sandboxes/runner-image-fetcher /storage/saved-runner-images
-        /storage/sandboxes/persisted-runners-registrar /storage/sandboxes/persisted-runners
-        /storage/sandboxes/ephemeral-runner-template /storage/job-image-cache
+        /storage/sandboxes/persisted-runners /storage/sandboxes/runner-template
+        /storage/job-image-cache
       HASH_FILE: /storage/deduplicator/hashes.db
     volumes:
       - /storage/sandboxes:/storage/sandboxes
@@ -130,13 +90,7 @@ services:
       - /storage/job-image-cache:/storage/job-image-cache
       - /storage/deduplicator:/storage/deduplicator
     depends_on:
-      persisted-runners-registrar-image-preparation:
-        condition: service_completed_successfully
-        required: false
-      persisted-runners:
-        condition: service_healthy
-        required: false
-      ephemeral-runner-template-refresh:
+      runner-template-refresh:
         condition: service_completed_successfully
         required: false
 
@@ -145,24 +99,24 @@ services:
       file: job-image-cache/compose.yaml
       service: take-from-ended-runners
     environment:
-      ENDED_RUNNER_STORAGE_FOLDER: /storage/sandboxes/ended-ephemeral-runners
-      MAX_WAITING_ENDED_RUNNERS: ${JOB_IMAGE_CACHE_MAX_WAITING_ENDED_RUNNERS:-${EPHEMERAL_RUNNERS_MAX_COUNT:-0}}
+      ENDED_RUNNER_STORAGE_FOLDER: /storage/sandboxes/ended-runners
+      MAX_WAITING_ENDED_RUNNERS: ${JOB_IMAGE_CACHE_MAX_WAITING_ENDED_RUNNERS:?}
       <<: *job-image-cache-limits
     volumes:
-      - /storage/sandboxes/ended-ephemeral-runners:/storage/sandboxes/ended-ephemeral-runners
+      - /storage/sandboxes/ended-runners:/storage/sandboxes/ended-runners
     restart: on-failure
     depends_on:
       job-image-cache-update:
         condition: service_completed_successfully
         required: false
 
-  ephemeral-runner-template-keep-refreshed:
+  runner-template-keep-refreshed:
     extends:
-      file: ephemeral-runner-template/compose.yaml
+      file: runner-template/compose.yaml
       service: keep-refreshed
     restart: on-failure
     depends_on:
-      ephemeral-runner-template-refresh:
+      runner-template-refresh:
         condition: service_completed_successfully
         required: false
 
@@ -179,9 +133,11 @@ services:
       APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
       APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
       RUNNER_STORAGE_PARENT_FOLDER: /storage/sandboxes/ephemeral-runners
-      RUNNER_STORAGE_TEMPLATE: /storage/sandboxes/ephemeral-runner-template
-      ENDED_RUNNER_STORAGE_FOLDER: /storage/sandboxes/ended-ephemeral-runners
-      SCALE_SET_RECORD_FILE: /storage/ephemeral-runners-controller/registered-scale-set.json
+      RUNNER_STORAGE_TEMPLATE: /storage/sandboxes/runner-template
+      RUNNER_STORAGE_TEMPLATE_MAKER_PROJECT: ${COMPOSE_PROJECT_NAME}
+      RUNNER_STORAGE_TEMPLATE_MAKER_SERVICE: runner-template-refresh
+      ENDED_RUNNER_STORAGE_FOLDER: /storage/sandboxes/ended-runners
+      STATE_FOLDER: /storage/ephemeral-runners-controller
     volumes:
       - /storage/sandboxes:/storage/sandboxes
       - /storage/ephemeral-runners-controller:/storage/ephemeral-runners-controller
@@ -189,6 +145,6 @@ services:
       runner-image-fetcher:
         condition: service_completed_successfully
         required: false
-      ephemeral-runner-template-refresh:
-        condition: service_completed_successfully
+      runner-template-refresh:
+        condition: service_started
         required: false
