@@ -4,12 +4,19 @@ set -euo pipefail
 action_folder=$(cd "$(dirname "$0")" && pwd)
 sandbox_block_folder=$(cd "$action_folder/../../../blocks/sandbox" && pwd)
 job_labels_file=$action_folder/compose.job-of-sandbox-labels.yaml
+job_of_sandbox_file=$RUNNER_TEMP/job-of-sandbox
 exit_code_when_docker_data_is_in_use=75
 
+name_job_of_sandbox_once_per_job() {
+  if [[ ! -s $job_of_sandbox_file ]]; then
+    od --address-radix=n --read-bytes=8 --format=x8 /dev/urandom | tr --delete ' ' > "$job_of_sandbox_file"
+  fi
+  JOB_OF_SANDBOX=$(< "$job_of_sandbox_file")
+  export JOB_OF_SANDBOX
+}
+
 name_project_of_this_start() {
-  local random_part
-  random_part=$(od --address-radix=n --read-bytes=4 --format=x4 /dev/urandom | tr --delete ' ')
-  project_name=$SANDBOX_NAME-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$random_part
+  project_name=$SANDBOX_NAME-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$JOB_OF_SANDBOX
   project_name=${project_name,,}
   project_name=${project_name//[^a-z0-9_-]/-}
   echo "project_name=$project_name" >> "$GITHUB_STATE"
@@ -25,23 +32,15 @@ lift_user_namespace_limit_on_github_hosted_runner() {
   fi
 }
 
-remove_sandboxes_of_earlier_runs() {
-  local earlier_sandboxes earlier_project earlier_runner earlier_run
-  local earlier_projects=()
-  earlier_sandboxes=$(
-    docker ps --all --filter label=com.docker.compose.service=sandbox --filter label=runner-of-job --format \
-      $'{{ .Label "com.docker.compose.project" }}\t{{ .Label "runner-of-job" }}\t{{ .Label "run-of-job" }}' |
-      sort --unique
+remove_sandboxes_that_earlier_jobs_left_on_the_runner() {
+  local removed_projects project
+  removed_projects=$(
+    bash "$sandbox_block_folder/run-in-sandbox-image.sh" \
+      remove-leftovers.sh "runner-of-job=$RUNNER_NAME" "job-of-sandbox=$JOB_OF_SANDBOX"
   )
-  while IFS=$'\t' read -r earlier_project earlier_runner earlier_run; do
-    if [[ $earlier_runner == "$RUNNER_NAME" && $earlier_run != "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]; then
-      echo "::notice::The sandbox $earlier_project is removed, because an earlier run left it on the runner"
-      earlier_projects+=("$earlier_project")
-    fi
-  done <<< "$earlier_sandboxes"
-  if (( ${#earlier_projects[@]} > 0 )); then
-    bash "$sandbox_block_folder/run-in-sandbox-image.sh" remove-sandbox.sh "${earlier_projects[@]}"
-  fi
+  for project in $removed_projects; do
+    echo "::notice::The sandbox $project is removed, because an earlier job left it on the runner"
+  done
 }
 
 choose_docker_data_volume() {
@@ -57,8 +56,8 @@ choose_docker_data_volume() {
 
 start_sandbox_once() {
   bash "$sandbox_block_folder/run-in-sandbox-image.sh" --name "$project_name-start" \
-    --env DOCKER_DATA_VOLUME --env COMPOSE_OVERRIDE_CONTENT \
-    --env RUNNER_NAME --env GITHUB_RUN_ID --env GITHUB_RUN_ATTEMPT \
+    --label "runner-of-job=$RUNNER_NAME" --label "job-of-sandbox=$JOB_OF_SANDBOX" \
+    --env DOCKER_DATA_VOLUME --env COMPOSE_OVERRIDE_CONTENT --env RUNNER_NAME --env JOB_OF_SANDBOX \
     --volume "$action_folder:$action_folder:ro" \
     start-sandbox.sh "$project_name" "$job_labels_file"
 }
@@ -105,9 +104,10 @@ write_command_outputs() {
     >> "$GITHUB_OUTPUT"
 }
 
+name_job_of_sandbox_once_per_job
 name_project_of_this_start
 lift_user_namespace_limit_on_github_hosted_runner
-remove_sandboxes_of_earlier_runs
+remove_sandboxes_that_earlier_jobs_left_on_the_runner
 choose_docker_data_volume
 start_sandbox
 if [[ -n $DOCKER_DATA_VOLUME ]]; then

@@ -1,7 +1,7 @@
 name: Start sandbox
 description: >-
   Starts a sandbox, which is a container with a Docker of its own. Keeps the containers of the sandbox's Docker from
-  connecting to the local network. Removes the sandboxes that earlier runs left on the same runner. The sandbox runs
+  connecting to the local network. Removes the sandboxes that earlier jobs left on the same runner. The sandbox runs
   until the job ends, also when the job is cancelled, and is then stopped and removed. Makes commands that run the
   sandbox's Docker and copy the working directory into the sandbox.
 

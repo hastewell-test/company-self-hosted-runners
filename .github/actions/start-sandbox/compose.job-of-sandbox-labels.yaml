@@ -2,4 +2,10 @@ services:
   sandbox:
     labels:
       runner-of-job: ${RUNNER_NAME:?}
-      run-of-job: ${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}
+      job-of-sandbox: ${JOB_OF_SANDBOX:?}
+
+networks:
+  default:
+    labels:
+      runner-of-job: ${RUNNER_NAME:?}
+      job-of-sandbox: ${JOB_OF_SANDBOX:?}
