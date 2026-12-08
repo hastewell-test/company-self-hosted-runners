@@ -21,7 +21,7 @@ type slotSet struct {
 	name      string
 	id        int
 	slots     int
-	freeOnly  bool
+	freeOnly  atomic.Bool
 	assigned  atomic.Int32
 	mutex     sync.Mutex
 	runners   []*runner
@@ -32,7 +32,7 @@ type slotSet struct {
 
 // capacity is what the slot set reports with each poll: always its slot count, or only its free slots.
 func (s *slotSet) capacity() int {
-	if !s.freeOnly {
+	if !s.freeOnly.Load() {
 		return s.slots
 	}
 	return max(0, s.slots-int(s.assigned.Load()))
@@ -100,12 +100,12 @@ func (c *checks) pollReporting(ctx context.Context, scaleSetID int, kind string,
 	return p
 }
 
-func (c *checks) startSlotSet(ctx context.Context, name string, slots int, freeOnly bool, extraLabels []string) *slotSet {
+func (c *checks) startSlotSet(ctx context.Context, name string, slots int, extraLabels []string) *slotSet {
 	id := c.scaleSetWithLabels(ctx, name, extraLabels)
 	if id == 0 {
 		return nil
 	}
-	s := &slotSet{name: name, id: id, slots: slots, freeOnly: freeOnly, runners: make([]*runner, slots), keeperEnd: make(chan struct{})}
+	s := &slotSet{name: name, id: id, slots: slots, runners: make([]*runner, slots), keeperEnd: make(chan struct{})}
 	s.poller = c.pollReporting(ctx, id, "p", s.capacity, func(message *scaleset.RunnerScaleSetMessage) {
 		if message.Statistics != nil {
 			s.assigned.Store(int32(message.Statistics.TotalAssignedJobs))
@@ -157,14 +157,14 @@ func (c *checks) stopSlotSet(ctx context.Context, s *slotSet) {
 	}
 	s.stopping.Store(true)
 	<-s.keeperEnd
-	if s.poller != nil {
-		s.poller.stop()
-	}
 	for _, r := range s.runners {
 		if r != nil && !hasExited(r) {
 			say("removing idle slot runner %s: %v", r.name, c.client.RemoveRunner(ctx, int64(r.id)))
-			c.waitExit(r, time.Minute)
+			c.waitExit(r, 15*time.Second)
 		}
+	}
+	if s.poller != nil {
+		s.poller.stop()
 	}
 	say("removed scale set %s: %v", s.name, c.client.DeleteRunnerScaleSet(ctx, s.id))
 }
@@ -191,48 +191,57 @@ func (c *checks) scaleSetWithLabels(ctx context.Context, name string, extraLabel
 	return created.ID
 }
 
-type routingCase struct {
-	title                 string
-	slots                 int
-	freeOnly              bool
-	extraLabels           []string
-	busyRunsOn            string
-	queueSlotJobWhileFull bool
+type routingPair struct {
+	p           *slotSet
+	ephemeralID int
+	ephemeral   *poller
 }
 
-// runRoutingCase returns the runner kind ("p" or "e") that ran the shared-label job.
-func (c *checks) runRoutingCase(ctx context.Context, rc routingCase) string {
-	section(rc.title)
-	p := c.startSlotSet(ctx, "scale-set-checks-p", rc.slots, rc.freeOnly, rc.extraLabels)
-	defer c.stopSlotSet(ctx, p)
-	if p == nil || p.poller == nil {
-		return ""
+func (c *checks) startRoutingPair(ctx context.Context) *routingPair {
+	pair := &routingPair{p: c.startSlotSet(ctx, "scale-set-checks-p", 2, nil)}
+	if pair.p == nil || pair.p.poller == nil {
+		return pair
 	}
-	ephemeralID := c.scaleSetWithLabels(ctx, "scale-set-checks-e", nil)
-	if ephemeralID == 0 {
-		return ""
+	pair.ephemeralID = c.scaleSetWithLabels(ctx, "scale-set-checks-e", nil)
+	if pair.ephemeralID == 0 {
+		return pair
 	}
-	defer func() { say("removed scale set e: %v", c.client.DeleteRunnerScaleSet(ctx, ephemeralID)) }()
-	ephemeral := c.pollReporting(ctx, ephemeralID, "e", func() int { return maxCapacity }, c.onDemand(ctx, ephemeralID, "e"))
-	if ephemeral == nil {
-		return ""
-	}
-	defer ephemeral.stop()
+	pair.ephemeral = c.pollReporting(ctx, pair.ephemeralID, "e", func() int { return maxCapacity }, c.onDemand(ctx, pair.ephemeralID, "e"))
+	return pair
+}
 
+func (pair *routingPair) ready() bool {
+	return pair.p != nil && pair.p.poller != nil && pair.ephemeral != nil
+}
+
+func (c *checks) stopRoutingPair(ctx context.Context, pair *routingPair) {
+	if pair.ephemeral != nil {
+		pair.ephemeral.stop()
+	}
+	if pair.ephemeralID != 0 {
+		say("removed scale set e: %v", c.client.DeleteRunnerScaleSet(ctx, pair.ephemeralID))
+	}
+	c.stopSlotSet(ctx, pair.p)
+}
+
+// routingTrial makes both slots busy with slot-only jobs, then sends a job with only the shared label, and
+// returns the kind of runner that ran it ("p" or "e").
+func (c *checks) routingTrial(ctx context.Context, pair *routingPair, name string, queueSlotOnlyJob bool) string {
+	say("TRIAL %s: p id %d, e id %d, p reports capacity %s", name, pair.p.id, pair.ephemeralID, map[bool]string{true: "free slots", false: "always 2"}[pair.p.freeOnly.Load()])
 	busy := []int64{}
-	for i := 1; i <= rc.slots; i++ {
-		run := c.dispatchWith(ctx, fmt.Sprintf("busy%d", i), 75, "", rc.busyRunsOn)
-		c.waitForJobStart(ctx, run, 2*time.Minute, fmt.Sprintf("busy job %d", i))
+	for i := 1; i <= pair.p.slots; i++ {
+		run := c.dispatchWith(ctx, fmt.Sprintf("%s-busy%d", name, i), 40, "", `"scale-set-checks-p"`)
+		c.waitForJobStart(ctx, run, 2*time.Minute, fmt.Sprintf("%s busy job %d", name, i))
 		busy = append(busy, run)
 	}
 	time.Sleep(5 * time.Second)
-	say("every slot is busy; capacity p reports now: %d", p.capacity())
-	shared := c.dispatchWith(ctx, "shared", 5, "", `"`+overlapLabel+`"`)
+	say("%s: every slot is busy; capacity p reports now: %d", name, pair.p.capacity())
+	shared := c.dispatchWith(ctx, name+"-shared", 5, "", `"`+overlapLabel+`"`)
 	var slotOnly int64
-	if rc.queueSlotJobWhileFull {
-		slotOnly = c.dispatchWith(ctx, "slot-only", 5, "", `"scale-set-checks-p"`)
+	if queueSlotOnlyJob {
+		slotOnly = c.dispatchWith(ctx, name+"-slot-only", 5, "", `"scale-set-checks-p"`)
 	}
-	c.watchJob(ctx, shared, 3*time.Minute, "shared-label job")
+	c.watchJob(ctx, shared, 3*time.Minute, name+" shared-label job")
 	state := c.jobStateQuiet(ctx, shared)
 	kind := "?"
 	if strings.HasPrefix(state.RunnerName, "checks-p") {
@@ -240,36 +249,41 @@ func (c *checks) runRoutingCase(ctx context.Context, rc routingCase) string {
 	} else if strings.HasPrefix(state.RunnerName, "checks-e") {
 		kind = "e"
 	}
-	say("RESULT %s: shared-label job %s by %s (kind %s)", rc.title, state.Conclusion, state.RunnerName, kind)
-	if rc.queueSlotJobWhileFull {
-		c.watchJob(ctx, slotOnly, 3*time.Minute, "slot-only job queued while every slot was busy")
+	say("RESULT %s: shared-label job %s by %s (kind %s)", name, state.Conclusion, state.RunnerName, kind)
+	if queueSlotOnlyJob {
+		c.watchJob(ctx, slotOnly, 3*time.Minute, name+" slot-only job sent while every slot was busy")
 		state := c.jobStateQuiet(ctx, slotOnly)
-		say("RESULT %s: slot-only job queued while full: status %s conclusion %s by %s", rc.title, state.Status, state.Conclusion, state.RunnerName)
+		say("RESULT %s: slot-only job sent while every slot was busy: status %s conclusion %s by %s", name, state.Status, state.Conclusion, state.RunnerName)
 	}
 	for i, run := range busy {
-		c.watchJob(ctx, run, 2*time.Minute, fmt.Sprintf("busy job %d", i+1))
+		c.watchJob(ctx, run, 2*time.Minute, fmt.Sprintf("%s busy job %d", name, i+1))
 	}
+	time.Sleep(5 * time.Second)
 	return kind
 }
 
+// runRouting looks for a pair of scale sets where GitHub gives the shared-label job to the full slot set (as
+// on the Linux host in run 48062932155), checks that the same pair repeats that choice, and then lets the slot set
+// report only its free slots as capacity.
 func (c *checks) runRouting(ctx context.Context) {
-	busyOnSlots := `"scale-set-checks-p"`
-	kind := c.runRoutingCase(ctx, routingCase{
-		title: "R1: two slots, capacity always 2, both busy with slot-only jobs", slots: 2, busyRunsOn: busyOnSlots,
-	})
-	if kind == "e" {
-		c.runRoutingCase(ctx, routingCase{
-			title: "R1x: as R1 with the default labels self-hosted, Linux, X64 on the slot set", slots: 2, busyRunsOn: busyOnSlots,
-			extraLabels: []string{"self-hosted", "Linux", "X64"},
-		})
+	for attempt := 1; attempt <= 5; attempt++ {
+		section(fmt.Sprintf("pair %d", attempt))
+		pair := c.startRoutingPair(ctx)
+		if !pair.ready() {
+			c.stopRoutingPair(ctx, pair)
+			return
+		}
+		name := fmt.Sprintf("pair%d", attempt)
+		if c.routingTrial(ctx, pair, name+"-first", false) != "p" {
+			c.stopRoutingPair(ctx, pair)
+			continue
+		}
+		section(fmt.Sprintf("pair %d gave the shared job to the full slot set: repeat, then free slots as capacity", attempt))
+		c.routingTrial(ctx, pair, name+"-again", false)
+		pair.p.freeOnly.Store(true)
+		c.routingTrial(ctx, pair, name+"-free-slots", true)
+		c.stopRoutingPair(ctx, pair)
 		return
 	}
-	c.runRoutingCase(ctx, routingCase{
-		title: "R3: two slots, capacity = free slots (0 when both busy)", slots: 2, freeOnly: true, busyRunsOn: busyOnSlots,
-		queueSlotJobWhileFull: true,
-	})
-	c.runRoutingCase(ctx, routingCase{
-		title: "R2: one slot, capacity always 2, busy with a slot-only job (run 7 O4 had a shared-label busy job)", slots: 1,
-		busyRunsOn: busyOnSlots,
-	})
+	say("RESULT: no pair gave the shared-label job to the full slot set")
 }
