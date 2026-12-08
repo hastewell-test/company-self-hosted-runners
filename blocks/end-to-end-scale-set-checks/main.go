@@ -55,13 +55,13 @@ func section(title string) {
 var app githubapp.App
 
 type checks struct {
-	client     *scaleset.Client
-	scaleSetID int
-	session    *scaleset.MessageSessionClient
-	pollStop   context.CancelFunc
-	pollDone   chan struct{}
+	client      *scaleset.Client
+	scaleSetID  int
+	session     *scaleset.MessageSessionClient
+	pollStop    context.CancelFunc
+	pollDone    chan struct{}
 	onAvailable func(ctx context.Context, jobs []*scaleset.JobAvailable)
-	mutex      sync.Mutex
+	mutex       sync.Mutex
 }
 
 type runner struct {
@@ -91,6 +91,10 @@ func main() {
 	}
 	if os.Getenv("CHECKS") == "overlap-order" {
 		c.runOverlapOrder(ctx)
+		return
+	}
+	if os.Getenv("CHECKS") == "routing" {
+		c.runRouting(ctx)
 		return
 	}
 	if os.Getenv("CHECKS") == "labels" {
