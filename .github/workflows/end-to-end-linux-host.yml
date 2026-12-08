@@ -148,11 +148,11 @@ jobs:
             follow_container() {
               if ! grep -qx "$2" "$folder/followed"; then
                 echo "$2" >> "$folder/followed"
-                in_host_docker "docker logs --follow --timestamps $2" > "$folder/$1-$2.log" 2>&1 &
+                in_host_docker "docker logs --follow --timestamps $2" < /dev/null > "$folder/$1-$2.log" 2>&1 &
               fi
             }
             {
-              in_host_docker "docker events --filter type=container --format '{{.TimeNano}} {{.Action}} {{.Actor.Attributes.name}} {{.Actor.ID}}'" |
+              in_host_docker "docker events --filter type=container --filter event=start --filter event=die --format '{{.TimeNano}} {{.Action}} {{.Actor.Attributes.name}} {{.Actor.ID}}'" |
                 while read -r time action name id; do
                   echo "$(date -u -d "@${time:0:10}" +%H:%M:%S).${time:10:3} $action $name" >> ../container-events.log
                   if [ "$action" = start ]; then follow_container "$name" "${id:0:12}"; fi
@@ -192,6 +192,8 @@ jobs:
             docker compose exec --no-TTY host sh -c 'echo "ended runner storages: $(ls -A /storage/sandboxes/ended-runners | wc -l)"' || true
             docker compose exec --no-TTY host sh <<'SLOTS' || true
           echo "slot storages: $(ls -A /storage/sandboxes/persisted-runners 2>&1 | tr '\n' ' ')"
+          su rootless -c "docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' pool-job-image-cache-take-from-ended-runners-1" |
+            grep '^MAX_WAITING_ENDED_RUNNERS=' || true
           echo "runners started anew: $(cat /storage/persisted-runners-controller/runners-started-anew.json 2>&1)"
           for slot in /storage/sandboxes/persisted-runners/*/; do
             echo "slot $slot last finished image removal round: $(cat "$slot/last-finished-image-removal-round" 2>&1)"
