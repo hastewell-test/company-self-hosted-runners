@@ -132,14 +132,17 @@ func (c *checks) tearDown(ctx context.Context) {
 }
 
 func (c *checks) run(ctx context.Context) {
-	// Step 1: no message session at all; an idle runner is online; a job is queued.
-	section("step 1: idle runner, no message session (point d); name after a normal end (point c)")
+	// Normal operation: the message session is open and waiting jobs are acquired, as the controller does.
+	c.openSession(ctx, true)
+
+	// Step 1: one job on a slot; when GitHub frees the name after a normal end.
+	section("step 1: one job, name after a normal end (point c)")
 	r := c.startRunner(ctx, "slot-1", "checks-slot-1")
 	if r == nil {
 		return
 	}
 	runA := c.dispatch(ctx, "A", 5, "")
-	c.watchJob(ctx, runA, 2*time.Minute, "job A with no message session open")
+	c.watchJob(ctx, runA, 2*time.Minute, "job A")
 	c.waitExit(r, time.Minute)
 	c.measureRemoval(ctx, "checks-slot-1", "after its one job ended normally (no removal by us)")
 	c.listSlot("slot-1")
@@ -152,35 +155,40 @@ func (c *checks) run(ctx context.Context) {
 	runB := c.dispatch(ctx, "B", 5, "A")
 	c.watchJob(ctx, runB, 2*time.Minute, "job B (expects marker A from the earlier registration)")
 	c.waitExit(r, time.Minute)
-	c.listSlot("slot-1")
 
-	// Step 3: planned stop with a busy runner: removal is refused, the job finishes, the runner ends.
+	// Step 3: planned stop with a busy runner: session closed, removal refused, the job finishes.
 	section("step 3: drain with a busy runner (point d)")
 	if r = c.startRunner(ctx, "slot-1", "checks-slot-1"); r == nil {
 		return
 	}
 	runC := c.dispatch(ctx, "C", 45, "B")
 	c.waitForJobStart(ctx, runC, 2*time.Minute, "job C")
+	c.closeSession(ctx)
 	err := c.client.RemoveRunner(ctx, int64(r.id))
 	say("RESULT 3a: remove busy runner %s: error=%v jobStillRunning=%v", r.name, err, errors.Is(err, scaleset.JobStillRunningError))
 	c.watchJob(ctx, runC, 2*time.Minute, "job C after the refused removal")
 	c.waitExit(r, time.Minute)
 
-	// Step 4: planned stop with an idle runner: removal works, the program ends, a new job waits.
-	section("step 4: drain with an idle runner (point d)")
+	// Step 4: an idle runner with the session closed for a minute: does it still get a new job?
+	section("step 4: idle runner after the session closed (point d)")
 	if r = c.startRunner(ctx, "slot-1", "checks-slot-1"); r == nil {
 		return
 	}
-	err = c.client.RemoveRunner(ctx, int64(r.id))
-	say("RESULT 4a: remove idle runner %s: error=%v", r.name, err)
-	c.waitExit(r, time.Minute)
+	say("session closed since step 3; waiting 60 s more")
+	time.Sleep(60 * time.Second)
 	runD := c.dispatch(ctx, "D", 5, "")
-	c.watchJob(ctx, runD, 40*time.Second, "job D with no runner")
-	if r = c.startRunner(ctx, "slot-1", "checks-slot-1"); r == nil {
-		return
-	}
-	c.watchJob(ctx, runD, 2*time.Minute, "job D after a runner started again")
+	c.watchJob(ctx, runD, 60*time.Second, "job D, idle runner online, session closed")
+	err = c.client.RemoveRunner(ctx, int64(r.id))
+	say("RESULT 4a: remove the idle (or used) runner %s: error=%v jobStillRunning=%v", r.name, err, errors.Is(err, scaleset.JobStillRunningError))
 	c.waitExit(r, time.Minute)
+	c.jobState(ctx, runD, "job D after the runner was removed")
+	c.openSession(ctx, true)
+	if state := c.jobStateQuiet(ctx, runD); state.Status != "completed" {
+		if r = c.startRunner(ctx, "slot-1", "checks-slot-1"); r != nil {
+			c.watchJob(ctx, runD, 2*time.Minute, "job D after the session opened and a runner started again")
+			c.waitExit(r, time.Minute)
+		}
+	}
 
 	// Step 5: the job goes to a runner that is frozen (cannot take it), and the runner is removed then.
 	section("step 5: job given to an idle runner that is removed before it takes it (point a, frozen before the job)")
@@ -200,9 +208,11 @@ func (c *checks) run(ctx context.Context) {
 	c.waitExit(r2, 45*time.Second)
 	say("RESULT 5b: the removed runner's log shows a job: %v", logHas(r2.logFile, "Running job"))
 	c.watchJob(ctx, runE, 20*time.Second, "job E after the removed runner went on")
-	if r = c.startRunner(ctx, "slot-2", "checks-slot-2"); r != nil {
-		c.watchJob(ctx, runE, 3*time.Minute, "job E on a new runner")
-		c.waitExit(r, time.Minute)
+	if state := c.jobStateQuiet(ctx, runE); state.Status != "completed" {
+		if r = c.startRunner(ctx, "slot-2", "checks-slot-2"); r != nil {
+			c.watchJob(ctx, runE, 3*time.Minute, "job E on a new runner")
+			c.waitExit(r, time.Minute)
+		}
 	}
 
 	// Step 6: the runner has just received the job message (before it takes the job) and is removed then.
@@ -233,6 +243,7 @@ func (c *checks) run(ctx context.Context) {
 		}
 	}
 	c.jobState(ctx, runF, "job F at the end")
+	c.listSlot("slot-1")
 	c.listSlot("slot-2")
 }
 
