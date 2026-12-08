@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       checks:
-        description: Which checks to run (all or labels).
+        description: Which checks to run (all, labels or recovery).
         default: all
 
 jobs:
@@ -27,6 +27,13 @@ jobs:
           mkdir -p /tmp/runner-program /tmp/slots /tmp/runner-logs
           curl --silent --fail --location "https://github.com/actions/runner/releases/download/$version/actions-runner-linux-x64-${version#v}.tar.gz" \
             | tar --extract --gzip --directory /tmp/runner-program
+          older=$(curl --silent --fail --header "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/actions/runner/releases?per_page=5" \
+            | jq --raw-output '[.[] | select(.prerelease | not) | .tag_name][2]')
+          echo "older runner program $older"
+          mkdir -p /tmp/runner-program-old
+          curl --silent --fail --location "https://github.com/actions/runner/releases/download/$older/actions-runner-linux-x64-${older#v}.tar.gz" \
+            | tar --extract --gzip --directory /tmp/runner-program-old
+          echo "$older" > /tmp/runner-program-old/version
 
       - name: Run the checks
         working-directory: blocks

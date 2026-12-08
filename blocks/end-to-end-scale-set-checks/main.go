@@ -81,6 +81,10 @@ func main() {
 		os.Exit(1)
 	}
 	defer c.tearDown(ctx)
+	if os.Getenv("CHECKS") == "recovery" {
+		c.runRecovery(ctx)
+		return
+	}
 	if os.Getenv("CHECKS") == "labels" {
 		c.runLabels(ctx)
 		return
@@ -289,6 +293,183 @@ func (c *checks) runLabels(ctx context.Context) {
 	c.waitExit(r, time.Minute)
 }
 
+func randomName(prefix string) string {
+	return fmt.Sprintf("%s-%x", prefix, time.Now().UnixNano()&0xffffff)
+}
+
+func (c *checks) config(ctx context.Context, name string) *scaleset.RunnerScaleSetJitRunnerConfig {
+	config, err := c.client.GenerateJitRunnerConfig(ctx, &scaleset.RunnerScaleSetJitRunnerSetting{Name: name, WorkFolder: "_work"}, c.scaleSetID)
+	if err != nil {
+		say("could not get a configuration for %s: %v", name, err)
+		return nil
+	}
+	return config
+}
+
+func (c *checks) removeUntilDone(ctx context.Context, what string, ids map[string]int, runs map[string]int64, limit time.Duration) {
+	begin := time.Now()
+	last := map[string]string{}
+	for time.Since(begin) < limit && len(ids) > 0 {
+		for name, id := range ids {
+			err := c.client.RemoveRunner(ctx, int64(id))
+			result := "removed"
+			if errors.Is(err, scaleset.JobStillRunningError) {
+				result = "refused: job still running"
+			} else if err != nil {
+				result = "error: " + err.Error()
+			}
+			if result != last[name] {
+				say("RESULT %s: remove %s (id %d) at +%.0fs: %s", what, name, id, time.Since(begin).Seconds(), result)
+				last[name] = result
+			}
+			if result == "removed" || strings.Contains(result, "404") {
+				reference, err := c.client.GetRunnerByName(ctx, name)
+				say("RESULT %s: after removal GitHub lists %s: %v (err %v)", what, name, reference, err)
+				delete(ids, name)
+			}
+		}
+		for job, run := range runs {
+			state := c.jobStateQuiet(ctx, run)
+			key := "job " + job
+			text := state.Status + "/" + state.Conclusion + "/" + state.RunnerName
+			if text != last[key] {
+				say("STATE %s job %s at +%.0fs: %s", what, job, time.Since(begin).Seconds(), text)
+				last[key] = text
+			}
+		}
+		time.Sleep(15 * time.Second)
+	}
+}
+
+func (c *checks) runRecovery(ctx context.Context) {
+	c.openSession(ctx, true)
+
+	section("R1: killed runners, one with a started job and one with a job handed over but not taken")
+	n1 := randomName("checks-slot-1")
+	r1 := c.startRunnerWithConfig(ctx, "slot-1", n1, c.config(ctx, n1))
+	if r1 == nil {
+		return
+	}
+	run1 := c.dispatch(ctx, "K1", 120, "")
+	c.waitForJobStart(ctx, run1, 2*time.Minute, "job K1")
+	n2 := randomName("checks-slot-2")
+	r2 := c.startRunnerWithConfig(ctx, "slot-2", n2, c.config(ctx, n2))
+	if r2 == nil {
+		return
+	}
+	freeze(r2, syscall.SIGSTOP)
+	run2 := c.dispatch(ctx, "K2", 5, "")
+	time.Sleep(20 * time.Second)
+	c.jobState(ctx, run2, "job K2 handed to the frozen runner")
+	freeze(r1, syscall.SIGKILL)
+	freeze(r2, syscall.SIGCONT)
+	freeze(r2, syscall.SIGKILL)
+	<-r1.exited
+	<-r2.exited
+	say("killed %s (job K1 running) and %s (job K2 handed over)", n1, n2)
+	n3 := randomName("checks-slot-3")
+	r3 := c.startRunnerWithConfig(ctx, "slot-3", n3, c.config(ctx, n3))
+	say("started a spare runner %s to take a job GitHub gives up", n3)
+	c.removeUntilDone(ctx, "R1", map[string]int{n1: r1.id, n2: r2.id}, map[string]int64{"K1": run1, "K2": run2}, 6*time.Minute)
+	c.jobState(ctx, run1, "job K1 at the end")
+	c.jobState(ctx, run2, "job K2 at the end")
+	if r3 != nil {
+		select {
+		case <-r3.exited:
+		default:
+			say("spare runner log shows a job: %v; removing it: %v", logHas(r3.logFile, "Running job"), c.client.RemoveRunner(ctx, int64(r3.id)))
+		}
+		c.waitExit(r3, time.Minute)
+	}
+
+	section("R2: killed idle runner, then a new registration in the folder it left")
+	n4 := randomName("checks-slot-4")
+	r4 := c.startRunnerWithConfig(ctx, "slot-4", n4, c.config(ctx, n4))
+	if r4 == nil {
+		return
+	}
+	freeze(r4, syscall.SIGKILL)
+	<-r4.exited
+	left, _ := exec.Command("sh", "-c", "ls -A "+filepath.Join(slotsDir, "slot-4")+" | grep '^\\.'").CombinedOutput()
+	say("RESULT R2a: files the killed runner left: %s", strings.Fields(string(left)))
+	c.removeUntilDone(ctx, "R2b", map[string]int{n4: r4.id}, nil, time.Minute)
+	n5 := randomName("checks-slot-4")
+	r5 := c.startRunnerWithConfig(ctx, "slot-4", n5, c.config(ctx, n5))
+	say("RESULT R2c: new registration in the left folder listens: %v", r5 != nil)
+	if r5 != nil {
+		tail(r5.logFile, 6)
+		run5 := c.dispatch(ctx, "K5", 5, "")
+		c.watchJob(ctx, run5, 2*time.Minute, "job K5 in the left folder")
+		c.waitExit(r5, time.Minute)
+	}
+
+	section("R3: registration removed before the runner program starts")
+	n6 := randomName("checks-slot-5")
+	config6 := c.config(ctx, n6)
+	if config6 != nil {
+		say("RESULT R3a: remove before start: %v", c.client.RemoveRunner(ctx, int64(config6.Runner.ID)))
+		folder := filepath.Join(slotsDir, "slot-5")
+		os.MkdirAll(folder, 0o755)
+		exec.Command("cp", "--archive", programDir+"/.", folder+"/").Run()
+		command := exec.Command("./run.sh")
+		command.Dir = folder
+		command.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=" + os.Getenv("HOME"), "LANG=C.UTF-8", "ACTIONS_RUNNER_INPUT_JITCONFIG=" + config6.EncodedJITConfig}
+		output, _ := command.CombinedOutput()
+		say("RESULT R3b: program ended: %v", command.ProcessState)
+		fmt.Println(string(output))
+	}
+
+	section("R4: runner program self-update in a kept slot")
+	if version, err := os.ReadFile("/tmp/runner-program-old/version"); err == nil {
+		n7 := randomName("checks-slot-6")
+		r7 := c.startRunnerFrom(ctx, "slot-6", n7, c.config(ctx, n7), "/tmp/runner-program-old")
+		say("started %s with the older program %s", n7, strings.TrimSpace(string(version)))
+		if r7 != nil {
+			run7 := c.dispatch(ctx, "K7", 5, "")
+			c.watchJob(ctx, run7, 4*time.Minute, "job K7 on the older program")
+			c.waitExit(r7, 2*time.Minute)
+			tail(r7.logFile, 20)
+			installed, _ := exec.Command("sh", "-c", "cd "+filepath.Join(slotsDir, "slot-6")+" && ls -d bin* externals* 2>&1; ./config.sh --version 2>&1 | tail -1").CombinedOutput()
+			say("RESULT R4: slot-6 after the job: %s", installed)
+		}
+	}
+
+	section("R5: a scale set with the label self-hosted")
+	group, _ := c.client.GetRunnerGroupByName(ctx, runnerGroup)
+	other, err := c.client.CreateRunnerScaleSet(ctx, &scaleset.RunnerScaleSet{
+		Name: scaleSetName + "-two", RunnerGroupID: group.ID,
+		Labels: []scaleset.Label{{Name: scaleSetName + "-two"}, {Name: "self-hosted"}, {Name: "Linux"}},
+	})
+	if err != nil {
+		say("RESULT R5a: scale set with self-hosted refused: %v", err)
+		return
+	}
+	labels := []string{}
+	for _, label := range other.Labels {
+		labels = append(labels, label.Name)
+	}
+	say("RESULT R5a: scale set with self-hosted registered, labels %v", labels)
+	defer func() { say("removed the second scale set: %v", c.client.DeleteRunnerScaleSet(ctx, other.ID)) }()
+	c.closeSession(ctx)
+	first := c.scaleSetID
+	c.scaleSetID = other.ID
+	c.openSession(ctx, true)
+	n8 := randomName("checks-two")
+	r8 := c.startRunnerWithConfig(ctx, "slot-7", n8, c.config(ctx, n8))
+	if r8 != nil {
+		run8 := c.dispatchWith(ctx, "K8", 5, "", `["self-hosted","Linux","scale-set-checks-two"]`)
+		c.watchJob(ctx, run8, 90*time.Second, "job K8 with runs-on [self-hosted, Linux, scale-set-checks-two]")
+		if state := c.jobStateQuiet(ctx, run8); state.Status != "completed" {
+			api(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/actions/runs/%d/cancel", repository, run8), nil, nil)
+			say("cancelled job K8")
+			say("removing %s: %v", n8, c.client.RemoveRunner(ctx, int64(r8.id)))
+		}
+		c.waitExit(r8, time.Minute)
+	}
+	c.closeSession(ctx)
+	c.scaleSetID = first
+}
+
 func newestDiag(slot string) string {
 	files, _ := filepath.Glob(filepath.Join(slotsDir, slot, "_diag", "Runner_*.log"))
 	if len(files) == 0 {
@@ -350,6 +531,10 @@ func (c *checks) startRunner(ctx context.Context, slot, name string) *runner {
 }
 
 func (c *checks) startRunnerWithConfig(ctx context.Context, slot, name string, config *scaleset.RunnerScaleSetJitRunnerConfig) *runner {
+	return c.startRunnerFrom(ctx, slot, name, config, programDir)
+}
+
+func (c *checks) startRunnerFrom(ctx context.Context, slot, name string, config *scaleset.RunnerScaleSetJitRunnerConfig, programDir string) *runner {
 	if config == nil {
 		return nil
 	}
