@@ -89,6 +89,10 @@ func main() {
 		c.runOverlap(ctx)
 		return
 	}
+	if os.Getenv("CHECKS") == "overlap-order" {
+		c.runOverlapOrder(ctx)
+		return
+	}
 	if os.Getenv("CHECKS") == "labels" {
 		c.runLabels(ctx)
 		return
@@ -675,6 +679,67 @@ func (c *checks) runOverlap(ctx context.Context) {
 		ready = c.runnerFor(ctx, persistedID, "p-slot", "checks-p")
 	}
 	c.jobsInTurn(ctx, "N", 4, keepReady)
+	if ready != nil {
+		select {
+		case <-ready.exited:
+		default:
+			say("removing the ready runner: %v", c.client.RemoveRunner(ctx, int64(ready.id)))
+			c.waitExit(ready, time.Minute)
+		}
+	}
+}
+
+// runOverlapOrder separates the two causes run 6 could not tell apart: the scale set with a ready runner is
+// registered first and the on-demand one second (run 6 had the reverse order), and then the ready runner is busy.
+func (c *checks) runOverlapOrder(ctx context.Context) {
+	persistedID := c.scaleSetFor(ctx, "scale-set-checks-p")
+	if persistedID == 0 {
+		return
+	}
+	defer func() { say("removed scale set p: %v", c.client.DeleteRunnerScaleSet(ctx, persistedID)) }()
+	persisted := c.poll(ctx, persistedID, "p", func(*scaleset.RunnerScaleSetMessage) {})
+	if persisted == nil {
+		return
+	}
+	defer persisted.stop()
+	ephemeralID := c.scaleSetFor(ctx, "scale-set-checks-e")
+	if ephemeralID == 0 {
+		return
+	}
+	defer func() { say("removed scale set e: %v", c.client.DeleteRunnerScaleSet(ctx, ephemeralID)) }()
+	ephemeral := c.poll(ctx, ephemeralID, "e", c.onDemand(ctx, ephemeralID, "e"))
+	if ephemeral == nil {
+		return
+	}
+	defer ephemeral.stop()
+
+	var ready *runner
+	keepReady := func() {
+		if ready != nil {
+			select {
+			case <-ready.exited:
+				ready = nil
+			default:
+				return
+			}
+		}
+		ready = c.runnerFor(ctx, persistedID, "p-slot", "checks-p")
+	}
+	section("O3: the scale set with a ready runner is the older one; jobs in turn")
+	c.jobsInTurn(ctx, "R", 3, keepReady)
+
+	section("O4: the ready runner is busy with a long job; a second job comes")
+	keepReady()
+	long := c.dispatchWith(ctx, "B1", 90, "", `"`+overlapLabel+`"`)
+	for i := 0; i < 24 && c.jobStateQuiet(ctx, long).Status != "in_progress"; i++ {
+		time.Sleep(5 * time.Second)
+	}
+	say("STATE B1: %+v", c.jobStateQuiet(ctx, long))
+	second := c.dispatchWith(ctx, "B2", 5, "", `"`+overlapLabel+`"`)
+	c.watchJob(ctx, second, 3*time.Minute, "job B2 runs-on "+overlapLabel)
+	say("RESULT B2: %+v", c.jobStateQuiet(ctx, second))
+	c.watchJob(ctx, long, 2*time.Minute, "job B1 runs-on "+overlapLabel)
+	say("RESULT B1: %+v", c.jobStateQuiet(ctx, long))
 	if ready != nil {
 		select {
 		case <-ready.exited:
