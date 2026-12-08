@@ -36,7 +36,8 @@ read_sandbox_image() {
 
 read_options "$@"
 read_sandbox_image
-docker run --rm --user root --entrypoint sh "${docker_run_options[@]}" \
+docker run --rm --init --env TINI_KILL_PROCESS_GROUP=1 --user root --entrypoint sh \
+  "${docker_run_options[@]}" \
   --volume /var/run/docker.sock:/var/run/docker.sock \
   --volume "$blocks_folder:$blocks_folder:ro" \
   "$sandbox_image" "$sandbox_block_folder/$script" "${script_arguments[@]}"

@@ -6,16 +6,13 @@ sandbox_block_folder=$(cd "$action_folder/../../../blocks/sandbox" && pwd)
 job_labels_file=$action_folder/compose.job-of-sandbox-labels.yaml
 exit_code_when_docker_data_is_in_use=75
 
-project_name=$SANDBOX_NAME-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$RUNNER_NAME
-project_name=${project_name,,}
-project_name=${project_name//[^a-z0-9_-]/-}
-
-run_sandbox_block_script() {
-  bash "$sandbox_block_folder/run-in-sandbox-image.sh" \
-    --env DOCKER_DATA_VOLUME --env COMPOSE_OVERRIDE_CONTENT \
-    --env RUNNER_NAME --env GITHUB_RUN_ID --env GITHUB_RUN_ATTEMPT \
-    --volume "$action_folder:$action_folder:ro" \
-    "$@"
+name_project_of_this_start() {
+  local random_part
+  random_part=$(od --address-radix=n --read-bytes=4 --format=x4 /dev/urandom | tr --delete ' ')
+  project_name=$SANDBOX_NAME-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$random_part
+  project_name=${project_name,,}
+  project_name=${project_name//[^a-z0-9_-]/-}
+  echo "project_name=$project_name" >> "$GITHUB_STATE"
 }
 
 lift_user_namespace_limit_on_github_hosted_runner() {
@@ -43,7 +40,7 @@ remove_sandboxes_of_earlier_runs() {
     fi
   done <<< "$earlier_sandboxes"
   if (( ${#earlier_projects[@]} > 0 )); then
-    run_sandbox_block_script remove-sandbox.sh "${earlier_projects[@]}"
+    bash "$sandbox_block_folder/run-in-sandbox-image.sh" remove-sandbox.sh "${earlier_projects[@]}"
   fi
 }
 
@@ -58,14 +55,22 @@ choose_docker_data_volume() {
   export DOCKER_DATA_VOLUME
 }
 
+start_sandbox_once() {
+  bash "$sandbox_block_folder/run-in-sandbox-image.sh" --name "$project_name-start" \
+    --env DOCKER_DATA_VOLUME --env COMPOSE_OVERRIDE_CONTENT \
+    --env RUNNER_NAME --env GITHUB_RUN_ID --env GITHUB_RUN_ATTEMPT \
+    --volume "$action_folder:$action_folder:ro" \
+    start-sandbox.sh "$project_name" "$job_labels_file"
+}
+
 start_sandbox() {
   local exit_code=0
-  container_id=$(run_sandbox_block_script start-sandbox.sh "$project_name" "$job_labels_file") || exit_code=$?
+  container_id=$(start_sandbox_once) || exit_code=$?
   if [[ $exit_code == "$exit_code_when_docker_data_is_in_use" ]]; then
     echo "::notice::Another sandbox keeps its images in the Docker data volume $DOCKER_DATA_VOLUME, so the images" \
       "of this sandbox end with it"
     DOCKER_DATA_VOLUME=""
-    container_id=$(run_sandbox_block_script start-sandbox.sh "$project_name" "$job_labels_file")
+    container_id=$(start_sandbox_once)
   elif (( exit_code != 0 )); then
     exit 1
   fi
@@ -81,7 +86,6 @@ record_container_creations_and_image_pulls_in_kept_docker_data() {
       record-image-pulls "$docker_data_folder/pulled-images"
   then
     docker logs "$container_id" || true
-    run_sandbox_block_script stop-sandbox.sh "$project_name"
     exit 1
   fi
 }
@@ -101,6 +105,7 @@ write_command_outputs() {
     >> "$GITHUB_OUTPUT"
 }
 
+name_project_of_this_start
 lift_user_namespace_limit_on_github_hosted_runner
 remove_sandboxes_of_earlier_runs
 choose_docker_data_volume
@@ -108,6 +113,5 @@ start_sandbox
 if [[ -n $DOCKER_DATA_VOLUME ]]; then
   record_container_creations_and_image_pulls_in_kept_docker_data
 fi
-echo "container-id=$container_id" >> "$GITHUB_OUTPUT"
 install_commands
 write_command_outputs
