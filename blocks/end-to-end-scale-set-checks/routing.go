@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -286,4 +287,35 @@ func (c *checks) runRouting(ctx context.Context) {
 		return
 	}
 	say("RESULT: no pair gave the shared-label job to the full slot set")
+}
+
+// runRoutingStuck checks whether a job sent while the slot set reports capacity 0 (every slot busy) is still
+// given to the slot set once a slot is free, after waiting for about two minutes and about one minute
+// (actions-runner-controller issue 4715 saw jobs queued at capacity 0 stay stuck after the capacity came back).
+func (c *checks) runRoutingStuck(ctx context.Context) {
+	section("stuck check: one slot, capacity = free slots")
+	p := c.startSlotSet(ctx, "scale-set-checks-p", 1, nil)
+	defer c.stopSlotSet(ctx, p)
+	if p == nil || p.poller == nil {
+		return
+	}
+	p.freeOnly.Store(true)
+	for _, busySeconds := range []int{150, 75} {
+		name := fmt.Sprintf("wait%d", busySeconds)
+		busy := c.dispatchWith(ctx, name+"-busy", busySeconds, "", `"scale-set-checks-p"`)
+		c.waitForJobStart(ctx, busy, 2*time.Minute, name+" busy job")
+		time.Sleep(5 * time.Second)
+		say("%s: the slot is busy; capacity p reports now: %d", name, p.capacity())
+		queued := c.dispatchWith(ctx, name+"-queued", 5, "", `"scale-set-checks-p"`)
+		c.watchJob(ctx, busy, 4*time.Minute, name+" busy job")
+		say("%s: busy job ended", name)
+		c.watchJob(ctx, queued, 4*time.Minute, name+" job sent while capacity was 0")
+		state := c.jobStateQuiet(ctx, queued)
+		say("RESULT %s: job sent while capacity was 0: status %s conclusion %s by %s", name, state.Status, state.Conclusion, state.RunnerName)
+		if state.Status != "completed" {
+			api(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/actions/runs/%d/cancel", repository, queued), nil, nil)
+			say("cancelled the job that stayed queued")
+			return
+		}
+	}
 }
