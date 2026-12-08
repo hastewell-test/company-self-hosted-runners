@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       checks:
-        description: Which checks to run (all, labels or recovery).
+        description: Which checks to run (all, labels, recovery or overlap).
         default: all
 
 jobs:

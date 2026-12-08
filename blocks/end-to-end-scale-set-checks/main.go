@@ -85,6 +85,10 @@ func main() {
 		c.runRecovery(ctx)
 		return
 	}
+	if os.Getenv("CHECKS") == "overlap" {
+		c.runOverlap(ctx)
+		return
+	}
 	if os.Getenv("CHECKS") == "labels" {
 		c.runLabels(ctx)
 		return
@@ -468,6 +472,217 @@ func (c *checks) runRecovery(ctx context.Context) {
 	}
 	c.closeSession(ctx)
 	c.scaleSetID = first
+}
+
+const overlapLabel = "checks-overlap"
+
+type poller struct {
+	stop func()
+	done chan struct{}
+}
+
+func (c *checks) poll(ctx context.Context, scaleSetID int, kind string, onMessage func(*scaleset.RunnerScaleSetMessage)) *poller {
+	host, _ := os.Hostname()
+	session, err := c.client.MessageSessionClient(ctx, scaleSetID, host+"-"+kind)
+	if err != nil {
+		say("could not open the session of %s: %v", kind, err)
+		return nil
+	}
+	pollCtx, stop := context.WithCancel(ctx)
+	p := &poller{done: make(chan struct{})}
+	p.stop = func() { stop(); <-p.done; say("closed the session of %s: %v", kind, session.Close(ctx)) }
+	go func() {
+		defer close(p.done)
+		lastID := 0
+		for pollCtx.Err() == nil {
+			message, err := session.GetMessage(pollCtx, lastID, maxCapacity)
+			if pollCtx.Err() != nil {
+				return
+			}
+			if err != nil || message == nil {
+				continue
+			}
+			lastID = message.MessageID
+			for _, job := range message.JobAssignedMessages {
+				say("%s: MESSAGE JobAssigned run=%d", kind, job.WorkflowRunID)
+			}
+			if len(message.JobAvailableMessages) > 0 {
+				ids := []int64{}
+				for _, job := range message.JobAvailableMessages {
+					ids = append(ids, job.RunnerRequestID)
+				}
+				session.AcquireJobs(pollCtx, ids)
+				say("%s: acquired %v", kind, ids)
+			}
+			onMessage(message)
+			session.DeleteMessage(pollCtx, message.MessageID)
+		}
+	}()
+	return p
+}
+
+func (c *checks) scaleSetFor(ctx context.Context, name string) int {
+	group, _ := c.client.GetRunnerGroupByName(ctx, runnerGroup)
+	if existing, err := c.client.GetRunnerScaleSet(ctx, group.ID, name); err == nil && existing != nil {
+		c.client.DeleteRunnerScaleSet(ctx, existing.ID)
+	}
+	created, err := c.client.CreateRunnerScaleSet(ctx, &scaleset.RunnerScaleSet{
+		Name: name, RunnerGroupID: group.ID, Labels: []scaleset.Label{{Name: name}, {Name: overlapLabel}},
+	})
+	if err != nil {
+		say("could not register %s: %v", name, err)
+		return 0
+	}
+	say("registered scale set %s (id %d) with labels [%s %s]", name, created.ID, name, overlapLabel)
+	return created.ID
+}
+
+func (c *checks) runnerFor(ctx context.Context, scaleSetID int, slot, prefix string) *runner {
+	name := randomName(prefix)
+	config, err := c.client.GenerateJitRunnerConfig(ctx, &scaleset.RunnerScaleSetJitRunnerSetting{Name: name, WorkFolder: "_work"}, scaleSetID)
+	if err != nil {
+		say("could not configure %s: %v", name, err)
+		return nil
+	}
+	os.RemoveAll(filepath.Join(slotsDir, slot))
+	return c.startRunnerWithConfig(ctx, slot, name, config)
+}
+
+// onDemand starts a runner of the scale set whenever GitHub reports more assigned jobs than runners, as the ephemeral controller does.
+func (c *checks) onDemand(ctx context.Context, scaleSetID int, kind string) func(*scaleset.RunnerScaleSetMessage) {
+	var mutex sync.Mutex
+	var running []*runner
+	count := 0
+	return func(message *scaleset.RunnerScaleSetMessage) {
+		mutex.Lock()
+		defer mutex.Unlock()
+		alive := running[:0]
+		for _, r := range running {
+			select {
+			case <-r.exited:
+			default:
+				alive = append(alive, r)
+			}
+		}
+		running = alive
+		if message.Statistics == nil {
+			return
+		}
+		for len(running) < min(maxCapacity, message.Statistics.TotalAssignedJobs) {
+			count++
+			r := c.runnerFor(ctx, scaleSetID, fmt.Sprintf("%s-%d", kind, count), "checks-"+kind)
+			if r == nil {
+				return
+			}
+			say("%s: started %s for an assigned job", kind, r.name)
+			running = append(running, r)
+		}
+	}
+}
+
+func (c *checks) jobsInTurn(ctx context.Context, step string, count int, beforeEach func()) {
+	for i := 1; i <= count; i++ {
+		if beforeEach != nil {
+			beforeEach()
+		}
+		run := c.dispatchWith(ctx, fmt.Sprintf("%s%d", step, i), 5, "", `"`+overlapLabel+`"`)
+		c.watchJob(ctx, run, 2*time.Minute, fmt.Sprintf("job %s%d runs-on %s", step, i, overlapLabel))
+		state := c.jobStateQuiet(ctx, run)
+		say("RESULT %s%d: %s by %s", step, i, state.Conclusion, state.RunnerName)
+		time.Sleep(5 * time.Second)
+	}
+}
+
+func (c *checks) runOverlap(ctx context.Context) {
+	ephemeralID := c.scaleSetFor(ctx, "scale-set-checks-e")
+	if ephemeralID == 0 {
+		return
+	}
+	defer func() { say("removed scale set e: %v", c.client.DeleteRunnerScaleSet(ctx, ephemeralID)) }()
+	ephemeral := c.poll(ctx, ephemeralID, "e", c.onDemand(ctx, ephemeralID, "e"))
+	if ephemeral == nil {
+		return
+	}
+	defer ephemeral.stop()
+
+	section("O1 (today's shape): a classic registered runner with the label, beside an on-demand scale set with the same label")
+	token, err := app.AccessToken(ctx, orgURL)
+	if err != nil {
+		say("no access token: %v", err)
+		return
+	}
+	var registration struct{ Token string }
+	status, err := githubapp.CallAPI(ctx, http.MethodPost, "/orgs/hastewell-test/actions/runners/registration-token", token, &registration)
+	say("registration token: status %d error %v", status, err)
+	folder := filepath.Join(slotsDir, "classic")
+	os.MkdirAll(folder, 0o755)
+	exec.Command("cp", "--archive", programDir+"/.", folder+"/").Run()
+	configure := exec.Command("./config.sh", "--unattended", "--url", orgURL, "--token", registration.Token,
+		"--name", "checks-classic", "--labels", overlapLabel, "--runnergroup", runnerGroup, "--work", "_work", "--replace")
+	configure.Dir = folder
+	configure.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=" + os.Getenv("HOME"), "LANG=C.UTF-8"}
+	output, err := configure.CombinedOutput()
+	say("classic runner configured: %v %s", err, strings.TrimSpace(string(output[max(0, len(output)-200):])))
+	logFile := filepath.Join(logsDir, "classic.log")
+	logOutput, _ := os.Create(logFile)
+	classic := exec.Command("./run.sh")
+	classic.Dir, classic.Env, classic.Stdout, classic.Stderr = folder, configure.Env, logOutput, logOutput
+	classic.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	classic.Start()
+	for i := 0; i < 60 && !logHas(logFile, "Listening for Jobs"); i++ {
+		time.Sleep(time.Second)
+	}
+	say("classic runner listens: %v", logHas(logFile, "Listening for Jobs"))
+	c.jobsInTurn(ctx, "T", 4, nil)
+	syscall.Kill(-classic.Process.Pid, syscall.SIGINT)
+	classic.Wait()
+	var runners struct {
+		Runners []struct {
+			ID   int    `json:"id"`
+			Name string `json:"name"`
+		} `json:"runners"`
+	}
+	githubapp.CallAPI(ctx, http.MethodGet, "/orgs/hastewell-test/actions/runners?per_page=100", token, &runners)
+	for _, r := range runners.Runners {
+		if r.Name == "checks-classic" {
+			status, err := githubapp.CallAPI(ctx, http.MethodDelete, fmt.Sprintf("/orgs/hastewell-test/actions/runners/%d", r.ID), token, nil)
+			say("removed the classic runner: status %d error %v", status, err)
+		}
+	}
+	githubapp.RevokeAccessToken(ctx, token)
+
+	section("O2 (new shape): a scale set with one ready runner, beside the on-demand scale set, same label")
+	persistedID := c.scaleSetFor(ctx, "scale-set-checks-p")
+	if persistedID == 0 {
+		return
+	}
+	defer func() { say("removed scale set p: %v", c.client.DeleteRunnerScaleSet(ctx, persistedID)) }()
+	persisted := c.poll(ctx, persistedID, "p", func(*scaleset.RunnerScaleSetMessage) {})
+	if persisted == nil {
+		return
+	}
+	defer persisted.stop()
+	var ready *runner
+	keepReady := func() {
+		if ready != nil {
+			select {
+			case <-ready.exited:
+				ready = nil
+			default:
+				return
+			}
+		}
+		ready = c.runnerFor(ctx, persistedID, "p-slot", "checks-p")
+	}
+	c.jobsInTurn(ctx, "N", 4, keepReady)
+	if ready != nil {
+		select {
+		case <-ready.exited:
+		default:
+			say("removing the ready runner: %v", c.client.RemoveRunner(ctx, int64(ready.id)))
+			c.waitExit(ready, time.Minute)
+		}
+	}
 }
 
 func newestDiag(slot string) string {
