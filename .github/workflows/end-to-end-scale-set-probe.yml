@@ -1,0 +1,41 @@
+name: End-to-end scale set probe
+run-name: Scale set probe ${{ inputs.step }} ${{ inputs.checks-run }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: The name of the probe job in the checks.
+        required: true
+      seconds:
+        description: How long the job waits.
+        default: "5"
+      expect-marker:
+        description: A marker an earlier job on the same storage slot must have left, or empty.
+        default: ""
+      checks-run:
+        description: The run of the checks that sent this probe.
+        required: true
+
+jobs:
+  probe:
+    runs-on: scale-set-checks
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Probe
+        env:
+          STEP: ${{ inputs.step }}
+          WAIT_SECONDS: ${{ inputs.seconds }}
+          EXPECT: ${{ inputs.expect-marker }}
+        run: |
+          echo "runner $RUNNER_NAME, workspace $GITHUB_WORKSPACE, tool cache $RUNNER_TOOL_CACHE"
+          mkdir -p "$RUNNER_TOOL_CACHE"
+          ls -la "$GITHUB_WORKSPACE" "$RUNNER_TOOL_CACHE"
+          if [ -n "$EXPECT" ]; then
+            for folder in "$GITHUB_WORKSPACE" "$RUNNER_TOOL_CACHE"; do
+              if [ -f "$folder/marker-$EXPECT" ]; then echo "found marker $EXPECT in $folder"; else echo "marker $EXPECT is missing in $folder"; exit 1; fi
+            done
+          fi
+          touch "$GITHUB_WORKSPACE/marker-$STEP" "$RUNNER_TOOL_CACHE/marker-$STEP"
+          sleep "$WAIT_SECONDS"
