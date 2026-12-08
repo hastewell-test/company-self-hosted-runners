@@ -4,6 +4,7 @@ set -euo pipefail
 action_folder=$(cd "$(dirname "$0")" && pwd)
 sandbox_block_folder=$(cd "$action_folder/../../../blocks/sandbox" && pwd)
 job_labels_file=$action_folder/compose.job-of-sandbox-labels.yaml
+labels_removed_at_runner_start_file=$action_folder/compose.labels-removed-at-runner-start.yaml
 job_of_sandbox_file=$RUNNER_TEMP/job-of-sandbox
 exit_code_when_docker_data_is_in_use=75
 
@@ -54,12 +55,22 @@ choose_docker_data_volume() {
   export DOCKER_DATA_VOLUME
 }
 
+choose_helper_options_and_compose_files() {
+  helper_options=(
+    --name "$project_name-start" --label "runner-of-job=$RUNNER_NAME" --label "job-of-sandbox=$JOB_OF_SANDBOX"
+  )
+  compose_files=("$job_labels_file")
+  if [[ -n ${LABEL_REMOVED_AT_RUNNER_START:-} ]]; then
+    helper_options+=(--label "$LABEL_REMOVED_AT_RUNNER_START" --env LABEL_REMOVED_AT_RUNNER_START)
+    compose_files+=("$labels_removed_at_runner_start_file")
+  fi
+}
+
 start_sandbox_once() {
-  bash "$sandbox_block_folder/run-in-sandbox-image.sh" --name "$project_name-start" \
-    --label "runner-of-job=$RUNNER_NAME" --label "job-of-sandbox=$JOB_OF_SANDBOX" \
+  bash "$sandbox_block_folder/run-in-sandbox-image.sh" "${helper_options[@]}" \
     --env DOCKER_DATA_VOLUME --env COMPOSE_OVERRIDE_CONTENT --env RUNNER_NAME --env JOB_OF_SANDBOX \
     --volume "$action_folder:$action_folder:ro" \
-    start-sandbox.sh "$project_name" "$job_labels_file"
+    start-sandbox.sh "$project_name" "${compose_files[@]}"
 }
 
 start_sandbox() {
@@ -109,6 +120,7 @@ name_project_of_this_start
 lift_user_namespace_limit_on_github_hosted_runner
 remove_sandboxes_that_earlier_jobs_left_on_the_runner
 choose_docker_data_volume
+choose_helper_options_and_compose_files
 start_sandbox
 if [[ -n $DOCKER_DATA_VOLUME ]]; then
   record_container_creations_and_image_pulls_in_kept_docker_data

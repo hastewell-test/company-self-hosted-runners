@@ -1,0 +1,9 @@
+services:
+  sandbox:
+    labels:
+      - ${LABEL_REMOVED_AT_RUNNER_START:?}
+
+networks:
+  default:
+    labels:
+      - ${LABEL_REMOVED_AT_RUNNER_START:?}
