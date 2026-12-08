@@ -13,6 +13,7 @@ forget_registration_request=.forget-registration
 checks_without_job_before_stopping=5
 checks_without_job=0
 stop_was_requested=no
+leftovers_label_key=removed-at-start-of-runner
 
 group_ids=$(id --groups runner | tr ' ' ,),$(stat --format %g /var/run/docker.sock)
 as_runner="setpriv --reuid=runner --regid=runner --groups=$group_ids --"
@@ -158,6 +159,22 @@ forget_registration_if_asked() {
   fi
 }
 
+offer_label_for_leftovers_of_jobs() {
+  local runner_folder=$1
+  export LABEL_REMOVED_AT_RUNNER_START=$leftovers_label_key=$runner_folder
+}
+
+remove_leftovers_of_earlier_jobs() {
+  local removed_projects project
+  if ! removed_projects=$(sh /blocks/sandbox/remove-leftovers.sh "$LABEL_REMOVED_AT_RUNNER_START"); then
+    log "could not remove all that earlier jobs of the runner left, so the rest stays until the runner program" \
+      "starts again."
+  fi
+  for project in $removed_projects; do
+    log "removed $project, because an earlier job of the runner left it."
+  done
+}
+
 prepare_just_in_time_runner() {
   install_runner_program "$just_in_time_runner_folder"
 }
@@ -165,6 +182,8 @@ prepare_just_in_time_runner() {
 run_just_in_time_runner() {
   install_runner_program "$just_in_time_runner_folder"
   cd "$just_in_time_runner_folder"
+  offer_label_for_leftovers_of_jobs "$just_in_time_runner_folder"
+  remove_leftovers_of_earlier_jobs
   touch /run/started
   export ACTIONS_RUNNER_INPUT_JITCONFIG="$JITCONFIG"
   run_until_asked_and_without_job_for_a_while is_asked_to_stop env --unset JITCONFIG $as_runner ./run.sh
@@ -177,10 +196,12 @@ run_persisted_runner() {
   runner_name=$NAME_PREFIX-$runner_number
   install_runner_program "$runners_folder/$runner_name"
   cd "$runners_folder/$runner_name"
+  offer_label_for_leftovers_of_jobs "$runners_folder/$runner_name"
   touch /run/started
   while :; do
     forget_registration_if_asked
     wait_for_registration
+    remove_leftovers_of_earlier_jobs
     run_until_asked_and_without_job_for_a_while is_asked_to_stop_or_forget_registration $as_runner ./run.sh
     if is_asked_to_stop; then
       exit "$exit_code"
