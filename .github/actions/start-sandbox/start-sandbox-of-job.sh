@@ -1,8 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
-sandbox_block_folder=$(cd "$GITHUB_ACTION_PATH/../../../blocks/sandbox" && pwd)
-job_labels_file=$sandbox_block_folder/compose.job-of-sandbox-labels.yaml
+action_folder=$(cd "$(dirname "$0")" && pwd)
+sandbox_block_folder=$(cd "$action_folder/../../../blocks/sandbox" && pwd)
+job_labels_file=$action_folder/compose.job-of-sandbox-labels.yaml
 exit_code_when_docker_data_is_in_use=75
 
 project_name=$SANDBOX_NAME-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$RUNNER_NAME
@@ -10,7 +11,11 @@ project_name=${project_name,,}
 project_name=${project_name//[^a-z0-9_-]/-}
 
 run_sandbox_block_script() {
-  bash "$sandbox_block_folder/run-in-sandbox-image.sh" "$@"
+  bash "$sandbox_block_folder/run-in-sandbox-image.sh" \
+    --env DOCKER_DATA_VOLUME --env COMPOSE_OVERRIDE_CONTENT \
+    --env RUNNER_NAME --env GITHUB_RUN_ID --env GITHUB_RUN_ATTEMPT \
+    --volume "$action_folder:$action_folder:ro" \
+    "$@"
 }
 
 lift_user_namespace_limit_on_github_hosted_runner() {
@@ -85,7 +90,7 @@ install_commands() {
   local command
   commands_folder=$(mktemp --directory "$RUNNER_TEMP/sandbox-commands.XXXXXX")
   for command in sandbox-docker copy-working-directory-into-sandbox; do
-    install --mode 755 "$GITHUB_ACTION_PATH/commands/$command.sh" "$commands_folder/$command"
+    install --mode 755 "$action_folder/commands/$command.sh" "$commands_folder/$command"
   done
   echo "$container_id" > "$commands_folder/sandbox-container-id"
 }
