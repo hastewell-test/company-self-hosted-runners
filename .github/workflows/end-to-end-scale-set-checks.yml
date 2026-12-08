@@ -2,6 +2,10 @@ name: End-to-end scale set checks
 
 on:
   workflow_dispatch:
+    inputs:
+      checks:
+        description: Which checks to run (all or labels).
+        default: all
 
 jobs:
   checks:
@@ -32,6 +36,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROBE_REF: ${{ github.ref_name }}
           GOTOOLCHAIN: auto
+          CHECKS: ${{ inputs.checks }}
         run: go run ./end-to-end-scale-set-checks
 
       - name: Show the runner logs

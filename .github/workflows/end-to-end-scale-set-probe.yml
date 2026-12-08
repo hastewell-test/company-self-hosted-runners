@@ -16,10 +16,13 @@ on:
       checks-run:
         description: The run of the checks that sent this probe.
         required: true
+      runs-on:
+        description: The runs-on value as JSON.
+        default: '"scale-set-checks"'
 
 jobs:
   probe:
-    runs-on: scale-set-checks
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
     timeout-minutes: 10
     permissions: {}
     steps:

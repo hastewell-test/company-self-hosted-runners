@@ -52,6 +52,8 @@ func section(title string) {
 	say("start of %s", title)
 }
 
+var app githubapp.App
+
 type checks struct {
 	client     *scaleset.Client
 	scaleSetID int
@@ -79,11 +81,16 @@ func main() {
 		os.Exit(1)
 	}
 	defer c.tearDown(ctx)
+	if os.Getenv("CHECKS") == "labels" {
+		c.runLabels(ctx)
+		return
+	}
 	c.run(ctx)
 }
 
 func (c *checks) setUp(ctx context.Context) error {
-	app, err := githubapp.FromSettings(quietLog)
+	var err error
+	app, err = githubapp.FromSettings(quietLog)
 	if err != nil {
 		return err
 	}
@@ -245,6 +252,41 @@ func (c *checks) run(ctx context.Context) {
 	c.jobState(ctx, runF, "job F at the end")
 	c.listSlot("slot-1")
 	c.listSlot("slot-2")
+}
+
+func (c *checks) runLabels(ctx context.Context) {
+	c.openSession(ctx, true)
+	section("labels: what GitHub lists for a scale set runner, and whether self-hosted reaches it")
+	r := c.startRunner(ctx, "slot-1", "checks-slot-1")
+	if r == nil {
+		return
+	}
+	token, err := app.AccessToken(ctx, orgURL)
+	if err != nil {
+		say("could not get an access token: %v", err)
+		return
+	}
+	defer githubapp.RevokeAccessToken(ctx, token)
+	var answer struct {
+		Runners []struct {
+			Name   string `json:"name"`
+			Labels []struct {
+				Name string `json:"name"`
+				Type string `json:"type"`
+			} `json:"labels"`
+		} `json:"runners"`
+	}
+	status, err := githubapp.CallAPI(ctx, http.MethodGet, "/orgs/hastewell-test/actions/runners?name=checks-slot-1", token, &answer)
+	say("RESULT L1: GitHub lists the runner (status %d, error %v): %+v", status, err, answer.Runners)
+	run := c.dispatchWith(ctx, "L", 5, "", `["self-hosted","scale-set-checks"]`)
+	c.watchJob(ctx, run, 75*time.Second, "job L with runs-on [self-hosted, scale-set-checks]")
+	if state := c.jobStateQuiet(ctx, run); state.Status != "completed" {
+		api(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/actions/runs/%d/cancel", repository, run), nil, nil)
+		say("cancelled job L")
+	}
+	err = c.client.RemoveRunner(ctx, int64(r.id))
+	say("removed the runner (error %v)", err)
+	c.waitExit(r, time.Minute)
 }
 
 func newestDiag(slot string) string {
@@ -487,9 +529,13 @@ type jobState struct {
 }
 
 func (c *checks) dispatch(ctx context.Context, step string, seconds int, expectMarker string) int64 {
+	return c.dispatchWith(ctx, step, seconds, expectMarker, `"scale-set-checks"`)
+}
+
+func (c *checks) dispatchWith(ctx context.Context, step string, seconds int, expectMarker, runsOn string) int64 {
 	body, _ := json.Marshal(map[string]any{"ref": probeRef, "inputs": map[string]string{
 		"step": step, "seconds": fmt.Sprint(seconds), "expect-marker": expectMarker,
-		"checks-run": os.Getenv("GITHUB_RUN_ID"),
+		"checks-run": os.Getenv("GITHUB_RUN_ID"), "runs-on": runsOn,
 	}})
 	status, _ := api(ctx, http.MethodPost, "/repos/"+repository+"/actions/workflows/"+probeWorkflow+"/dispatches", body, nil)
 	say("dispatched probe job %s (%d s, expects marker %q): status %d", step, seconds, expectMarker, status)
