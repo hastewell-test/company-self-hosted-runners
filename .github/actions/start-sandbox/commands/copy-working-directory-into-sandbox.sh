@@ -37,12 +37,13 @@ copy_git_configs_of_folder_without_credentials() {
     if [[ ! -f $file ]]; then
       continue
     fi
-    copy_without_credentials "$file"
     if [[ -L $file ]]; then
-      link_target=$(realpath "$file")
+      IFS= read -r -d '' link_target < <(realpath --zero "$file")
       if [[ $link_target == "$working_directory"/* ]]; then
         copy_without_credentials "./${link_target#"$working_directory"/}"
       fi
+    else
+      copy_without_credentials "$file"
     fi
   done
 }
