@@ -19,6 +19,7 @@ type scaleSetController struct {
 	client          *scaleset.Client
 	session         listener.Client
 	scaleSetID      int
+	jobListener     *listener.Listener
 	record          scaleSetRecord
 	maxRunners      int
 	readyRunners    int
@@ -65,7 +66,7 @@ func (c *scaleSetController) takeJobsUntilDisconnected(
 		return fmt.Errorf("could not start listening for jobs: %w", err)
 	}
 	c.mutex.Lock()
-	c.client, c.session, c.scaleSetID = client, session, scaleSet.ID
+	c.client, c.session, c.scaleSetID, c.jobListener = client, session, scaleSet.ID, jobListener
 	c.mutex.Unlock()
 	problems.Clear(takingJobs)
 	log.Info(
@@ -124,6 +125,7 @@ func (c *scaleSetController) Scale(ctx context.Context, message *scaleset.Runner
 		c.runners.noteJobs(message)
 		if message.Statistics != nil {
 			c.assignedJobs = message.Statistics.TotalAssignedJobs
+			c.jobListener.SetMaxRunners(c.freeCapacity())
 		}
 	}
 	live, storageInUse, err := c.runners.lookAfter(ctx, c.registry(), c.scaleSetID)
@@ -146,6 +148,10 @@ func (c *scaleSetController) acquireAvailableJobs(ctx context.Context, message *
 		return fmt.Errorf("could not take the waiting jobs: %w", err)
 	}
 	return nil
+}
+
+func (c *scaleSetController) freeCapacity() int {
+	return max(0, c.maxRunners-c.assignedJobs)
 }
 
 func (c *scaleSetController) wantedRunnerCount() int {
