@@ -21,9 +21,13 @@ services:
       service: job-docker-image-loader
     environment:
       IMAGES_FOLDER: /images/for-job-docker
+      DOCKER_DATA_VOLUME_FOLDER: /docker-data-volume
+      DOCKER_DATA_FOLDER: /docker-data-volume/docker
     volumes:
       - /images:/images:ro
-      - job-docker-data:/home/rootless/.local/share/docker
+      - job-docker-data:/docker-data-volume
+    tmpfs:
+      - /home/rootless/.local/share/docker
 
 volumes:
   job-docker-data:

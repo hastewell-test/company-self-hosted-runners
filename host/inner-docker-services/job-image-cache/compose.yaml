@@ -12,7 +12,7 @@ services:
       CONTAINER_CREATIONS_IN_STORAGE: images-of-created-containers
       IMAGE_PULLS_IN_STORAGE: pulled-images
       IMAGES_TO_LOAD_IN_STORAGE: images-to-load
-      JOB_DOCKER_DATA_IN_STORAGE: docker/volumes/${JOB_DOCKER_DATA_VOLUME:?}/_data
+      JOB_DOCKER_DATA_IN_STORAGE: docker/volumes/${JOB_DOCKER_DATA_VOLUME:?}/_data/docker
       JOB_DOCKER_CONTAINER_CREATIONS_IN_STORAGE: >-
         docker/volumes/${JOB_DOCKER_DATA_VOLUME:?}/_data/images-of-created-containers
       JOB_DOCKER_IMAGE_PULLS_IN_STORAGE: >-

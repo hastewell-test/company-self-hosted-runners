@@ -26,16 +26,17 @@ stop_helper() {
 
 remove_unused_images_and_build_cache_of_runners_docker() {
   if ! remove-unused-images-and-build-cache "/storage/$record_name" "/storage/$last_uses_name" \
-    /images/saved-image-ids; then
+    /images/saved-image-digests; then
     log "could not remove the unused images and build cache of the runners' Docker"
   fi
 }
 
 remove_unused_images_and_build_cache_in_helper() {
-  local container_id=$1 docker_data_folder
-  docker_data_folder=$(docker exec "$container_id" docker info --format '{{.DockerRootDir}}') &&
+  local container_id=$1 docker_data_volume_folder
+  docker_data_volume_folder=$(docker exec "$container_id" printenv DOCKER_DATA_VOLUME_FOLDER) &&
     docker exec --user rootless --env UNUSED_DAYS --env MAX_SIZE "$container_id" \
-      remove-unused-images-and-build-cache "$docker_data_folder/$record_name" "$docker_data_folder/$last_uses_name"
+      remove-unused-images-and-build-cache "$docker_data_volume_folder/$record_name" \
+      "$docker_data_volume_folder/$last_uses_name"
 }
 
 remove_unused_images_and_build_cache_of_job_docker() {

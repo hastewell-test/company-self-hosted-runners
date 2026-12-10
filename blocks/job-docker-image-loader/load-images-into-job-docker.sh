@@ -4,7 +4,7 @@ set -eu
 images_folder=${IMAGES_FOLDER:?}
 
 wait_for_docker() {
-  until docker info > /dev/null 2>&1; do
+  until sh /sandbox/check-docker-ready.sh > /dev/null 2>&1; do
     if ! kill -0 "$sandbox_process_id" 2> /dev/null; then
       echo "load-images-into-job-docker: the job's Docker did not start." >&2
       exit 1

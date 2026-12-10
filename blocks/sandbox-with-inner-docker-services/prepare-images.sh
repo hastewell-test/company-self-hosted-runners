@@ -6,7 +6,7 @@ images_to_load_once_folder=${IMAGES_TO_LOAD_ONCE_FOLDER:-}
 project_only_images_folder=${PROJECT_ONLY_IMAGES_FOLDER:-}
 images_folder=/images
 saved_images_folder=$images_folder/saved
-saved_image_ids_file=$images_folder/saved-image-ids
+saved_image_digests_file=$images_folder/saved-image-digests
 compose_command="docker compose --project-directory /inner-docker-services"
 
 load_images_from() {
@@ -14,11 +14,11 @@ load_images_from() {
 }
 
 docker_has_saved_images() {
-  local image saved_image_id
-  [ -f "$saved_image_ids_file" ] || return 1
-  while read -r image saved_image_id; do
-    [ "$(docker image inspect --format '{{.Id}}' "$image" 2> /dev/null)" = "$saved_image_id" ] || return 1
-  done < "$saved_image_ids_file"
+  local image saved_image_digest
+  [ -f "$saved_image_digests_file" ] || return 1
+  while read -r image saved_image_digest; do
+    [ "$(descriptor-digest-of-image "$image")" = "$saved_image_digest" ] || return 1
+  done < "$saved_image_digests_file"
 }
 
 load_saved_images() {
@@ -67,7 +67,7 @@ pull_missing_images() {
 }
 
 save_images() {
-  local images image image_ids
+  local images image image_digest image_digests
   images=$(project_images)
   for image in $images; do
     if ! docker image inspect "$image" > /dev/null 2>&1; then
@@ -76,14 +76,19 @@ save_images() {
       exit 1
     fi
   done
-  image_ids=$(for image in $images; do docker image inspect --format "$image {{.Id}}" "$image"; done)
-  if [ "$image_ids" != "$(cat "$saved_image_ids_file" 2> /dev/null)" ]; then
-    rm -f "$saved_image_ids_file"
+  image_digests=$(
+    for image in $images; do
+      image_digest=$(descriptor-digest-of-image "$image") || exit 1
+      echo "$image $image_digest"
+    done
+  )
+  if [ "$image_digests" != "$(cat "$saved_image_digests_file" 2> /dev/null)" ]; then
+    rm -f "$saved_image_digests_file"
     rm -rf "$saved_images_folder" "$saved_images_folder.new"
     mkdir "$saved_images_folder.new"
     docker save $images | tar --directory "$saved_images_folder.new" --extract
     mv "$saved_images_folder.new" "$saved_images_folder"
-    echo "$image_ids" > "$saved_image_ids_file"
+    echo "$image_digests" > "$saved_image_digests_file"
   fi
 }
 

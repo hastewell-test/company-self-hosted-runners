@@ -7,10 +7,14 @@ services:
     user: root
     entrypoint: ["sh", "/sandbox/entrypoint.sh"]
     healthcheck:
-      test: ["CMD", "docker", "info"]
+      test: ["CMD", "sh", "/sandbox/check-docker-ready.sh"]
       start_period: 1m
       start_interval: 2s
     environment:
       SUBUID_AND_SUBGID_COUNT: "65536"
+      DOCKER_DATA_FOLDER: ""
+      DOCKER_DATA_VOLUME_FOLDER: ""
+      DOCKER_DATA_OUTLIVES_SANDBOX: "no"
     volumes:
       - .:/sandbox:ro
+      - ./daemon.json:/home/rootless/.config/docker/daemon.json:ro

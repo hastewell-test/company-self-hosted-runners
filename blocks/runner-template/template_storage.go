@@ -32,7 +32,7 @@ func refresh(ctx context.Context, s settings) error {
 	defer stateLock.Close()
 
 	loaded, loadedKnown := readTemplateContents(s)
-	runnerImageIDs, err := os.ReadFile(s.runnerImageIDsFile)
+	runnerImageDigests, err := os.ReadFile(s.runnerImageDigestsFile)
 	if err != nil {
 		return fmt.Errorf("could not read which runner images are saved: %w", err)
 	}
@@ -46,7 +46,7 @@ func refresh(ctx context.Context, s settings) error {
 	imagesToLoadFolder := filepath.Join(s.stateFolder, "loading")
 	defer os.RemoveAll(imagesToLoadFolder)
 	wanted, changed, err := readWantedAndPrepareLoading(
-		s, imagesToLoadFolder, loaded, string(runnerImageIDs), templateExists,
+		s, imagesToLoadFolder, loaded, string(runnerImageDigests), templateExists,
 	)
 	if err != nil || !changed {
 		return err
@@ -83,7 +83,7 @@ func refresh(ctx context.Context, s settings) error {
 }
 
 func readWantedAndPrepareLoading(
-	s settings, imagesToLoadFolder string, loaded templateContents, runnerImageIDs string, templateExists bool,
+	s settings, imagesToLoadFolder string, loaded templateContents, runnerImageDigests string, templateExists bool,
 ) (wanted templateContents, changed bool, err error) {
 	copiesShareData := copyonwrite.CopiesShareData(filepath.Dir(s.templateStorage))
 	cache, err := imagecache.OpenToRead(s.jobImageCacheFolder, log)
@@ -91,7 +91,7 @@ func readWantedAndPrepareLoading(
 		return wanted, false, err
 	}
 	defer cache.Close()
-	wanted = templateContents{RunnerImageIDs: runnerImageIDs, JobDockerDataInStorage: s.jobDockerData}
+	wanted = templateContents{RunnerImageDigests: runnerImageDigests, JobDockerDataInStorage: s.jobDockerData}
 	wanted.RunnerDockerImages, wanted.JobDockerImages = wantedFromCache(cache, copiesShareData)
 	if templateExists && loaded.equals(wanted) {
 		return wanted, false, nil

@@ -57,8 +57,23 @@ images_fit_max_size() {
   [ "$images_bytes" -le "$max_bytes" ]
 }
 
-write_image_references() {
-  docker image ls --all --no-trunc --format '{{.ID}} {{.Repository}}:{{.Tag}}' > "$work_folder/image-references"
+write_digest_id_and_layers_of_image() {
+  local image_id=$1 digest layers
+  digest=$(descriptor-digest-of-image "$image_id") || return 1
+  layers=$(docker image inspect --format '{{join .RootFS.Layers ","}}' "$image_id" 2> /dev/null) || layers=""
+  echo "$digest $image_id $layers"
+}
+
+write_images_and_their_names() {
+  local image_id
+  docker image ls --all --no-trunc --format '{{.ID}} {{.Repository}}:{{.Tag}}' > "$work_folder/image-ids-and-names"
+  for image_id in $(cut -d " " -f 1 "$work_folder/image-ids-and-names" | sort -u); do
+    write_digest_id_and_layers_of_image "$image_id" || true
+  done > "$work_folder/digests-ids-and-layers"
+  awk '
+    FILENAME == ARGV[1] { digest_of_id[$2] = $1; next }
+    $1 in digest_of_id { print digest_of_id[$1], $2 }
+  ' "$work_folder/digests-ids-and-layers" "$work_folder/image-ids-and-names" > "$work_folder/image-references"
 }
 
 take_record() {
@@ -72,7 +87,7 @@ taken_records() {
 }
 
 update_last_uses() {
-  write_image_references
+  write_images_and_their_names
   touch "$last_uses_file"
   taken_records | xargs cat > "$work_folder/taken-record"
   awk -v now="$now" '
@@ -87,7 +102,7 @@ update_last_uses() {
   taken_records | xargs rm -f
 }
 
-write_kept_image_ids() {
+write_kept_image_digests() {
   if [ -n "$kept_images_file" ] && [ ! -f "$kept_images_file" ]; then
     log "the list of kept images $kept_images_file is missing, so no image is removed"
     exit 1
@@ -96,23 +111,17 @@ write_kept_image_ids() {
     awk '
       FILENAME == ARGV[1] { kept[$1] = 1; kept[$2] = 1; next }
       $1 in kept || $2 in kept { print $1 }
-    ' "$kept_images_file" "$work_folder/image-references" | sort -u > "$work_folder/kept-image-ids"
+    ' "$kept_images_file" "$work_folder/image-references" | sort -u > "$work_folder/kept-image-digests"
   else
-    : > "$work_folder/kept-image-ids"
+    : > "$work_folder/kept-image-digests"
   fi
-}
-
-write_image_layers() {
-  cut -d " " -f 1 "$work_folder/image-references" | sort -u |
-    xargs --no-run-if-empty docker image inspect --format '{{.Id}} {{join .RootFS.Layers ","}}' \
-      > "$work_folder/image-layers" 2> /dev/null || true
 }
 
 write_last_uses_counting_built_images() {
   awk '
     FILENAME == ARGV[1] { used[$1] = $2; next }
     FILENAME == ARGV[2] { kept[$1] = 1; next }
-    { layers[$1] = $2 }
+    { layers[$1] = $3 }
     END {
       for (base in used) {
         last_use = used[base]
@@ -125,7 +134,7 @@ write_last_uses_counting_built_images() {
         print base, last_use
       }
     }
-  ' "$last_uses_file" "$work_folder/kept-image-ids" "$work_folder/image-layers" |
+  ' "$last_uses_file" "$work_folder/kept-image-digests" "$work_folder/digests-ids-and-layers" |
     sort -k 2,2n > "$work_folder/last-uses-counting-built-images"
 }
 
@@ -134,24 +143,29 @@ names_of_image() {
   awk -v image="$image" '$1 == image && $2 !~ /:<none>$/ { print $2 }' "$work_folder/image-references"
 }
 
+id_of_image() {
+  local image=$1
+  awk -v image="$image" '$1 == image { print $2; exit }' "$work_folder/digests-ids-and-layers"
+}
+
 is_kept() {
   local image=$1
-  grep -qxF "$image" "$work_folder/kept-image-ids"
+  grep -qxF "$image" "$work_folder/kept-image-digests"
 }
 
 is_present() {
   local image=$1
-  docker image inspect "$image" > /dev/null 2>&1
+  docker image inspect "$(id_of_image "$image")" > /dev/null 2>&1
 }
 
 remove_image() {
   local image=$1 names name
   names=$(names_of_image "$image")
   if [ -z "$names" ]; then
-    docker image rm "$image" > /dev/null 2>&1 || true
+    docker image rm "$(id_of_image "$image")" > /dev/null 2>&1 || true
   fi
   for name in $names; do
-    if [ "$(docker image inspect --format '{{.Id}}' "$name" 2> /dev/null)" = "$image" ]; then
+    if [ "$(descriptor-digest-of-image "$name")" = "$image" ]; then
       docker image rm "$name" > /dev/null 2>&1 || true
     fi
   done
@@ -209,8 +223,7 @@ take_record
 update_last_uses
 fail_unless_settings_are_valid
 max_bytes=$(bytes_of_max_size)
-write_kept_image_ids
-write_image_layers
+write_kept_image_digests
 write_last_uses_counting_built_images
 remove_images_unused_too_long
 remove_build_cache_unused_too_long

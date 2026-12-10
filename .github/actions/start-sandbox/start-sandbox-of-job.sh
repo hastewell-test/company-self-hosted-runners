@@ -87,13 +87,13 @@ start_sandbox() {
 }
 
 record_container_creations_and_image_pulls_in_kept_docker_data() {
-  local docker_data_folder
-  if ! docker_data_folder=$(docker exec "$container_id" docker info --format '{{.DockerRootDir}}') ||
+  local docker_data_volume_folder
+  if ! docker_data_volume_folder=$(docker exec "$container_id" printenv DOCKER_DATA_VOLUME_FOLDER) ||
     ! docker exec --detach --user rootless "$container_id" \
-      record-container-creations "$docker_data_folder/images-of-created-containers" \
-      "$docker_data_folder/images-of-created-containers-for-image-removal" ||
+      record-container-creations "$docker_data_volume_folder/images-of-created-containers" \
+      "$docker_data_volume_folder/images-of-created-containers-for-image-removal" ||
     ! docker exec --detach --user rootless "$container_id" \
-      record-image-pulls "$docker_data_folder/pulled-images"
+      record-image-pulls "$docker_data_volume_folder/pulled-images"
   then
     docker logs "$container_id" || true
     exit 1

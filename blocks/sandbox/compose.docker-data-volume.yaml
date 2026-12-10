@@ -2,8 +2,12 @@ services:
   sandbox:
     environment:
       DOCKER_DATA_OUTLIVES_SANDBOX: "yes"
+      DOCKER_DATA_VOLUME_FOLDER: /docker-data-volume
+      DOCKER_DATA_FOLDER: /docker-data-volume/docker
     volumes:
-      - docker-data:/home/rootless/.local/share/docker
+      - docker-data:/docker-data-volume
+    tmpfs:
+      - /home/rootless/.local/share/docker
 
 volumes:
   docker-data:

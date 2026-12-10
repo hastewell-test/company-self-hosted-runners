@@ -13,6 +13,7 @@ services:
     stop_grace_period: -1s
     environment:
       SUBUID_AND_SUBGID_COUNT: "200000"
+      DOCKER_DATA_FOLDER: /storage/docker
       INNER_DOCKER_SERVICES_MODE: keep-running
       IMAGE_PULL_POLICY: missing
       IMAGES_TO_LOAD_ONCE_FOLDER: ""
@@ -23,7 +24,6 @@ services:
       COMMAND_BEFORE_INNER_DOCKER_SERVICES: ""
     volumes:
       - ..:/blocks:ro
-      - ./daemon.json:/home/rootless/.config/docker/daemon.json:ro
     tmpfs:
       - /var/lib/docker
       - /home/rootless/.local/share/docker

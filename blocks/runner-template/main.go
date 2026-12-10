@@ -21,7 +21,7 @@ const inputsCheckInterval = 5 * time.Second
 type settings struct {
 	jobImageCacheFolder           string
 	runnerImagesFolder            string
-	runnerImageIDsFile            string
+	runnerImageDigestsFile        string
 	templateStorage               string
 	stateFolder                   string
 	loaderComposeFile             string
@@ -55,7 +55,7 @@ func readSettings() (settings, error) {
 	required, err := setting.Required(
 		"JOB_IMAGE_CACHE_FOLDER",
 		"RUNNER_IMAGES_FOLDER",
-		"RUNNER_IMAGE_IDS_FILE",
+		"RUNNER_IMAGE_DIGESTS_FILE",
 		"TEMPLATE_DOCKER_STORAGE",
 		"STATE_FOLDER",
 		"TEMPLATE_IMAGE_LOADER_COMPOSE_FILE",
@@ -68,7 +68,7 @@ func readSettings() (settings, error) {
 	s := settings{
 		jobImageCacheFolder:           required["JOB_IMAGE_CACHE_FOLDER"],
 		runnerImagesFolder:            required["RUNNER_IMAGES_FOLDER"],
-		runnerImageIDsFile:            required["RUNNER_IMAGE_IDS_FILE"],
+		runnerImageDigestsFile:        required["RUNNER_IMAGE_DIGESTS_FILE"],
 		templateStorage:               required["TEMPLATE_DOCKER_STORAGE"],
 		stateFolder:                   required["STATE_FOLDER"],
 		loaderComposeFile:             required["TEMPLATE_IMAGE_LOADER_COMPOSE_FILE"],
@@ -104,8 +104,8 @@ func keepRefreshed(ctx context.Context, s settings) error {
 }
 
 type inputVersions struct {
-	imageList      fileVersion
-	runnerImageIDs fileVersion
+	imageList          fileVersion
+	runnerImageDigests fileVersion
 }
 
 type fileVersion struct {
@@ -118,8 +118,8 @@ type fileVersion struct {
 
 func readInputVersions(s settings) inputVersions {
 	return inputVersions{
-		imageList:      readFileVersion(imagecache.ImageListFile(s.jobImageCacheFolder)),
-		runnerImageIDs: readFileVersion(s.runnerImageIDsFile),
+		imageList:          readFileVersion(imagecache.ImageListFile(s.jobImageCacheFolder)),
+		runnerImageDigests: readFileVersion(s.runnerImageDigestsFile),
 	}
 }
 

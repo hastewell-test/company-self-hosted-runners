@@ -26,14 +26,14 @@ prepare_storage() {
   if [ "$USES_COPY_ON_WRITE_STORAGE" = yes ]; then
     sh "$script_folder/mount-copy-on-write-storage.sh"
   fi
-  chown rootless:rootless /storage /home/rootless/.local/share/docker
+  chown rootless:rootless /storage
   if [ "$INNER_DOCKER_SERVICES_MODE" = save-images ] && [ -d /images ]; then
     chown rootless:rootless /images
   fi
 }
 
 wait_for_docker() {
-  until su rootless -c "docker info" > /dev/null 2>&1; do
+  until su rootless -c "sh /sandbox/check-docker-ready.sh" > /dev/null 2>&1; do
     kill -0 "$sandbox_process_id"
     sleep 1
   done

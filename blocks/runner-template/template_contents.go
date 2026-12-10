@@ -11,7 +11,7 @@ import (
 )
 
 type templateContents struct {
-	RunnerImageIDs         string
+	RunnerImageDigests     string
 	RunnerDockerImages     []imagecache.Reference
 	JobDockerDataInStorage string
 	JobDockerImages        []imagecache.Reference
@@ -41,7 +41,7 @@ func readTemplateContents(s settings) (templateContents, bool) {
 }
 
 func (c templateContents) equals(other templateContents) bool {
-	return c.RunnerImageIDs == other.RunnerImageIDs &&
+	return c.RunnerImageDigests == other.RunnerImageDigests &&
 		slices.Equal(c.RunnerDockerImages, other.RunnerDockerImages) &&
 		c.JobDockerDataInStorage == other.JobDockerDataInStorage &&
 		slices.Equal(c.JobDockerImages, other.JobDockerImages)
