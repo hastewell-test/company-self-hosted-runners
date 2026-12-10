@@ -27,6 +27,7 @@ type scaleSetController struct {
 	storageTemplate storageTemplate
 	runnerNames     runnerNamer
 	assignedJobs    int
+	runningJobs     int
 	mutex           sync.Mutex
 }
 
@@ -125,6 +126,7 @@ func (c *scaleSetController) Scale(ctx context.Context, message *scaleset.Runner
 		c.runners.noteJobs(message)
 		if message.Statistics != nil {
 			c.assignedJobs = message.Statistics.TotalAssignedJobs
+			c.runningJobs = message.Statistics.TotalRunningJobs
 			c.jobListener.SetMaxRunners(c.freeCapacity())
 		}
 	}
@@ -151,7 +153,10 @@ func (c *scaleSetController) acquireAvailableJobs(ctx context.Context, message *
 }
 
 func (c *scaleSetController) freeCapacity() int {
-	return max(0, c.maxRunners-c.assignedJobs)
+	if c.assignedJobs >= c.maxRunners {
+		return 0
+	}
+	return max(0, c.maxRunners-c.runningJobs)
 }
 
 func (c *scaleSetController) wantedRunnerCount() int {
