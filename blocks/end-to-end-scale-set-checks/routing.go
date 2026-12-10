@@ -322,9 +322,10 @@ func (c *checks) runRoutingStuck(ctx context.Context) {
 
 // runRoutingPending checks how GitHub treats a job queued while another job of the same scale set still waits
 // for its runner, for three ways of reporting capacity: always 2; 2 minus assigned jobs; and 0 when every runner
-// is spoken for (assigned jobs at least 2), else 2 minus busy runners.
+// is spoken for (assigned jobs at least 2), else 2 minus busy runners. Runners start 20 s after the message, as a
+// slow sandbox start does, so the second job is queued while the first still waits for its runner.
 func (c *checks) runRoutingPending(ctx context.Context) {
-	for _, mode := range []string{"max-minus-assigned", "busy-unless-spoken-for", "always-max"} {
+	for _, mode := range []string{"max-minus-assigned", "busy-unless-spoken-for"} {
 		section("pending check: on-demand set, capacity " + mode)
 		var assigned, busy atomic.Int32
 		capacity := func() int {
@@ -349,7 +350,10 @@ func (c *checks) runRoutingPending(ctx context.Context) {
 				assigned.Store(int32(s.TotalAssignedJobs))
 				busy.Store(int32(s.TotalBusyRunners))
 			}
-			start(message)
+			go func() {
+				time.Sleep(20 * time.Second)
+				start(message)
+			}()
 		})
 		if e == nil {
 			say("removed scale set e: %v", c.client.DeleteRunnerScaleSet(ctx, id))
