@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       checks:
-        description: Which checks to run (all, labels, recovery, overlap, overlap-order, routing, routing-stuck or routing-pending).
+        description: Which checks to run (all, labels, recovery, overlap, overlap-order, routing, routing-stuck, routing-pending or cross-set-slot).
         default: all
 
 jobs:

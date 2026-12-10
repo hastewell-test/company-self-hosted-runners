@@ -85,6 +85,10 @@ func main() {
 		c.runRecovery(ctx)
 		return
 	}
+	if os.Getenv("CHECKS") == "cross-set-slot" {
+		c.runCrossSetSlot(ctx)
+		return
+	}
 	if os.Getenv("CHECKS") == "overlap" {
 		c.runOverlap(ctx)
 		return
