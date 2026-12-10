@@ -93,6 +93,10 @@ func main() {
 		c.runOverlapOrder(ctx)
 		return
 	}
+	if os.Getenv("CHECKS") == "routing-pending" {
+		c.runRoutingPending(ctx)
+		return
+	}
 	if os.Getenv("CHECKS") == "routing-stuck" {
 		c.runRoutingStuck(ctx)
 		return

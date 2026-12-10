@@ -319,3 +319,60 @@ func (c *checks) runRoutingStuck(ctx context.Context) {
 		}
 	}
 }
+
+// runRoutingPending checks how GitHub treats a job queued while another job of the same scale set still waits
+// for its runner, for three ways of reporting capacity: always 2; 2 minus assigned jobs; and 0 when every runner
+// is spoken for (assigned jobs at least 2), else 2 minus busy runners.
+func (c *checks) runRoutingPending(ctx context.Context) {
+	for _, mode := range []string{"max-minus-assigned", "busy-unless-spoken-for", "always-max"} {
+		section("pending check: on-demand set, capacity " + mode)
+		var assigned, busy atomic.Int32
+		capacity := func() int {
+			switch mode {
+			case "max-minus-assigned":
+				return max(0, maxCapacity-int(assigned.Load()))
+			case "busy-unless-spoken-for":
+				if int(assigned.Load()) >= maxCapacity {
+					return 0
+				}
+				return max(0, maxCapacity-int(busy.Load()))
+			}
+			return maxCapacity
+		}
+		id := c.scaleSetWithLabels(ctx, "scale-set-checks-e", nil)
+		if id == 0 {
+			return
+		}
+		start := c.onDemand(ctx, id, "e")
+		e := c.pollReporting(ctx, id, "e", capacity, func(message *scaleset.RunnerScaleSetMessage) {
+			if s := message.Statistics; s != nil {
+				assigned.Store(int32(s.TotalAssignedJobs))
+				busy.Store(int32(s.TotalBusyRunners))
+			}
+			start(message)
+		})
+		if e == nil {
+			say("removed scale set e: %v", c.client.DeleteRunnerScaleSet(ctx, id))
+			return
+		}
+		first := c.dispatchWith(ctx, mode+"-first", 60, "", `"scale-set-checks-e"`)
+		second := c.dispatchWith(ctx, mode+"-second", 5, "", `"scale-set-checks-e"`)
+		c.watchJob(ctx, second, 3*time.Minute, mode+" second job")
+		c.watchJob(ctx, first, 2*time.Minute, mode+" first job")
+		for _, run := range []int64{first, second} {
+			var jobs struct {
+				Jobs []struct {
+					CreatedAt   string `json:"created_at"`
+					StartedAt   string `json:"started_at"`
+					CompletedAt string `json:"completed_at"`
+				} `json:"jobs"`
+			}
+			api(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/actions/runs/%d/jobs", repository, run), nil, &jobs)
+			if len(jobs.Jobs) > 0 {
+				say("RESULT %s run %d: created %s started %s completed %s", mode, run, jobs.Jobs[0].CreatedAt, jobs.Jobs[0].StartedAt, jobs.Jobs[0].CompletedAt)
+			}
+		}
+		e.stop()
+		say("removed scale set e: %v", c.client.DeleteRunnerScaleSet(ctx, id))
+	}
+}
