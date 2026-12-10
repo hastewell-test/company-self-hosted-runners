@@ -69,8 +69,13 @@ func (r *runner) occupiesProject() bool {
 
 func (r *runner) markEnded() {
 	r.phase = ended
+	r.jitConfig = ""
 	r.removal.forgetLastOutcome()
 	r.removal.busy = retryWait{}
+}
+
+func (r *runner) waitsForReplacedRunner() bool {
+	return r.replaces != "" && r.phase <= registered
 }
 
 func (r *runner) takesOrAwaitsJob() bool {

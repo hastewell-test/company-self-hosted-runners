@@ -6,17 +6,21 @@ func (c *controller) countsFor(t *target, r *runner) bool {
 	return t.scaleSet != nil && t.scaleSet.holds(r) && c.targetUsesKindOf(t, r)
 }
 
+func (c *controller) staysFor(t *target, r *runner) bool {
+	return r.takesOrAwaitsJob() && c.countsFor(t, r) && !c.isBeingReplaced(r)
+}
+
 func (c *controller) stillCounts(r *runner) bool {
-	if c.takesNoNewJobs || !r.takesOrAwaitsJob() {
+	if c.takesNoNewJobs {
 		return false
 	}
-	return slices.ContainsFunc(c.targets, func(t *target) bool { return c.countsFor(t, r) })
+	return slices.ContainsFunc(c.targets, func(t *target) bool { return c.staysFor(t, r) })
 }
 
 func (c *controller) stayingRunnersOf(t *target) []*runner {
 	var staying []*runner
 	for _, r := range c.runnersByName() {
-		if r.takesOrAwaitsJob() && c.countsFor(t, r) && !c.isBeingReplaced(r) {
+		if c.staysFor(t, r) {
 			staying = append(staying, r)
 		}
 	}

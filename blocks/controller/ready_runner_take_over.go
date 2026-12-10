@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"slices"
 )
@@ -13,18 +14,19 @@ type spareReadyRunner struct {
 func (c *controller) spareReadyRunners() []spareReadyRunner {
 	var spare []spareReadyRunner
 	for _, owner := range c.targetsTakingJobs() {
-		startedRunners := c.startedRunnersOf(owner)
-		count := len(startedRunners) - owner.session.jobs.assigned
-		for _, r := range startedRunners {
+		staying := c.stayingRunnersOf(owner)
+		count := len(staying) - owner.session.jobs.assigned
+		for _, r := range staying {
 			if r.removal.inFlight {
 				count--
 			}
 		}
-		for _, r := range startedRunners {
+		slices.SortStableFunc(staying, func(a, b *runner) int { return cmp.Compare(a.phase, b.phase) })
+		for _, r := range staying {
 			if count <= 0 {
 				break
 			}
-			if r.RunnerID > 0 && r.mayStartRemoval() && c.placeCanTakeNewRunner(r) {
+			if !r.waitsForReplacedRunner() && r.mayBeRemovedOnceRegistered() && c.placeCanTakeNewRunner(r) {
 				spare = append(spare, spareReadyRunner{runner: r, owner: owner})
 				count--
 			}
@@ -59,7 +61,7 @@ func (c *controller) takeOverSpareReadyRunner(ctx context.Context, t *target, so
 
 func (c *controller) isBeingReplaced(spare *runner) bool {
 	for _, r := range c.runners {
-		if r.replaces == spare.Name && (r.phase == registering || r.phase == registered) {
+		if r.replaces == spare.Name && r.waitsForReplacedRunner() {
 			return true
 		}
 	}

@@ -55,9 +55,13 @@ const (
 	removingEndedProjectsProblem = "removing the projects of ended runners"
 )
 
-func (r *runner) mayStartRemoval() bool {
+func (r *runner) mayBeRemovedOnceRegistered() bool {
 	return !r.removal.removedFromGitHub && r.removal.mayStart() && !r.removal.busy.waits() &&
 		(r.phase == ended || !r.isKnownBusy())
+}
+
+func (r *runner) mayStartRemoval() bool {
+	return r.phase != registering && r.mayBeRemovedOnceRegistered()
 }
 
 func (c *controller) removeRunnersNoLongerWanted(ctx context.Context) {
@@ -190,7 +194,9 @@ func (e runnerRemoved) apply(c *controller) {
 			c.forgetRunner(r)
 			return
 		}
-		c.noteProvedWorking(r)
+		if r.phase == started {
+			c.noteProvedWorking(r)
+		}
 		log.Info("removed a runner from GitHub", "project", r.Project, "registration", r.Name)
 	}
 }

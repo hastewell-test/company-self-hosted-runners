@@ -32,11 +32,10 @@ func (c *controller) followRunnerProjects(observed observedProjects) {
 
 func (c *controller) lookAfterRunners(ctx context.Context, observed observedProjects) {
 	finishing := context.WithoutCancel(ctx)
-	c.giveUpRegisteredRunnersThatNoLongerCount()
 	c.endRunners(finishing)
 	c.lookAfterStrayProjects(finishing, observed)
 	c.removeRunnersNoLongerWanted(finishing)
-	c.startRegisteredRunners(ctx)
+	c.startOrGiveUpRegisteredRunners(ctx)
 	if !c.takesNoNewJobs {
 		c.noteProblemsOfMissingRunners()
 		c.registerWantedRunners(ctx)
@@ -118,7 +117,8 @@ func (c *controller) giveUpRegisteredRunnersThatNoLongerCount() {
 	}
 }
 
-func (c *controller) startRegisteredRunners(ctx context.Context) {
+func (c *controller) startOrGiveUpRegisteredRunners(ctx context.Context) {
+	c.giveUpRegisteredRunnersThatNoLongerCount()
 	for _, r := range c.runnersByName() {
 		switch {
 		case r.phase != registered:
