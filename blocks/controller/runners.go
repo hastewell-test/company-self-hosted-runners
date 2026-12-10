@@ -1,149 +1,184 @@
 package main
 
 import (
-	"context"
-	"strconv"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"time"
+
+	"company-self-hosted-runners/blocks/go-library/jsonfile"
+	"company-self-hosted-runners/blocks/go-library/slotstorage"
 
 	"github.com/actions/scaleset"
 )
 
-type liveRunner struct {
-	project      string
-	registration registration
+type registration struct {
+	Name     string
+	Project  string
+	Slot     int
+	ScaleSet scaleSetAddress
+	RunnerID int
 }
 
-type runners struct {
-	projects      runnerProjects
-	registrations registrations
-	cleanUp       registrationCleanUp
+func (r registration) isOnSlot() bool {
+	return r.Slot > 0
+}
+
+func (r registration) storageName() string {
+	if r.isOnSlot() {
+		return slotstorage.Name(r.Slot)
+	}
+	return r.Project
+}
+
+type runnerPhase int
+
+const (
+	registering runnerPhase = iota
+	registered
+	starting
+	started
+	ending
+	ended
+)
+
+type runner struct {
+	registration
+	phase         runnerPhase
+	jitConfig     string
+	replaces      string
+	startedAt     time.Time
+	provedWorking bool
+	hasJob        bool
+	finishedJob   bool
 	removal       runnerRemoval
-	slots         slotStarts
-	startedAnewAt time.Time
+	ending        step
 }
 
-func newRunners(projects runnerProjects, recorded registrations) *runners {
-	return &runners{
-		projects:      projects,
-		registrations: recorded,
-		cleanUp:       newRegistrationCleanUp(recorded),
-		removal:       newRunnerRemoval(),
-		slots:         newSlotStarts(),
-	}
+func (r *runner) occupiesPlace() bool {
+	return r.phase != ended
 }
 
-func (r *runners) lookAfter(
-	ctx context.Context, registry runnerRegistry, scaleSetID int,
-) (live []liveRunner, storageInUse map[string]bool, err error) {
-	recorded, owned, err := r.ownedProjects(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	remainingProjects, storageInUse := map[string]bool{}, map[string]bool{}
-	for _, project := range owned {
-		registered := project.registration
-		if project.isAlive() {
-			live = append(live, liveRunner{project: project.Name, registration: registered})
-			r.slots.noteAlive(registered)
-		} else if r.projects.removeEnded(ctx, registered) {
-			r.slots.noteEnded(registered)
-			continue
-		}
-		remainingProjects[project.Name] = true
-		storageInUse[registered.storageName()] = true
-	}
-	if registry != nil {
-		r.cleanUp.removeUnused(ctx, registry, scaleSetID, recorded, live, remainingProjects)
-	}
-	if err := r.projects.tidyStorage(ctx, storageInUse); err != nil {
-		return nil, nil, err
-	}
-	return live, storageInUse, nil
+func (r *runner) occupiesProject() bool {
+	return r.phase == starting || r.phase == started || r.phase == ending
 }
 
-type ownedProject struct {
-	composeProject
-	registration registration
+func (r *runner) markEnded() {
+	r.phase = ended
+	r.removal.forgetLastOutcome()
+	r.removal.busy = retryWait{}
 }
 
-func (r *runners) ownedProjects(ctx context.Context) (recorded []registration, owned []ownedProject, err error) {
-	recorded, err = r.registrations.all()
-	if err != nil {
-		return nil, nil, err
-	}
-	projects, err := listComposeProjects(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	latest := latestRegistrationOfEachProject(recorded)
-	for _, project := range projects {
-		if registered, isOwned := latest[project.Name]; isOwned {
-			owned = append(owned, ownedProject{composeProject: project, registration: registered})
-		}
-	}
-	return recorded, owned, nil
+func (r *runner) takesOrAwaitsJob() bool {
+	return r.phase < ending && !r.finishedJob && !r.removal.removedFromGitHub
 }
 
-func (r *runners) anyAlive(ctx context.Context) (bool, error) {
-	_, owned, err := r.ownedProjects(ctx)
-	if err != nil {
-		return false, err
-	}
-	for _, project := range owned {
-		if project.isAlive() {
-			return true, nil
-		}
-	}
-	return false, nil
+func (r *runner) isKnownBusy() bool {
+	return r.hasJob && !r.finishedJob
 }
 
-func (r *runners) staying(live []liveRunner) []liveRunner {
-	return r.removal.staying(live)
+type registrationRecords struct {
+	folder string
 }
 
-func (r *runners) noteJobs(message *scaleset.RunnerScaleSetMessage) {
-	r.removal.noteJobs(message)
-	for _, job := range message.JobStartedMessages {
-		r.slots.noteSucceeded(job.RunnerID)
-	}
-	for _, job := range message.JobCompletedMessages {
-		r.slots.noteSucceeded(job.RunnerID)
-	}
+func (r registrationRecords) write(registered registration) error {
+	return jsonfile.Write(r.file(registered.Name), registered)
 }
 
-func (r *runners) removeIdle(
-	ctx context.Context, registry runnerRegistry, scaleSetID int, live []liveRunner, wanted int,
-) error {
-	removed, err := r.removal.removeIdle(ctx, registry, scaleSetID, live, wanted)
-	for _, runnerID := range removed {
-		r.slots.noteSucceeded(runnerID)
-	}
-	return err
-}
-
-func (r *runners) start(ctx context.Context, registered registration, jitConfig, storageTemplate string) error {
-	storageName := registered.storageName()
-	if err := r.prepareStorage(ctx, storageName, storageTemplate, registered.Project); err != nil {
-		return err
-	}
-	err := r.projects.start(
-		ctx, registered.Project,
-		"JITCONFIG="+jitConfig,
-		"STORAGE_FOLDER="+r.projects.storageFolder(storageName),
-		"RUNNERS_STARTED_ANEW_AT="+strconv.FormatInt(r.startedAnewAt.Unix(), 10),
-	)
-	if err != nil {
-		return err
-	}
-	if registered.Slot > 0 {
-		r.slots.noteStarted(registered.Slot, registered.RunnerID)
+func (r registrationRecords) remove(name string) error {
+	if err := os.Remove(r.file(name)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("could not remove the record of the registration %s: %w", name, err)
 	}
 	return nil
 }
 
-func (r *runners) prepareStorage(ctx context.Context, storageName, storageTemplate, project string) error {
-	if r.projects.hasKeptStorage(storageName) {
-		return nil
+func (r registrationRecords) all() ([]registration, error) {
+	if err := os.MkdirAll(r.folder, 0o755); err != nil {
+		return nil, fmt.Errorf("could not make the folder of the registration records: %w", err)
 	}
-	return makeRunnerStorage(ctx, r.projects.storageFolder(storageName), storageTemplate, project)
+	files, err := os.ReadDir(r.folder)
+	if err != nil {
+		return nil, fmt.Errorf("could not list the registration records: %w", err)
+	}
+	var recorded []registration
+	for _, file := range files {
+		if !strings.HasSuffix(file.Name(), ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(r.folder, file.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("could not read the registration record %s: %w", file.Name(), err)
+		}
+		var registered registration
+		if err := json.Unmarshal(data, &registered); err != nil || registered.Name == "" || registered.Project == "" ||
+			registered.ScaleSet.URL == "" || registered.ScaleSet.ID <= 0 {
+			return nil, fmt.Errorf("the registration record %s is not readable", file.Name())
+		}
+		recorded = append(recorded, registered)
+	}
+	return recorded, nil
+}
+
+func (r registrationRecords) file(name string) string {
+	return filepath.Join(r.folder, name+".json")
+}
+
+func (c *controller) loadRunners(observed observedProjects) error {
+	recorded, err := c.registrations.all()
+	if err != nil {
+		return err
+	}
+	for _, registered := range recorded {
+		r := &runner{registration: registered, phase: ended}
+		if project, found := observed[registered.Project]; found && project.registration == registered.Name {
+			r.phase = ending
+			if project.alive {
+				r.phase, r.startedAt, r.provedWorking = started, time.Now(), true
+			}
+		}
+		c.runners[registered.Name] = r
+	}
+	return nil
+}
+
+func (c *controller) forgetRunner(r *runner) {
+	if err := c.registrations.remove(r.Name); err != nil {
+		log.Error("could not forget a removed registration, so the controller tries again later", "error", err)
+		return
+	}
+	delete(c.runners, r.Name)
+}
+
+func (c *controller) runnersByName() []*runner {
+	runners := slices.Collect(maps.Values(c.runners))
+	slices.SortFunc(runners, func(a, b *runner) int { return strings.Compare(a.Name, b.Name) })
+	return runners
+}
+
+func (c *controller) runnerOfScaleSetWithID(s *scaleSet, runnerID int) *runner {
+	for _, r := range c.runners {
+		if runnerID > 0 && r.RunnerID == runnerID && s.holds(r) {
+			return r
+		}
+	}
+	return nil
+}
+
+func (c *controller) noteJobsOfRunners(s *scaleSet, message *scaleset.RunnerScaleSetMessage) {
+	for _, job := range message.JobStartedMessages {
+		if r := c.runnerOfScaleSetWithID(s, job.RunnerID); r != nil {
+			r.hasJob = true
+			c.noteProvedWorking(r)
+		}
+	}
+	for _, job := range message.JobCompletedMessages {
+		if r := c.runnerOfScaleSetWithID(s, job.RunnerID); r != nil {
+			r.hasJob, r.finishedJob = true, true
+			c.noteProvedWorking(r)
+		}
+	}
 }

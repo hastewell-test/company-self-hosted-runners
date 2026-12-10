@@ -11,8 +11,8 @@ import (
 )
 
 type storageTemplate struct {
-	folder         string
-	outcomeIsKnown chan struct{}
+	folder       string
+	outcomeKnown bool
 }
 
 type templateMaker struct {
@@ -21,14 +21,14 @@ type templateMaker struct {
 }
 
 func readStorageTemplateSettings() (storageTemplate, *templateMaker, error) {
-	template := storageTemplate{folder: setting.Text("RUNNER_STORAGE_TEMPLATE"), outcomeIsKnown: make(chan struct{})}
+	template := storageTemplate{folder: setting.Text("RUNNER_STORAGE_TEMPLATE")}
 	maker := templateMaker{
 		project: setting.Text("RUNNER_STORAGE_TEMPLATE_MAKER_PROJECT"),
 		service: setting.Text("RUNNER_STORAGE_TEMPLATE_MAKER_SERVICE"),
 	}
 	switch {
 	case maker.project == "" && maker.service == "":
-		close(template.outcomeIsKnown)
+		template.outcomeKnown = true
 		return template, nil, nil
 	case maker.project == "" || maker.service == "" || template.folder == "":
 		return template, nil, errors.New(
@@ -40,25 +40,23 @@ func readStorageTemplateSettings() (storageTemplate, *templateMaker, error) {
 	}
 }
 
-func (t storageTemplate) learnOutcomeOf(ctx context.Context, maker templateMaker) {
+func waitForStorageTemplate(ctx context.Context, maker templateMaker) {
 	log.Info(
 		"makes new runner storages once the storage template of this start is made",
 		"project", maker.project, "service", maker.service,
 	)
 	err := maker.waitForItsEnd(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	if err == nil {
+	switch {
+	case ctx.Err() != nil:
+	case err == nil:
 		log.Info("the storage template of this start is made, so new runner storages are made from it")
-	} else {
+	default:
 		log.Error(
 			"the storage template of this start was not made, so new runner storages are made from the storage "+
 				"template as it is, or empty if there is none",
 			"error", err,
 		)
 	}
-	close(t.outcomeIsKnown)
 }
 
 func (m templateMaker) waitForItsEnd(ctx context.Context) error {
@@ -74,20 +72,17 @@ func (m templateMaker) waitForItsEnd(ctx context.Context) error {
 	return fmt.Errorf("could not learn how %s ended: %w: %s", m.service, err, strings.TrimSpace(string(output)))
 }
 
-func (t storageTemplate) outcomeKnown() bool {
-	select {
-	case <-t.outcomeIsKnown:
-		return true
-	default:
-		return false
-	}
+func (c *controller) learnStorageTemplateOutcome(ctx context.Context, maker templateMaker) {
+	c.inWorker(func() event {
+		waitForStorageTemplate(ctx, maker)
+		return storageTemplateOutcomeKnown{cancelled: ctx.Err() != nil}
+	})
 }
 
-func (t storageTemplate) waitForOutcome(ctx context.Context) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.outcomeIsKnown:
-		return true
-	}
+type storageTemplateOutcomeKnown struct {
+	cancelled bool
+}
+
+func (e storageTemplateOutcomeKnown) apply(c *controller) {
+	c.storageTemplate.outcomeKnown = !e.cancelled
 }

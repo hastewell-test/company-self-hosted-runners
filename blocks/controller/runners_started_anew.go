@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -37,11 +36,7 @@ func (r runnersStartedAnewRecord) write(noted runnersStartedAnew) error {
 	return jsonfile.Write(r.file, noted)
 }
 
-func noteWhenRunnersStartedAnew(ctx context.Context, r *runners, record runnersStartedAnewRecord) (time.Time, error) {
-	adopting, err := r.anyAlive(ctx)
-	if err != nil {
-		return time.Time{}, err
-	}
+func noteWhenRunnersStartedAnew(record runnersStartedAnewRecord, adopting bool) (time.Time, error) {
 	if adopting {
 		noted, found, err := record.read()
 		if err != nil {

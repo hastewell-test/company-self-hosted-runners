@@ -3,6 +3,8 @@ services:
     extends:
       file: ../../../../blocks/sandbox-with-inner-docker-services/compose.yaml
       service: sandbox
+    labels:
+      registration-of-runner: ${RUNNER_REGISTRATION:?}
     environment:
       INNER_DOCKER_SERVICES_MODE: run-to-the-end
       CONTAINER_CREATION_RECORD_FILES: /storage/images-of-created-containers

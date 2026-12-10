@@ -1,0 +1,14 @@
+services:
+  controller:
+    extends:
+      file: ../../../blocks/controller/compose.yaml
+      service: controller
+    image: pool-controller
+    environment:
+      PERSISTED_RUNNER_COMPOSE_FILE: /inner-docker-services/runners-controller/persisted-runner/compose.yaml
+      EPHEMERAL_RUNNER_COMPOSE_FILE: /inner-docker-services/runners-controller/ephemeral-runner/compose.yaml
+      PERSISTED_SCALE_SET_ADD_DEFAULT_RUNNER_LABELS: "yes"
+      JOB_DOCKER_DATA_VOLUME: ${JOB_DOCKER_DATA_VOLUME:?}
+    volumes:
+      - ./persisted-runner:/inner-docker-services/runners-controller/persisted-runner:ro
+      - ./ephemeral-runner:/inner-docker-services/runners-controller/ephemeral-runner:ro

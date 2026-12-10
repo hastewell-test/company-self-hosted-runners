@@ -7,97 +7,190 @@ import (
 	"github.com/actions/scaleset"
 )
 
-type runnerRegistry interface {
-	GetRunnerByName(ctx context.Context, runnerName string) (*scaleset.RunnerReference, error)
-	RemoveRunner(ctx context.Context, runnerID int64) error
-}
+type removalOutcome int
+
+const (
+	notTried removalOutcome = iota
+	failedOnGitHub
+	refusedAsBusy
+)
 
 type runnerRemoval struct {
-	busy    map[int]*retryWait
-	leaving map[int]bool
+	step
+	busy              retryWait
+	lastOutcome       removalOutcome
+	removedFromGitHub bool
 }
 
-func newRunnerRemoval() runnerRemoval {
-	return runnerRemoval{busy: map[int]*retryWait{}, leaving: map[int]bool{}}
+func (r *runnerRemoval) begin() {
+	r.step.begin()
+	r.lastOutcome = notTried
 }
 
-func (r runnerRemoval) noteJobs(message *scaleset.RunnerScaleSetMessage) {
-	for _, job := range message.JobStartedMessages {
-		r.noteBusy(job.RunnerID)
+func (r *runnerRemoval) noteRefusedAsBusy() {
+	r.inFlight = false
+	r.busy.lengthen()
+	r.lastOutcome = refusedAsBusy
+}
+
+func (r *runnerRemoval) noteFailed(err error) {
+	r.failed(err)
+	r.lastOutcome = failedOnGitHub
+}
+
+func (r *runnerRemoval) forgetLastOutcome() {
+	r.lastOutcome = notTried
+}
+
+func (r *runnerRemoval) mayStillSucceed() bool {
+	return !r.removedFromGitHub && (r.inFlight || r.lastOutcome == notTried)
+}
+
+func (c *controller) removalMayStillSucceed(r *runner) bool {
+	return r.removal.mayStillSucceed() && c.canReachOnGitHub(c.scaleSetAt(r.ScaleSet))
+}
+
+const (
+	removingRunnersProblem       = "removing runners from GitHub"
+	removingEndedProjectsProblem = "removing the projects of ended runners"
+)
+
+func (r *runner) mayStartRemoval() bool {
+	return !r.removal.removedFromGitHub && r.removal.mayStart() && !r.removal.busy.waits() &&
+		(r.phase == ended || !r.isKnownBusy())
+}
+
+func (c *controller) removeRunnersNoLongerWanted(ctx context.Context) {
+	c.removeSurplusIdleRunners(ctx)
+	c.removeRunnersThatTakeNoMoreJobs(ctx)
+	c.removeRegistrationsOfEndedRunners(ctx)
+}
+
+func (c *controller) removeSurplusIdleRunners(ctx context.Context) {
+	if c.takesNoNewJobs {
+		return
 	}
-	for _, job := range message.JobCompletedMessages {
-		r.leaving[job.RunnerID] = true
+	for _, t := range c.targetsTakingJobs() {
+		c.removeIdleRunnersBeyond(ctx, c.startedRunnersOf(t), c.wantedStartedRunnerCount(t))
 	}
 }
 
-func (r runnerRemoval) noteBusy(runnerID int) {
-	busy, found := r.busy[runnerID]
-	if !found {
-		busy = &retryWait{}
-		r.busy[runnerID] = busy
-	}
-	busy.lengthen()
-}
-
-func (r runnerRemoval) staying(live []liveRunner) []liveRunner {
-	isLive := map[int]bool{}
-	var staying []liveRunner
-	for _, runner := range live {
-		isLive[runner.registration.RunnerID] = true
-		if !r.leaving[runner.registration.RunnerID] {
-			staying = append(staying, runner)
-		}
-	}
-	for runnerID := range r.busy {
-		if !isLive[runnerID] {
-			delete(r.busy, runnerID)
-		}
-	}
-	for runnerID := range r.leaving {
-		if !isLive[runnerID] {
-			delete(r.leaving, runnerID)
-		}
-	}
-	return staying
-}
-
-func (r runnerRemoval) removeIdle(
-	ctx context.Context, registry runnerRegistry, scaleSetID int, live []liveRunner, wanted int,
-) (removed []int, err error) {
-	staying := r.staying(live)
-	surplus := len(staying) - wanted
-	for _, runner := range staying {
-		if surplus <= 0 {
-			break
-		}
-		runnerID := runner.registration.RunnerID
-		if busy, found := r.busy[runnerID]; found && busy.waits() {
+func (c *controller) removeRunnersThatTakeNoMoreJobs(ctx context.Context) {
+	for _, r := range c.runnersByName() {
+		if r.phase != started || !r.takesOrAwaitsJob() || (!c.takesNoNewJobs && !c.isDrained(r)) {
 			continue
 		}
-		if runner.registration.ScaleSetID != scaleSetID {
-			r.leaving[runnerID] = true
-			removed = append(removed, runnerID)
-			surplus--
-			continue
+		c.health.note(removingRunnersProblem, r.removal.failure)
+		if r.mayStartRemoval() {
+			c.removeFromGitHub(ctx, r)
 		}
-		removalErr := removeFromGitHub(ctx, registry, scaleSetID, runner.registration)
+	}
+}
+
+func (c *controller) removeRegistrationsOfEndedRunners(ctx context.Context) {
+	for _, r := range c.runnersByName() {
 		switch {
-		case errors.Is(removalErr, scaleset.JobStillRunningError):
-			r.noteBusy(runnerID)
-		case removalErr != nil:
-			err = removalErr
-			log.Error("could not remove a runner that waits without a job", "project", runner.project, "error", removalErr)
+		case r.phase != ended:
+		case r.removal.removedFromGitHub || c.scaleSetAt(r.ScaleSet) == nil:
+			c.forgetRunner(r)
 		default:
-			r.leaving[runnerID] = true
-			removed = append(removed, runnerID)
-			surplus--
-			log.Info("removed a runner that waited without a job", "project", runner.project)
+			c.health.note(removingRunnersProblem, r.removal.failure)
+			if r.mayStartRemoval() {
+				c.removeFromGitHub(ctx, r)
+			}
 		}
 	}
-	if err != nil {
-		problems.Report(removingWaitingRunners, err)
-	} else {
-		problems.Clear(removingWaitingRunners)
+}
+
+func (c *controller) removeIdleRunnersBeyond(ctx context.Context, startedRunners []*runner, wanted int) {
+	surplus := len(startedRunners) - wanted
+	for _, r := range startedRunners {
+		if r.removal.inFlight {
+			surplus--
+			c.health.note(removingRunnersProblem, r.removal.failure)
+		}
 	}
-	return removed, err
+	var failedEarlier *runner
+	for _, r := range startedRunners {
+		if surplus <= 0 {
+			return
+		}
+		if !r.mayStartRemoval() {
+			if failedEarlier == nil && !r.removal.inFlight && r.removal.failure != nil {
+				failedEarlier = r
+			}
+			continue
+		}
+		if c.removeFromGitHub(ctx, r) {
+			surplus--
+		}
+	}
+	if surplus > 0 && failedEarlier != nil {
+		c.health.note(removingRunnersProblem, failedEarlier.removal.failure)
+	}
+}
+
+func (c *controller) removeFromGitHub(ctx context.Context, r *runner) (begun bool) {
+	s := c.scaleSetAt(r.ScaleSet)
+	if s == nil || s.client == nil {
+		return false
+	}
+	r.removal.begin()
+	client, scaleSetID, registered := s.client, s.record.ID, r.registration
+	c.inWorker(func() event {
+		return runnerRemoved{name: registered.Name, err: removeRegistration(ctx, client, scaleSetID, registered)}
+	})
+	return true
+}
+
+func removeRegistration(ctx context.Context, client *scaleset.Client, scaleSetID int, registered registration) error {
+	runnerID := registered.RunnerID
+	if runnerID == 0 {
+		found, err := client.GetRunnerByName(ctx, registered.Name)
+		if err != nil {
+			return err
+		}
+		if found == nil || found.RunnerScaleSetID != scaleSetID {
+			return nil
+		}
+		runnerID = found.ID
+	}
+	err := client.RemoveRunner(ctx, int64(runnerID))
+	if errors.Is(err, scaleset.RunnerNotFoundError) || errors.Is(err, scaleset.NotFoundError) {
+		return nil
+	}
+	return err
+}
+
+type runnerRemoved struct {
+	name string
+	err  error
+}
+
+func (e runnerRemoved) apply(c *controller) {
+	r := c.runners[e.name]
+	if r == nil {
+		return
+	}
+	switch {
+	case errors.Is(e.err, scaleset.JobStillRunningError):
+		if r.removal.busy.wait == 0 {
+			log.Info("a runner has a job, so it is removed once the job has ended", "registration", r.Name)
+		}
+		r.removal.noteRefusedAsBusy()
+	case e.err != nil:
+		if r.removal.failure == nil {
+			log.Error("could not remove a runner from GitHub, so the controller tries again later", "registration", r.Name, "error", e.err)
+		}
+		r.removal.noteFailed(e.err)
+	default:
+		r.removal.succeeded()
+		r.removal.removedFromGitHub = true
+		if r.phase == ended {
+			c.forgetRunner(r)
+			return
+		}
+		c.noteProvedWorking(r)
+		log.Info("removed a runner from GitHub", "project", r.Project, "registration", r.Name)
+	}
 }

@@ -1,0 +1,80 @@
+package main
+
+import (
+	"fmt"
+
+	"company-self-hosted-runners/blocks/go-library/slotstorage"
+)
+
+type slot struct {
+	retry failureWait
+}
+
+func (c *controller) slotNumbered(number int) *slot {
+	if number < 1 || number > len(c.slots) {
+		return nil
+	}
+	return c.slots[number-1]
+}
+
+func (s *slot) waits() bool {
+	return s != nil && s.retry.waits()
+}
+
+func slotProblem(number int) string {
+	return fmt.Sprintf("running the runner of slot %d", number)
+}
+
+func (c *controller) retryOfPlaceOf(r *runner) *failureWait {
+	if !r.isOnSlot() {
+		return &c.ephemeralPlacesRetry
+	}
+	if s := c.slotNumbered(r.Slot); s != nil {
+		return &s.retry
+	}
+	return nil
+}
+
+func (c *controller) noteRunnerDidNotWork(r *runner, err error) {
+	if retry := c.retryOfPlaceOf(r); retry != nil {
+		retry.noteFailure(err)
+	}
+	log.Error(
+		"a runner did not work, so the controller starts a runner in its place again later",
+		"kind", c.sources.of(r).kind, "slot", r.Slot, "project", r.Project, "error", err,
+	)
+}
+
+func (c *controller) noteProvedWorking(r *runner) {
+	r.provedWorking = true
+	if retry := c.retryOfPlaceOf(r); retry != nil {
+		retry.noteSuccess()
+	}
+}
+
+func (c *controller) slotCanTakeNewRunner(number int) bool {
+	storageName := slotstorage.Name(number)
+	canMakeStorage := c.storageTemplate.outcomeKnown || c.sources.persisted.hasKeptStorage(storageName)
+	return canMakeStorage && !c.slotNumbered(number).waits() && !c.storageIsBeingTidied(storageName)
+}
+
+func (c *controller) ephemeralPlacesCanTakeNewRunners() bool {
+	return c.storageTemplate.outcomeKnown && !c.ephemeralPlacesRetry.waits()
+}
+
+func (c *controller) placeCanTakeNewRunner(r *runner) bool {
+	if r.isOnSlot() {
+		return c.slotCanTakeNewRunner(r.Slot)
+	}
+	return c.ephemeralPlacesCanTakeNewRunners()
+}
+
+func (c *controller) slotsHoldingRunners() map[int]bool {
+	holding := map[int]bool{}
+	for _, r := range c.runners {
+		if r.occupiesPlace() && r.isOnSlot() {
+			holding[r.Slot] = true
+		}
+	}
+	return holding
+}

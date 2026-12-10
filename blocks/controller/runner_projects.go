@@ -1,122 +1,54 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
-	"time"
-
-	"company-self-hosted-runners/blocks/go-library/copyonwrite"
-	"company-self-hosted-runners/blocks/go-library/slotstorage"
 )
 
-type runnerProjects struct {
-	composeFile         string
-	storageParentFolder string
-	endedStorageFolder  string
-	keepStorage         bool
-	maxRunners          int
+const registrationLabel = "registration-of-runner"
+
+type observedProject struct {
+	registration string
+	alive        bool
 }
 
-type composeProject struct {
-	Name   string
-	Status string
-}
+type observedProjects map[string]observedProject
 
-func (p composeProject) isAlive() bool {
-	return strings.Contains(p.Status, "running") ||
-		strings.Contains(p.Status, "restarting") ||
-		strings.Contains(p.Status, "paused")
-}
-
-func (r runnerProjects) storageFolder(storageName string) string {
-	return filepath.Join(r.storageParentFolder, storageName)
-}
-
-func (r runnerProjects) hasKeptStorage(storageName string) bool {
-	if !r.keepStorage {
-		return false
-	}
-	_, err := os.Stat(r.storageFolder(storageName))
-	return err == nil
-}
-
-func (r runnerProjects) start(ctx context.Context, project string, variables ...string) error {
-	return startProject(ctx, project, r.composeFile, variables...)
-}
-
-func listComposeProjects(ctx context.Context) ([]composeProject, error) {
-	listing, err := exec.CommandContext(ctx, "docker", "compose", "ls", "--all", "--format", "json").Output()
+func observeRunnerProjects(ctx context.Context) (observedProjects, error) {
+	listing, err := exec.CommandContext(
+		ctx, "docker", "ps", "--all", "--filter", "label="+registrationLabel,
+		"--format", `{{.Label "com.docker.compose.project"}}	{{.Label "`+registrationLabel+`"}}	{{.State}}`,
+	).Output()
 	if err != nil {
-		return nil, fmt.Errorf("could not list the Compose projects: %w", err)
+		return nil, fmt.Errorf("could not list the runner containers: %w", err)
 	}
-	var projects []composeProject
-	if err := json.Unmarshal(listing, &projects); err != nil {
-		return nil, fmt.Errorf("could not read the list of Compose projects: %w", err)
-	}
-	return projects, nil
-}
-
-func (r runnerProjects) removeEnded(ctx context.Context, registered registration) (removed bool) {
-	if err := removeProject(ctx, registered.Project); err != nil {
-		log.Error(
-			"could not remove a runner project that has ended, so the controller tries again later",
-			"project", registered.Project, "error", err,
-		)
-		return false
-	}
-	log.Info("removed a runner project that has ended", "project", registered.Project)
-	if !r.keepStorage {
-		r.handStorageToImageCache(ctx, registered.storageName())
-	}
-	return true
-}
-
-func (r runnerProjects) handStorageToImageCache(ctx context.Context, storageName string) {
-	ended := filepath.Join(r.endedStorageFolder, fmt.Sprintf("%020d-%s", time.Now().UnixNano(), storageName))
-	err := os.MkdirAll(r.endedStorageFolder, 0o755)
-	if err == nil {
-		err = os.Rename(r.storageFolder(storageName), ended)
-	}
-	if err == nil || os.IsNotExist(err) {
-		return
-	}
-	log.Error("could not hand the storage to the job image cache, so it is removed", "storage", storageName, "error", err)
-	r.removeStorage(ctx, storageName)
-}
-
-func (r runnerProjects) tidyStorage(ctx context.Context, storageInUse map[string]bool) error {
-	folders, err := os.ReadDir(r.storageParentFolder)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("could not list the storage folders of the runner projects: %w", err)
-	}
-	for _, folder := range folders {
-		if storageInUse[folder.Name()] {
+	observed := observedProjects{}
+	lines := bufio.NewScanner(bytes.NewReader(listing))
+	for lines.Scan() {
+		fields := strings.Split(lines.Text(), "\t")
+		if len(fields) != 3 || fields[0] == "" {
 			continue
 		}
-		slot, isSlot := slotstorage.SlotOf(strings.TrimSuffix(folder.Name(), unfinishedStorageSuffix))
-		switch {
-		case !r.keepStorage || (isSlot && strings.HasSuffix(folder.Name(), unfinishedStorageSuffix)):
-			r.removeStorage(ctx, folder.Name())
-		case isSlot && slot > r.maxRunners:
-			log.Info("hands the storage of a slot above the runner count to the job image cache", "slot", slot)
-			r.handStorageToImageCache(ctx, folder.Name())
-		}
+		project := observed[fields[0]]
+		project.registration = fields[1]
+		project.alive = project.alive || fields[2] == "running" || fields[2] == "restarting" || fields[2] == "paused"
+		observed[fields[0]] = project
 	}
-	return nil
+	return observed, nil
 }
 
-func (r runnerProjects) removeStorage(ctx context.Context, storageName string) {
-	if err := copyonwrite.Remove(ctx, r.storageFolder(storageName)); err != nil {
-		log.Error(
-			"could not remove a runner storage, so the controller tries again later",
-			"storage", storageName, "error", err,
-		)
+func (o observedProjects) anyAlive() bool {
+	for _, project := range o {
+		if project.alive {
+			return true
+		}
 	}
+	return false
 }
 
 func startProject(ctx context.Context, project, composeFile string, variables ...string) error {
@@ -148,4 +80,77 @@ func environmentWithoutPrivateKey() []string {
 		}
 	}
 	return environment
+}
+
+type strayProjects map[string]*strayProject
+
+type strayProject struct {
+	removal step
+	alive   bool
+}
+
+func (c *controller) lookAfterStrayProjects(ctx context.Context, observed observedProjects) {
+	for project, seen := range observed {
+		if c.runnerOccupies(project) {
+			continue
+		}
+		stray, known := c.strayProjects[project]
+		if !known {
+			stray = &strayProject{}
+			c.strayProjects[project] = stray
+			if seen.alive {
+				log.Warn("a runner project runs a registration the controller does not know, so it is left alone", "project", project)
+			}
+		}
+		stray.alive = seen.alive
+		if stray.alive {
+			continue
+		}
+		c.health.note(removingEndedProjectsProblem, stray.removal.failure)
+		if !stray.removal.mayStart() {
+			continue
+		}
+		stray.removal.begin()
+		c.inWorker(func() event { return strayProjectRemoved{project: project, err: removeProject(ctx, project)} })
+	}
+	for project, stray := range c.strayProjects {
+		if _, seen := observed[project]; !seen && !stray.removal.inFlight {
+			delete(c.strayProjects, project)
+		}
+	}
+}
+
+type strayProjectRemoved struct {
+	project string
+	err     error
+}
+
+func (e strayProjectRemoved) apply(c *controller) {
+	stray := c.strayProjects[e.project]
+	if stray == nil {
+		return
+	}
+	if e.err != nil {
+		stray.removal.failed(e.err)
+		log.Error("could not remove a runner project that has ended", "project", e.project, "error", e.err)
+		return
+	}
+	log.Info("removed a runner project that has ended", "project", e.project)
+	delete(c.strayProjects, e.project)
+}
+
+func (c *controller) projectIsOccupied(project string) bool {
+	if stray, known := c.strayProjects[project]; known && (stray.alive || stray.removal.inFlight) {
+		return true
+	}
+	return c.runnerOccupies(project)
+}
+
+func (c *controller) runnerOccupies(project string) bool {
+	for _, r := range c.runners {
+		if r.Project == project && r.occupiesProject() {
+			return true
+		}
+	}
+	return false
 }

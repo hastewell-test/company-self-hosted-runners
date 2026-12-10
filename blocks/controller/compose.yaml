@@ -10,9 +10,14 @@ services:
     entrypoint: ["controller"]
     stop_grace_period: -1s
     environment:
-      KEEP_RUNNER_STORAGE: "no"
-      READY_RUNNERS: "0"
-      ADD_DEFAULT_RUNNER_LABELS: "no"
+      PERSISTED_RUNNERS_COUNT: "0"
+      EPHEMERAL_RUNNERS_MAX_COUNT: "0"
+      PERSISTED_SCALE_SET_READY_RUNNERS: "0"
+      PERSISTED_SCALE_SET_ADD_DEFAULT_RUNNER_LABELS: "no"
+      EPHEMERAL_SCALE_SET_READY_RUNNERS: "0"
+      EPHEMERAL_SCALE_SET_ADD_DEFAULT_RUNNER_LABELS: "no"
+      ANY_KIND_SCALE_SET_READY_RUNNERS: "0"
+      ANY_KIND_SCALE_SET_ADD_DEFAULT_RUNNER_LABELS: "no"
     volumes:
       - ..:/blocks:ro
       - /var/run/docker.sock:/var/run/docker.sock

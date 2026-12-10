@@ -11,8 +11,8 @@ on:
           host's processes at once, as a crash or power loss does, and starts it again; settings-change applies the
           restart settings and lets docker compose up recreate the host (settings-change:NAME=VALUE,NAME=VALUE applies
           the given settings instead); stop runs docker compose stop and starts the host again (both with no time limit,
-          timed). Test commands on the running host: kill-persisted-controller kills the persisted runners' controller
-          and starts it again, as a crash does; block-slot-N ends the runner of persisted slot N and puts a container in
+          timed). Test commands on the running host: kill-runners-controller kills the runners' controller and starts
+          it again, as a crash does; block-slot-N ends the runner of persisted slot N and puts a container in
           the way of its next start; unblock-slot-N removes that container.
         default: btrfs
       signal-issue:
@@ -115,17 +115,14 @@ jobs:
           }
 
           persisted_slot_container() {
-            local scale_set_name
-            scale_set_name=$(in_host_docker "docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \
-              pool-persisted-runners-controller-1" | sed -n 's/^SCALE_SET_NAME=//p')
-            echo "$scale_set_name-$1-sandbox-1"
+            echo "persisted-runner-$1-sandbox-1"
           }
 
           run_test_command() {
             local container
             case $1 in
-              kill-persisted-controller)
-                in_host_docker "docker kill pool-persisted-runners-controller-1 && docker start pool-persisted-runners-controller-1"
+              kill-runners-controller)
+                in_host_docker "docker kill pool-runners-controller-1 && docker start pool-runners-controller-1"
                 ;;
               block-slot-*)
                 container=$(persisted_slot_container "${1#block-slot-}")
@@ -194,7 +191,7 @@ jobs:
           echo "slot storages: $(ls -A /storage/sandboxes/persisted-runners 2>&1 | tr '\n' ' ')"
           su rootless -c "docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' pool-job-image-cache-take-from-ended-runners-1" |
             grep '^MAX_WAITING_ENDED_RUNNERS=' || true
-          echo "runners started anew: $(cat /storage/persisted-runners-controller/runners-started-anew.json 2>&1)"
+          echo "runners started anew: $(cat /storage/runners-controller/runners-started-anew.json 2>&1)"
           for slot in /storage/sandboxes/persisted-runners/*/; do
             echo "slot $slot last finished image removal round: $(cat "$slot/last-finished-image-removal-round" 2>&1)"
           done
@@ -232,7 +229,7 @@ jobs:
             number=$(( number + 1 ))
             echo "::group::Phase $number: $phase"
             case $phase in
-              kill-persisted-controller | block-slot-* | unblock-slot-*)
+              kill-runners-controller | block-slot-* | unblock-slot-*)
                 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
                 run_test_command "$phase" || echo "test command $phase failed"
                 gh api "repos/$GITHUB_REPOSITORY/issues/$SIGNAL_ISSUE/comments" \

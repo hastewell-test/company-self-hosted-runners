@@ -15,19 +15,29 @@ type runnerNamer struct {
 func newRunnerNamer(scaleSetName string) (runnerNamer, error) {
 	prefix := strings.Trim(regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(scaleSetName), "-"), "-")
 	if prefix == "" {
-		return runnerNamer{}, fmt.Errorf("the setting SCALE_SET_NAME has no letter or digit: %q", scaleSetName)
+		return runnerNamer{}, fmt.Errorf("the scale set name has no letter or digit: %q", scaleSetName)
 	}
 	return runnerNamer{prefix: prefix + "-"}, nil
 }
 
-func (n runnerNamer) newRunner() (name, project string) {
-	name = n.prefix + randomPart()
-	return name, name
+func (n runnerNamer) newRegistration(slot int) string {
+	if slot > 0 {
+		return fmt.Sprintf("%s%d-%s", n.prefix, slot, randomPart())
+	}
+	return n.prefix + randomPart()
 }
 
-func (n runnerNamer) newSlotRunner(slot int) (name, project string) {
-	project = fmt.Sprintf("%s%d", n.prefix, slot)
-	return project + "-" + randomPart(), project
+func slotProjectName(number int) string {
+	return fmt.Sprintf("persisted-runner-%d", number)
+}
+
+func slotOfProject(project string) (number int, isSlot bool) {
+	_, err := fmt.Sscanf(project, "persisted-runner-%d", &number)
+	return number, err == nil && slotProjectName(number) == project
+}
+
+func ephemeralProjectName() string {
+	return "ephemeral-runner-" + randomPart()
 }
 
 func randomPart() string {
