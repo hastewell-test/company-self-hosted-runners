@@ -85,6 +85,10 @@ func main() {
 		c.runRecovery(ctx)
 		return
 	}
+	if os.Getenv("CHECKS") == "label-forms" {
+		c.runLabelForms(ctx)
+		return
+	}
 	if os.Getenv("CHECKS") == "cross-set-slot" {
 		c.runCrossSetSlot(ctx)
 		return
