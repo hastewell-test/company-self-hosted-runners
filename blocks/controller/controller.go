@@ -11,42 +11,42 @@ import (
 const startedNoRunnersMessage = "started no runners, because no scale set has labels and places for runners"
 
 type controller struct {
-	targets              []*target
-	sources              runnerSources
-	scaleSets            map[string]*scaleSet
-	runners              map[string]*runner
-	slots                []*slot
-	registrations        registrationRecords
-	scaleSetRecords      scaleSetRecords
-	endedStorageFolder   string
-	storageTemplate      storageTemplate
-	startedAnewAt        time.Time
-	app                  githubapp.App
-	appUnusable          error
-	host                 string
-	takesNoNewJobs       bool
-	strayProjects        strayProjects
-	storageTidying       map[string]*step
-	ephemeralPlacesRetry failureWait
-	listingProjects      failureWait
-	health               healthReport
-	workers              sync.WaitGroup
-	eventsMutex          sync.Mutex
-	events               []event
-	wake                 chan struct{}
+	targets                        []*target
+	sources                        runnerSources
+	scaleSets                      map[string]*scaleSet
+	runners                        map[string]*runner
+	slots                          []*slot
+	registrations                  registrationRecords
+	scaleSetRecords                scaleSetRecords
+	endedRunnerFoldersParentFolder string
+	runnerFolderTemplate           runnerFolderTemplate
+	startedAnewAt                  time.Time
+	app                            githubapp.App
+	appUnusable                    error
+	host                           string
+	takesNoNewJobs                 bool
+	strayProjects                  strayProjects
+	runnerFolderTidying            map[string]*step
+	ephemeralPlacesRetry           failureWait
+	listingProjects                failureWait
+	health                         healthReport
+	workers                        sync.WaitGroup
+	eventsMutex                    sync.Mutex
+	events                         []event
+	wake                           chan struct{}
 }
 
 type controllerParts struct {
-	targets            []*target
-	sources            runnerSources
-	registrations      registrationRecords
-	scaleSetRecords    scaleSetRecords
-	startedAnew        runnersStartedAnewRecord
-	endedStorageFolder string
-	storageTemplate    storageTemplate
-	app                githubapp.App
-	appUnusable        error
-	host               string
+	targets                        []*target
+	sources                        runnerSources
+	registrations                  registrationRecords
+	scaleSetRecords                scaleSetRecords
+	startedAnew                    runnersStartedAnewRecord
+	endedRunnerFoldersParentFolder string
+	runnerFolderTemplate           runnerFolderTemplate
+	app                            githubapp.App
+	appUnusable                    error
+	host                           string
 }
 
 type event interface {
@@ -55,21 +55,21 @@ type event interface {
 
 func newController(ctx context.Context, parts controllerParts) (*controller, error) {
 	c := &controller{
-		targets:            parts.targets,
-		sources:            parts.sources,
-		scaleSets:          map[string]*scaleSet{},
-		runners:            map[string]*runner{},
-		registrations:      parts.registrations,
-		scaleSetRecords:    parts.scaleSetRecords,
-		endedStorageFolder: parts.endedStorageFolder,
-		storageTemplate:    parts.storageTemplate,
-		app:                parts.app,
-		appUnusable:        parts.appUnusable,
-		host:               parts.host,
-		strayProjects:      strayProjects{},
-		storageTidying:     map[string]*step{},
-		health:             newHealthReport(),
-		wake:               make(chan struct{}, 1),
+		targets:                        parts.targets,
+		sources:                        parts.sources,
+		scaleSets:                      map[string]*scaleSet{},
+		runners:                        map[string]*runner{},
+		registrations:                  parts.registrations,
+		scaleSetRecords:                parts.scaleSetRecords,
+		endedRunnerFoldersParentFolder: parts.endedRunnerFoldersParentFolder,
+		runnerFolderTemplate:           parts.runnerFolderTemplate,
+		app:                            parts.app,
+		appUnusable:                    parts.appUnusable,
+		host:                           parts.host,
+		strayProjects:                  strayProjects{},
+		runnerFolderTidying:            map[string]*step{},
+		health:                         newHealthReport(),
+		wake:                           make(chan struct{}, 1),
 	}
 	for range parts.sources.persisted.places {
 		c.slots = append(c.slots, &slot{})
@@ -161,7 +161,7 @@ func (c *controller) lookAfterEverything(ctx context.Context) {
 	if listed {
 		c.health.noteDuringRunnerLookAfter(func() {
 			c.lookAfterRunners(ctx, observed)
-			c.tidyStorage(ctx)
+			c.tidyRunnerFolders(ctx)
 		})
 	} else {
 		c.health.keepProblemsOfLastRunnerLookAfter()

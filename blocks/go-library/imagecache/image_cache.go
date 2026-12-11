@@ -2,6 +2,7 @@ package imagecache
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -21,19 +22,29 @@ const (
 	JobDocker    = "job"
 )
 
+type Blob struct {
+	Digest string
+	Size   int64
+}
+
 type Image struct {
-	Name         string
-	Digest       string
-	MediaType    string
-	ManifestSize int64
-	Blobs        []string
-	CachedAt     time.Time
-	LastUsed     time.Time
-	Dockers      []string
+	Name      string
+	Digest    string
+	MediaType string
+	Size      int64
+	Layers    []string
+	Blobs     []Blob
+	PulledAt  time.Time
+	LastUsed  time.Time
+	Dockers   []string
 }
 
 func (i Image) IsFor(docker string) bool {
 	return slices.Contains(i.Dockers, docker)
+}
+
+func (i Image) HasBlob(digest string) bool {
+	return slices.ContainsFunc(i.Blobs, func(blob Blob) bool { return blob.Digest == digest })
 }
 
 type Reference struct {
@@ -45,10 +56,12 @@ func (i Image) Reference() Reference {
 	return Reference{Name: i.Name, Digest: i.Digest}
 }
 
+func CompareReferences(a, b Reference) int {
+	return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Digest, b.Digest))
+}
+
 func SortReferences(references []Reference) {
-	slices.SortFunc(references, func(a, b Reference) int {
-		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Digest, b.Digest))
-	})
+	slices.SortFunc(references, CompareReferences)
 }
 
 type Cache struct {
@@ -58,24 +71,24 @@ type Cache struct {
 	log    *slog.Logger
 }
 
-func OpenToChange(folder string, log *slog.Logger) (*Cache, error) {
+func OpenToChange(ctx context.Context, folder string, log *slog.Logger) (*Cache, error) {
 	cache := &Cache{Folder: folder, log: log}
 	if err := os.MkdirAll(cache.BlobsFolder(), 0o755); err != nil {
 		return nil, fmt.Errorf("could not make the cache folder: %w", err)
 	}
-	return cache, cache.lockAndRead(syscall.LOCK_EX)
+	return cache, cache.lockAndRead(ctx, syscall.LOCK_EX)
 }
 
-func OpenToRead(folder string, log *slog.Logger) (*Cache, error) {
+func OpenToRead(ctx context.Context, folder string, log *slog.Logger) (*Cache, error) {
 	cache := &Cache{Folder: folder, log: log}
 	if _, err := os.Stat(folder); os.IsNotExist(err) {
 		return cache, nil
 	}
-	return cache, cache.lockAndRead(syscall.LOCK_SH)
+	return cache, cache.lockAndRead(ctx, syscall.LOCK_SH)
 }
 
-func (c *Cache) lockAndRead(how int) error {
-	lock, err := folderlock.Open(c.Folder, how)
+func (c *Cache) lockAndRead(ctx context.Context, how int) error {
+	lock, err := folderlock.Open(ctx, c.Folder, how)
 	if err != nil {
 		return fmt.Errorf("could not lock the cache: %w", err)
 	}
@@ -119,15 +132,32 @@ func (c *Cache) readImageList() error {
 		c.Images = nil
 	}
 	c.Images = slices.DeleteFunc(c.Images, func(image Image) bool {
-		for _, digest := range image.Blobs {
-			if _, err := os.Stat(c.BlobFile(digest)); err != nil || !IsDigest(digest) {
-				c.log.Error("a file of a cached image is missing, so the image counts as not cached", "image", image.Name)
-				return true
-			}
+		if problem := c.problemWithFilesOf(image); problem != "" {
+			c.log.Error("a cached image counts as not cached", "image", image.Name, "reason", problem)
+			return true
 		}
 		return false
 	})
 	return nil
+}
+
+func (c *Cache) problemWithFilesOf(image Image) string {
+	if !IsDigest(image.Digest) || !image.HasBlob(image.Digest) {
+		return "its list entry is not well-formed"
+	}
+	for _, blob := range image.Blobs {
+		if !IsDigest(blob.Digest) {
+			return "its list entry is not well-formed"
+		}
+		info, err := os.Stat(c.BlobFile(blob.Digest))
+		if err != nil {
+			return "a file of it is missing"
+		}
+		if info.Size() != blob.Size {
+			return "a file of it has another size than recorded"
+		}
+	}
+	return ""
 }
 
 func (c *Cache) WriteImageList() error {

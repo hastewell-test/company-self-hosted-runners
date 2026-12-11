@@ -2,9 +2,11 @@
 set -eu
 
 images_folder=${IMAGES_FOLDER:?}
+images_loaded_list_file=${IMAGES_LOADED_LIST_FILE:?}
+loaded_marker=${DOCKER_DATA_VOLUME_FOLDER:?}/images-loaded
 
 wait_for_docker() {
-  until docker info > /dev/null 2>&1; do
+  until sh /sandbox/check-docker-ready.sh > /dev/null 2>&1; do
     if ! kill -0 "$sandbox_process_id" 2> /dev/null; then
       echo "load-images-into-job-docker: the job's Docker did not start." >&2
       exit 1
@@ -14,9 +16,7 @@ wait_for_docker() {
 }
 
 load_images() {
-  if grep -q '"digest"' "$images_folder/saved/index.json" 2> /dev/null; then
-    tar --directory "$images_folder/saved" --create . | docker load --quiet > /dev/null
-  fi
+  sh /blocks/listed-image-loader/load-listed-images.sh "$images_folder" "$images_loaded_list_file"
   sh /blocks/listed-image-remover/remove-listed-images.sh "$images_folder/images-to-remove"
   docker image prune --force > /dev/null
   docker image ls --format '{{.Repository}}:{{.Tag}}' | sed 's/^/load-images-into-job-docker: has /'
@@ -37,8 +37,7 @@ stop_docker() {
 "$@" &
 sandbox_process_id=$!
 wait_for_docker
-data_folder=$(docker info --format '{{.DockerRootDir}}')
-rm -f "$data_folder/images-loaded"
+rm -f "$loaded_marker"
 load_images
 stop_docker
-touch "$data_folder/images-loaded"
+touch "$loaded_marker"

@@ -16,24 +16,28 @@ import (
 
 var log = slog.New(slog.NewTextHandler(os.Stdout, nil))
 
-const inputsCheckInterval = 5 * time.Second
+const (
+	inputsCheckInterval = 5 * time.Second
+	firstRetryWait      = time.Minute
+	longestRetryWait    = 24 * time.Hour
+)
 
 type settings struct {
 	jobImageCacheFolder           string
 	runnerImagesFolder            string
-	runnerImageIDsFile            string
-	templateStorage               string
+	runnerImageDigestsFile        string
+	template                      string
 	stateFolder                   string
 	loaderComposeFile             string
 	loaderInnerDockerServicesFile string
-	jobDockerData                 string
+	jobDockerDataVolume           string
 }
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	commands := map[string]func(context.Context, settings) error{
-		"refresh":        refresh,
+		"refresh":        refreshRetryingMissingImages,
 		"keep-refreshed": keepRefreshed,
 	}
 	if len(os.Args) != 2 || commands[os.Args[1]] == nil {
@@ -46,7 +50,7 @@ func main() {
 		os.Exit(1)
 	}
 	if err := commands[os.Args[1]](ctx, s); err != nil {
-		log.Error("stopped with an error, so the template storage stays as it was", "error", err)
+		log.Error("stopped with an error, so the runner folder template stays as it was", "error", err)
 		os.Exit(1)
 	}
 }
@@ -55,12 +59,12 @@ func readSettings() (settings, error) {
 	required, err := setting.Required(
 		"JOB_IMAGE_CACHE_FOLDER",
 		"RUNNER_IMAGES_FOLDER",
-		"RUNNER_IMAGE_IDS_FILE",
-		"TEMPLATE_DOCKER_STORAGE",
+		"RUNNER_IMAGE_DIGESTS_FILE",
+		"RUNNER_FOLDER_TEMPLATE",
 		"STATE_FOLDER",
 		"TEMPLATE_IMAGE_LOADER_COMPOSE_FILE",
 		"TEMPLATE_IMAGE_LOADER_INNER_DOCKER_SERVICES_FILE",
-		"JOB_DOCKER_DATA_IN_STORAGE",
+		"JOB_DOCKER_DATA_VOLUME_IN_STORAGE",
 	)
 	if err != nil {
 		return settings{}, err
@@ -68,29 +72,50 @@ func readSettings() (settings, error) {
 	s := settings{
 		jobImageCacheFolder:           required["JOB_IMAGE_CACHE_FOLDER"],
 		runnerImagesFolder:            required["RUNNER_IMAGES_FOLDER"],
-		runnerImageIDsFile:            required["RUNNER_IMAGE_IDS_FILE"],
-		templateStorage:               required["TEMPLATE_DOCKER_STORAGE"],
+		runnerImageDigestsFile:        required["RUNNER_IMAGE_DIGESTS_FILE"],
+		template:                      required["RUNNER_FOLDER_TEMPLATE"],
 		stateFolder:                   required["STATE_FOLDER"],
 		loaderComposeFile:             required["TEMPLATE_IMAGE_LOADER_COMPOSE_FILE"],
 		loaderInnerDockerServicesFile: required["TEMPLATE_IMAGE_LOADER_INNER_DOCKER_SERVICES_FILE"],
-		jobDockerData:                 required["JOB_DOCKER_DATA_IN_STORAGE"],
+		jobDockerDataVolume:           required["JOB_DOCKER_DATA_VOLUME_IN_STORAGE"],
 	}
-	if !filepath.IsLocal(s.jobDockerData) {
-		return s, fmt.Errorf("the setting JOB_DOCKER_DATA_IN_STORAGE is not a path inside a storage: %q", s.jobDockerData)
+	if !filepath.IsLocal(s.jobDockerDataVolume) {
+		return s, fmt.Errorf(
+			"the setting JOB_DOCKER_DATA_VOLUME_IN_STORAGE is not a path inside a storage: %q", s.jobDockerDataVolume,
+		)
 	}
 	return s, nil
+}
+
+func refreshRetryingMissingImages(ctx context.Context, s settings) error {
+	_, err := refresh(ctx, s, true)
+	return err
 }
 
 func keepRefreshed(ctx context.Context, s settings) error {
 	var refreshedFrom inputVersions
 	refreshed := false
+	var retry retryAfterIncompleteRefresh
 	for {
-		if current := readInputVersions(s); !refreshed || current != refreshedFrom {
-			if err := refresh(ctx, s); err != nil && ctx.Err() == nil {
+		current := readInputVersions(s)
+		inputsChanged := !refreshed || current != refreshedFrom
+		if inputsChanged || retry.isDue() {
+			outcome, err := refresh(ctx, s, !inputsChanged)
+			if ctx.Err() != nil {
+				return nil
+			}
+			waitsAnew := retry.note(outcome, err)
+			switch {
+			case err != nil:
 				log.Error(
-					"could not refresh the template storage, so it stays as it was until the cached images "+
-						"or the runner images change",
-					"error", err,
+					"could not refresh the runner folder template, so it stays as it was until the cached images "+
+						"or the runner images change, or until it is tried again",
+					"error", err, "tried_again_in", retry.wait,
+				)
+			case waitsAnew:
+				log.Info(
+					"the runner folder template lacks cached images that could not be loaded, so they are tried again",
+					"tried_again_in", retry.wait,
 				)
 			}
 			refreshedFrom, refreshed = current, true
@@ -103,9 +128,31 @@ func keepRefreshed(ctx context.Context, s settings) error {
 	}
 }
 
+type retryAfterIncompleteRefresh struct {
+	wait  time.Duration
+	dueAt time.Time
+}
+
+func (r *retryAfterIncompleteRefresh) note(outcome refreshOutcome, err error) (waitsAnew bool) {
+	switch {
+	case outcome.holdsAllWanted && err == nil:
+		*r = retryAfterIncompleteRefresh{}
+		return false
+	case outcome.triedLoading || err != nil || r.wait == 0:
+		r.wait = min(max(2*r.wait, firstRetryWait), longestRetryWait)
+		r.dueAt = time.Now().Add(r.wait)
+		return true
+	}
+	return false
+}
+
+func (r *retryAfterIncompleteRefresh) isDue() bool {
+	return r.wait > 0 && !time.Now().Before(r.dueAt)
+}
+
 type inputVersions struct {
-	imageList      fileVersion
-	runnerImageIDs fileVersion
+	imageList          fileVersion
+	runnerImageDigests fileVersion
 }
 
 type fileVersion struct {
@@ -118,8 +165,8 @@ type fileVersion struct {
 
 func readInputVersions(s settings) inputVersions {
 	return inputVersions{
-		imageList:      readFileVersion(imagecache.ImageListFile(s.jobImageCacheFolder)),
-		runnerImageIDs: readFileVersion(s.runnerImageIDsFile),
+		imageList:          readFileVersion(imagecache.ImageListFile(s.jobImageCacheFolder)),
+		runnerImageDigests: readFileVersion(s.runnerImageDigestsFile),
 	}
 }
 

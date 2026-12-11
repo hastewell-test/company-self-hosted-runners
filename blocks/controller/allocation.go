@@ -117,7 +117,7 @@ func (f *placesForNewRunners) releaseRoomKeptFor(job waitingJob) {
 }
 
 func (f *placesForNewRunners) roomIn(source *runnerSource) int {
-	if source.keepsStorage {
+	if source.keepsRunnerFolder {
 		return len(f.emptySlots)
 	}
 	return f.ephemeralPlaces
@@ -159,7 +159,7 @@ func (c *controller) registerRunnerIn(ctx context.Context, t *target, source *ru
 	if free.roomIn(source) == 0 {
 		return false
 	}
-	if source.keepsStorage {
+	if source.keepsRunnerFolder {
 		number := free.emptySlots[0]
 		free.emptySlots = free.emptySlots[1:]
 		return c.registerRunner(ctx, t, number, slotProjectName(number), "")

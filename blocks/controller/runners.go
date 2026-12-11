@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"company-self-hosted-runners/blocks/go-library/jsonfile"
-	"company-self-hosted-runners/blocks/go-library/slotstorage"
+	"company-self-hosted-runners/blocks/go-library/runnerfolder"
 
 	"github.com/actions/scaleset"
 )
@@ -28,9 +28,9 @@ func (r registration) isOnSlot() bool {
 	return r.Slot > 0
 }
 
-func (r registration) storageName() string {
+func (r registration) runnerFolderName() string {
 	if r.isOnSlot() {
-		return slotstorage.Name(r.Slot)
+		return runnerfolder.SlotName(r.Slot)
 	}
 	return r.Project
 }

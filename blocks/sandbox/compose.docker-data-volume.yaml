@@ -1,11 +1,19 @@
 services:
   sandbox:
+    extends:
+      file: compose.yaml
+      service: sandbox
     environment:
-      DOCKER_DATA_OUTLIVES_SANDBOX: "yes"
+      DOCKER_DATA_VOLUME_FOLDER: /docker-data-volume
+      DOCKER_DATA_FOLDER: /docker-data-volume/docker
+      RECORDS_KEEPING_DAYS: ${DOCKER_DATA_VOLUME_RECORDS_KEEPING_DAYS:-}
+      CONTAINER_CREATIONS_RECORD_FILE: >-
+        ${DOCKER_DATA_VOLUME_CONTAINER_CREATIONS_RECORD:+/docker-data-volume/${DOCKER_DATA_VOLUME_CONTAINER_CREATIONS_RECORD}}
+      PULLED_IMAGES_RECORD_FILE: >-
+        ${DOCKER_DATA_VOLUME_PULLED_IMAGES_RECORD:+/docker-data-volume/${DOCKER_DATA_VOLUME_PULLED_IMAGES_RECORD}}
+      MADE_IMAGES_RECORD_FILE: >-
+        ${DOCKER_DATA_VOLUME_MADE_IMAGES_RECORD:+/docker-data-volume/${DOCKER_DATA_VOLUME_MADE_IMAGES_RECORD}}
     volumes:
-      - docker-data:/home/rootless/.local/share/docker
-
-volumes:
-  docker-data:
-    name: ${DOCKER_DATA_VOLUME:?}
-    external: true
+      - docker-data:/docker-data-volume
+    tmpfs:
+      - /home/rootless/.local/share/docker

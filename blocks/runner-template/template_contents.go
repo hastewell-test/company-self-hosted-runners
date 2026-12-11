@@ -11,10 +11,12 @@ import (
 )
 
 type templateContents struct {
-	RunnerImageIDs         string
-	RunnerDockerImages     []imagecache.Reference
-	JobDockerDataInStorage string
-	JobDockerImages        []imagecache.Reference
+	RunnerImageDigests           string
+	JobDockerDataVolumeInStorage string
+	RunnerDockerImagesWanted     []imagecache.Reference
+	JobDockerImagesWanted        []imagecache.Reference
+	RunnerDockerImagesHeld       []imagecache.Reference
+	JobDockerImagesHeld          []imagecache.Reference
 }
 
 func templateContentsFile(s settings) string {
@@ -32,7 +34,10 @@ func readTemplateContents(s settings) (templateContents, bool) {
 	if err := decoder.Decode(&contents); err != nil {
 		return templateContents{}, false
 	}
-	for _, reference := range slices.Concat(contents.RunnerDockerImages, contents.JobDockerImages) {
+	for _, reference := range slices.Concat(
+		contents.RunnerDockerImagesWanted, contents.JobDockerImagesWanted,
+		contents.RunnerDockerImagesHeld, contents.JobDockerImagesHeld,
+	) {
 		if reference.Name == "" || reference.Digest == "" {
 			return templateContents{}, false
 		}
@@ -40,11 +45,29 @@ func readTemplateContents(s settings) (templateContents, bool) {
 	return contents, true
 }
 
-func (c templateContents) equals(other templateContents) bool {
-	return c.RunnerImageIDs == other.RunnerImageIDs &&
-		slices.Equal(c.RunnerDockerImages, other.RunnerDockerImages) &&
-		c.JobDockerDataInStorage == other.JobDockerDataInStorage &&
-		slices.Equal(c.JobDockerImages, other.JobDockerImages)
+func (c templateContents) isMadeFromSameInputsAs(other templateContents) bool {
+	return c.RunnerImageDigests == other.RunnerImageDigests &&
+		c.JobDockerDataVolumeInStorage == other.JobDockerDataVolumeInStorage &&
+		slices.Equal(c.RunnerDockerImagesWanted, other.RunnerDockerImagesWanted) &&
+		slices.Equal(c.JobDockerImagesWanted, other.JobDockerImagesWanted)
+}
+
+func (c templateContents) holdsAllWanted() bool {
+	return slices.Equal(c.RunnerDockerImagesHeld, c.RunnerDockerImagesWanted) &&
+		slices.Equal(c.JobDockerImagesHeld, c.JobDockerImagesWanted)
+}
+
+func (c templateContents) improvesOn(other templateContents) bool {
+	return holdsAllOf(c.RunnerDockerImagesHeld, other.RunnerDockerImagesHeld) &&
+		holdsAllOf(c.JobDockerImagesHeld, other.JobDockerImagesHeld) &&
+		(!holdsAllOf(other.RunnerDockerImagesHeld, c.RunnerDockerImagesHeld) ||
+			!holdsAllOf(other.JobDockerImagesHeld, c.JobDockerImagesHeld))
+}
+
+func holdsAllOf(held, others []imagecache.Reference) bool {
+	return !slices.ContainsFunc(others, func(reference imagecache.Reference) bool {
+		return !slices.Contains(held, reference)
+	})
 }
 
 func wantedFromCache(

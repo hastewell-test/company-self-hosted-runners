@@ -2,11 +2,12 @@
 set -eu
 
 : "${IMAGE_PULL_POLICY:?}" "${INNER_DOCKER_SERVICES_MODE:?}"
-images_to_load_once_folder=${IMAGES_TO_LOAD_ONCE_FOLDER:-}
+way_to_run=${1:?}
 project_only_images_folder=${PROJECT_ONLY_IMAGES_FOLDER:-}
+script_folder=$(dirname "$0")
 images_folder=/images
 saved_images_folder=$images_folder/saved
-saved_image_ids_file=$images_folder/saved-image-ids
+saved_image_digests_file=$images_folder/saved-image-digests
 compose_command="docker compose --project-directory /inner-docker-services"
 
 load_images_from() {
@@ -14,11 +15,11 @@ load_images_from() {
 }
 
 docker_has_saved_images() {
-  local image saved_image_id
-  [ -f "$saved_image_ids_file" ] || return 1
-  while read -r image saved_image_id; do
-    [ "$(docker image inspect --format '{{.Id}}' "$image" 2> /dev/null)" = "$saved_image_id" ] || return 1
-  done < "$saved_image_ids_file"
+  local image saved_image_digest
+  [ -f "$saved_image_digests_file" ] || return 1
+  while read -r image saved_image_digest; do
+    [ "$(descriptor-digest-of-image "$image")" = "$saved_image_digest" ] || return 1
+  done < "$saved_image_digests_file"
 }
 
 load_saved_images() {
@@ -27,24 +28,9 @@ load_saved_images() {
   fi
 }
 
-load_images_to_load_once() {
-  if [ -n "$images_to_load_once_folder" ] && [ -d "$images_to_load_once_folder" ]; then
-    if [ -d "$images_to_load_once_folder/saved" ]; then
-      load_images_from "$images_to_load_once_folder/saved" ||
-        echo "prepare-images: could not load the images in $images_to_load_once_folder." >&2
-    fi
-    rm -rf "$images_to_load_once_folder"
-  fi
-}
-
 load_project_only_images() {
   if [ -n "$project_only_images_folder" ] && [ -d "$project_only_images_folder/saved" ]; then
-    docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep -v '<none>' \
-      > /tmp/image-names-before-project-only || true
-    docker image ls --quiet --no-trunc | sort -u > /tmp/image-ids-before-project-only
-    load_images_from "$project_only_images_folder/saved" > /dev/null
-    docker image ls --quiet --no-trunc | sort -u | comm -13 /tmp/image-ids-before-project-only - \
-      > /tmp/project-only-image-ids
+    sh "$script_folder/project-only-images.sh" load "$project_only_images_folder/saved"
   fi
 }
 
@@ -67,7 +53,7 @@ pull_missing_images() {
 }
 
 save_images() {
-  local images image image_ids
+  local images image image_digest image_digests
   images=$(project_images)
   for image in $images; do
     if ! docker image inspect "$image" > /dev/null 2>&1; then
@@ -76,27 +62,39 @@ save_images() {
       exit 1
     fi
   done
-  image_ids=$(for image in $images; do docker image inspect --format "$image {{.Id}}" "$image"; done)
-  if [ "$image_ids" != "$(cat "$saved_image_ids_file" 2> /dev/null)" ]; then
-    rm -f "$saved_image_ids_file"
+  image_digests=$(
+    for image in $images; do
+      image_digest=$(descriptor-digest-of-image "$image") || exit 1
+      echo "$image $image_digest"
+    done
+  )
+  if [ "$image_digests" != "$(cat "$saved_image_digests_file" 2> /dev/null)" ]; then
+    rm -f "$saved_image_digests_file"
     rm -rf "$saved_images_folder" "$saved_images_folder.new"
     mkdir "$saved_images_folder.new"
     docker save $images | tar --directory "$saved_images_folder.new" --extract
     mv "$saved_images_folder.new" "$saved_images_folder"
-    echo "$image_ids" > "$saved_image_ids_file"
+    echo "$image_digests" > "$saved_image_digests_file"
   fi
 }
 
-load_saved_images
-load_images_to_load_once
-load_project_only_images
+prepare_project_images() {
+  load_project_only_images
+  if [ "$IMAGE_PULL_POLICY" = always ]; then
+    update_images
+  elif [ "$INNER_DOCKER_SERVICES_MODE" = save-images ]; then
+    pull_missing_images
+  fi
+  if [ "$INNER_DOCKER_SERVICES_MODE" = save-images ] && [ -d "$images_folder" ]; then
+    save_images
+  fi
+}
 
-if [ "$IMAGE_PULL_POLICY" = always ]; then
-  update_images
-elif [ "$INNER_DOCKER_SERVICES_MODE" = save-images ]; then
-  pull_missing_images
-fi
-
-if [ "$INNER_DOCKER_SERVICES_MODE" = save-images ] && [ -d "$images_folder" ]; then
-  save_images
-fi
+case $way_to_run in
+  load-saved-images) load_saved_images ;;
+  prepare-project-images) prepare_project_images ;;
+  *)
+    echo "prepare-images: the way to run is neither load-saved-images nor prepare-project-images: $way_to_run" >&2
+    exit 1
+    ;;
+esac

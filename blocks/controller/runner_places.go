@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"company-self-hosted-runners/blocks/go-library/slotstorage"
+	"company-self-hosted-runners/blocks/go-library/runnerfolder"
 )
 
 type slot struct {
@@ -53,13 +53,13 @@ func (c *controller) noteProvedWorking(r *runner) {
 }
 
 func (c *controller) slotCanTakeNewRunner(number int) bool {
-	storageName := slotstorage.Name(number)
-	canMakeStorage := c.storageTemplate.outcomeKnown || c.sources.persisted.hasKeptStorage(storageName)
-	return canMakeStorage && !c.slotNumbered(number).waits() && !c.storageIsBeingTidied(storageName)
+	runnerFolderName := runnerfolder.SlotName(number)
+	canMakeRunnerFolder := c.runnerFolderTemplate.outcomeKnown || c.sources.persisted.hasKeptRunnerFolder(runnerFolderName)
+	return canMakeRunnerFolder && !c.slotNumbered(number).waits() && !c.runnerFolderIsBeingTidied(runnerFolderName)
 }
 
 func (c *controller) ephemeralPlacesCanTakeNewRunners() bool {
-	return c.storageTemplate.outcomeKnown && !c.ephemeralPlacesRetry.waits()
+	return c.runnerFolderTemplate.outcomeKnown && !c.ephemeralPlacesRetry.waits()
 }
 
 func (c *controller) placeCanTakeNewRunner(r *runner) bool {

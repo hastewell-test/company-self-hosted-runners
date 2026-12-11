@@ -11,12 +11,13 @@ exit_code_when_docker_data_is_in_use=75
 use_compose_files() {
   local file
   COMPOSE_FILE=$sandbox_block_folder/compose.yaml
+  if [ -n "$docker_data_volume" ]; then
+    COMPOSE_FILE=$sandbox_block_folder/compose.docker-data-volume.yaml
+    COMPOSE_FILE=$COMPOSE_FILE:$sandbox_block_folder/compose.docker-data-outlives-sandbox.yaml
+  fi
   for file in "$@"; do
     COMPOSE_FILE=$COMPOSE_FILE:$file
   done
-  if [ -n "$docker_data_volume" ]; then
-    COMPOSE_FILE=$COMPOSE_FILE:$sandbox_block_folder/compose.docker-data-volume.yaml
-  fi
   if [ -n "$compose_override_content" ]; then
     override_file=$(mktemp)
     trap 'rm -f "$override_file"' EXIT

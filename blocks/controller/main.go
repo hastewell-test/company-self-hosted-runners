@@ -43,7 +43,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	locations, err := setting.Required("ENDED_RUNNER_STORAGE_FOLDER", "STATE_FOLDER")
+	locations, err := setting.Required("ENDED_RUNNER_FOLDERS_PARENT_FOLDER", "STATE_FOLDER")
 	if err != nil {
 		return err
 	}
@@ -51,7 +51,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	template, maker, err := readStorageTemplateSettings()
+	template, maker, err := readRunnerFolderTemplateSettings()
 	if err != nil {
 		return err
 	}
@@ -65,22 +65,24 @@ func run(ctx context.Context) error {
 	}
 	stateFolder := locations["STATE_FOLDER"]
 	c, err := newController(ctx, controllerParts{
-		targets:            targets,
-		sources:            sources,
-		registrations:      registrationRecords{folder: filepath.Join(stateFolder, "registrations")},
-		scaleSetRecords:    scaleSetRecords{folder: filepath.Join(stateFolder, "scale-sets")},
-		startedAnew:        runnersStartedAnewRecord{file: filepath.Join(stateFolder, "runners-started-anew.json")},
-		endedStorageFolder: locations["ENDED_RUNNER_STORAGE_FOLDER"],
-		storageTemplate:    template,
-		app:                app,
-		appUnusable:        appUnusable,
-		host:               host,
+		targets:         targets,
+		sources:         sources,
+		registrations:   registrationRecords{folder: filepath.Join(stateFolder, "registrations")},
+		scaleSetRecords: scaleSetRecords{folder: filepath.Join(stateFolder, "scale-sets")},
+		startedAnew: runnersStartedAnewRecord{
+			file: filepath.Join(stateFolder, "runners-started-anew.json"),
+		},
+		endedRunnerFoldersParentFolder: locations["ENDED_RUNNER_FOLDERS_PARENT_FOLDER"],
+		runnerFolderTemplate:           template,
+		app:                            app,
+		appUnusable:                    appUnusable,
+		host:                           host,
 	})
 	if err != nil {
 		return err
 	}
 	if maker != nil && anyTargetWanted(targets) {
-		c.learnStorageTemplateOutcome(ctx, *maker)
+		c.learnRunnerFolderTemplateOutcome(ctx, *maker)
 	}
 	c.lookAfterEverythingUntilDone(ctx)
 	return nil

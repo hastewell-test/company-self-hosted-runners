@@ -55,6 +55,21 @@ choose_docker_data_volume() {
   export DOCKER_DATA_VOLUME
 }
 
+keep_records_in_kept_docker_data() {
+  if [[
+    -z ${SANDBOX_DOCKER_DATA_RECORDS_KEEPING_DAYS:-} || -z ${SANDBOX_DOCKER_DATA_CONTAINER_CREATIONS_RECORD:-} ||
+    -z ${SANDBOX_DOCKER_DATA_PULLED_IMAGES_RECORD:-} || -z ${SANDBOX_DOCKER_DATA_MADE_IMAGES_RECORD:-}
+  ]]; then
+    echo "::notice::The runner gives no keeping time or no record names for records in the Docker data volume" \
+      "$DOCKER_DATA_VOLUME, so the sandbox records no images"
+    return
+  fi
+  export DOCKER_DATA_VOLUME_RECORDS_KEEPING_DAYS=$SANDBOX_DOCKER_DATA_RECORDS_KEEPING_DAYS
+  export DOCKER_DATA_VOLUME_CONTAINER_CREATIONS_RECORD=$SANDBOX_DOCKER_DATA_CONTAINER_CREATIONS_RECORD
+  export DOCKER_DATA_VOLUME_PULLED_IMAGES_RECORD=$SANDBOX_DOCKER_DATA_PULLED_IMAGES_RECORD
+  export DOCKER_DATA_VOLUME_MADE_IMAGES_RECORD=$SANDBOX_DOCKER_DATA_MADE_IMAGES_RECORD
+}
+
 choose_helper_options_and_compose_files() {
   helper_options=(
     --name "$project_name-start" --label "runner-of-job=$RUNNER_NAME" --label "job-of-sandbox=$JOB_OF_SANDBOX"
@@ -69,6 +84,8 @@ choose_helper_options_and_compose_files() {
 start_sandbox_once() {
   bash "$sandbox_block_folder/run-in-sandbox-image.sh" "${helper_options[@]}" \
     --env DOCKER_DATA_VOLUME --env COMPOSE_OVERRIDE_CONTENT --env RUNNER_NAME --env JOB_OF_SANDBOX \
+    --env DOCKER_DATA_VOLUME_RECORDS_KEEPING_DAYS --env DOCKER_DATA_VOLUME_CONTAINER_CREATIONS_RECORD \
+    --env DOCKER_DATA_VOLUME_PULLED_IMAGES_RECORD --env DOCKER_DATA_VOLUME_MADE_IMAGES_RECORD \
     --volume "$action_folder:$action_folder:ro" \
     start-sandbox.sh "$project_name" "${compose_files[@]}"
 }
@@ -82,20 +99,6 @@ start_sandbox() {
     DOCKER_DATA_VOLUME=""
     container_id=$(start_sandbox_once)
   elif (( exit_code != 0 )); then
-    exit 1
-  fi
-}
-
-record_container_creations_and_image_pulls_in_kept_docker_data() {
-  local docker_data_folder
-  if ! docker_data_folder=$(docker exec "$container_id" docker info --format '{{.DockerRootDir}}') ||
-    ! docker exec --detach --user rootless "$container_id" \
-      record-container-creations "$docker_data_folder/images-of-created-containers" \
-      "$docker_data_folder/images-of-created-containers-for-image-removal" ||
-    ! docker exec --detach --user rootless "$container_id" \
-      record-image-pulls "$docker_data_folder/pulled-images"
-  then
-    docker logs "$container_id" || true
     exit 1
   fi
 }
@@ -120,10 +123,10 @@ name_project_of_this_start
 lift_user_namespace_limit_on_github_hosted_runner
 remove_sandboxes_that_earlier_jobs_left_on_the_runner
 choose_docker_data_volume
+if [[ -n $DOCKER_DATA_VOLUME ]]; then
+  keep_records_in_kept_docker_data
+fi
 choose_helper_options_and_compose_files
 start_sandbox
-if [[ -n $DOCKER_DATA_VOLUME ]]; then
-  record_container_creations_and_image_pulls_in_kept_docker_data
-fi
 install_commands
 write_command_outputs

@@ -1,7 +1,7 @@
 services:
   job-docker-image-loader:
     extends:
-      file: ../sandbox/compose.yaml
+      file: ../sandbox/compose.docker-data-volume.yaml
       service: sandbox
     entrypoint:
       - sh

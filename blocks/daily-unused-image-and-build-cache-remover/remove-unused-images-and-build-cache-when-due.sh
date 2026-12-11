@@ -2,9 +2,10 @@
 set -eu
 
 : "${JOB_DOCKER_DATA_VOLUME:?}" "${UNUSED_DAYS:?}" "${MAX_SIZE:?}" "${ROUND_DUE_IF_LAST_ROUND_BEFORE:?}"
+runner_docker_creations_record_file=${RUNNER_DOCKER_CONTAINER_CREATIONS_RECORD_FILE:?}
+job_docker_creations_record_name=${JOB_DOCKER_CONTAINER_CREATIONS_RECORD_IN_DATA_VOLUME:?}
 sandbox_block_folder=/blocks/sandbox
 helper_project_name=job-docker-image-and-build-cache-removal
-record_name=images-of-created-containers-for-image-removal
 last_uses_name=last-uses-of-images
 last_finished_round_file=/storage/last-finished-image-removal-round
 helper_exit_code_when_docker_data_is_in_use=75
@@ -24,18 +25,19 @@ stop_helper() {
   sh "$sandbox_block_folder/stop-sandbox.sh" "$helper_project_name" > /dev/null 2>&1 || true
 }
 
-remove_unused_images_and_build_cache_of_runners_docker() {
-  if ! remove-unused-images-and-build-cache "/storage/$record_name" "/storage/$last_uses_name" \
-    /images/saved-image-ids; then
-    log "could not remove the unused images and build cache of the runners' Docker"
+remove_unused_images_and_build_cache_of_runner_docker() {
+  if ! remove-unused-images-and-build-cache "$runner_docker_creations_record_file" "/storage/$last_uses_name" \
+    /images/saved-image-digests; then
+    log "could not remove the unused images and build cache of the runner Docker"
   fi
 }
 
 remove_unused_images_and_build_cache_in_helper() {
-  local container_id=$1 docker_data_folder
-  docker_data_folder=$(docker exec "$container_id" docker info --format '{{.DockerRootDir}}') &&
+  local container_id=$1 docker_data_volume_folder
+  docker_data_volume_folder=$(docker exec "$container_id" printenv DOCKER_DATA_VOLUME_FOLDER) &&
     docker exec --user rootless --env UNUSED_DAYS --env MAX_SIZE "$container_id" \
-      remove-unused-images-and-build-cache "$docker_data_folder/$record_name" "$docker_data_folder/$last_uses_name"
+      remove-unused-images-and-build-cache "$docker_data_volume_folder/$job_docker_creations_record_name" \
+      "$docker_data_volume_folder/$last_uses_name"
 }
 
 remove_unused_images_and_build_cache_of_job_docker() {
@@ -90,7 +92,7 @@ remove_unused_images_and_build_cache_when_due() {
   fi
   started_at=$(date +%s)
   remove_unused_images_and_build_cache_of_job_docker || job_docker_round_finished=no
-  remove_unused_images_and_build_cache_of_runners_docker
+  remove_unused_images_and_build_cache_of_runner_docker
   if [ "$job_docker_round_finished" = yes ]; then
     note_finished_round "$started_at"
   fi

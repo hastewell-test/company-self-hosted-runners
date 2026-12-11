@@ -2,25 +2,7 @@
 set -eu
 
 images_named_before_file=$1
-image_names_before_project_only_file=/tmp/image-names-before-project-only
-project_only_image_ids_file=/tmp/project-only-image-ids
-
-is_project_only_image() {
-  local name=$1 image_id
-  image_id=$(docker image inspect --format '{{.Id}}' "$name" 2> /dev/null) &&
-    grep -qxF "$image_id" "$project_only_image_ids_file"
-}
-
-image_ids_whose_names_project_only_images_borrow() {
-  local name image_id
-  if [ -f "$image_names_before_project_only_file" ] && [ -f "$project_only_image_ids_file" ]; then
-    while read -r name image_id; do
-      if is_project_only_image "$name"; then
-        echo "$image_id"
-      fi
-    done < "$image_names_before_project_only_file"
-  fi
-}
+script_folder=$(dirname "$0")
 
 image_ids_named_now() {
   docker image ls --no-trunc --filter dangling=false --format '{{.ID}}'
@@ -49,7 +31,7 @@ is_in() {
 }
 
 named_image_ids=$(image_ids_named_now)
-borrowed_image_ids=$(image_ids_whose_names_project_only_images_borrow)
+borrowed_image_ids=$(sh "$script_folder/project-only-images.sh" borrowed-image-ids)
 : > "$images_named_before_file.new"
 while read -r image_id_before; do
   if [ -z "$image_id_before" ] || is_in "$named_image_ids" "$image_id_before"; then

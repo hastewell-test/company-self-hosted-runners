@@ -1,0 +1,12 @@
+services:
+  listed-image-loader:
+    extends:
+      file: ../docker-image/compose.yaml
+      service: docker-image
+    user: root
+    entrypoint: ["sh", "/blocks/listed-image-loader/load-listed-images.sh"]
+    environment:
+      DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - ..:/blocks:ro
+      - /var/run/docker.sock:/var/run/docker.sock

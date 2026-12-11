@@ -13,11 +13,11 @@ type runnerSources struct {
 }
 
 type runnerSource struct {
-	kind                string
-	places              int
-	composeFile         string
-	storageParentFolder string
-	keepsStorage        bool
+	kind                      string
+	places                    int
+	composeFile               string
+	runnerFoldersParentFolder string
+	keepsRunnerFolder         bool
 }
 
 func readRunnerSources() (runnerSources, error) {
@@ -39,32 +39,32 @@ func (s runnerSources) of(r *runner) *runnerSource {
 	return s.ephemeral
 }
 
-func readRunnerSource(kind, settingsPrefix, countSetting string, keepsStorage bool) (*runnerSource, error) {
+func readRunnerSource(kind, settingsPrefix, countSetting string, keepsRunnerFolder bool) (*runnerSource, error) {
 	places, err := setting.WholeNumber(countSetting)
 	if err != nil {
 		return nil, err
 	}
-	locations, err := setting.Required(settingsPrefix+"COMPOSE_FILE", settingsPrefix+"STORAGE_PARENT_FOLDER")
+	locations, err := setting.Required(settingsPrefix+"COMPOSE_FILE", settingsPrefix+"FOLDERS_PARENT_FOLDER")
 	if err != nil {
 		return nil, err
 	}
 	return &runnerSource{
-		kind:                kind,
-		places:              places,
-		composeFile:         locations[settingsPrefix+"COMPOSE_FILE"],
-		storageParentFolder: locations[settingsPrefix+"STORAGE_PARENT_FOLDER"],
-		keepsStorage:        keepsStorage,
+		kind:                      kind,
+		places:                    places,
+		composeFile:               locations[settingsPrefix+"COMPOSE_FILE"],
+		runnerFoldersParentFolder: locations[settingsPrefix+"FOLDERS_PARENT_FOLDER"],
+		keepsRunnerFolder:         keepsRunnerFolder,
 	}, nil
 }
 
-func (s *runnerSource) storageFolder(storageName string) string {
-	return filepath.Join(s.storageParentFolder, storageName)
+func (s *runnerSource) runnerFolder(runnerFolderName string) string {
+	return filepath.Join(s.runnerFoldersParentFolder, runnerFolderName)
 }
 
-func (s *runnerSource) hasKeptStorage(storageName string) bool {
-	if !s.keepsStorage {
+func (s *runnerSource) hasKeptRunnerFolder(runnerFolderName string) bool {
+	if !s.keepsRunnerFolder {
 		return false
 	}
-	_, err := os.Stat(s.storageFolder(storageName))
+	_, err := os.Stat(s.runnerFolder(runnerFolderName))
 	return err == nil
 }

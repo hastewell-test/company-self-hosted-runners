@@ -1,31 +1,60 @@
 package main
 
 import (
-	"fmt"
-	"io"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"time"
 
+	"company-self-hosted-runners/blocks/go-library/durablefile"
 	"company-self-hosted-runners/blocks/go-library/imagecache"
-
-	"golang.org/x/sys/unix"
 )
 
 type imageCache struct {
 	*imagecache.Cache
+	settings           settings
+	offers             offers
+	offerBuiltFromList bool
 }
 
-func (c *imageCache) readBlob(digest string) ([]byte, error) {
-	if !imagecache.IsDigest(digest) {
-		return nil, fmt.Errorf("%q is not a digest", digest)
+func newImageCache(cache *imagecache.Cache, s settings) *imageCache {
+	c := &imageCache{Cache: cache, settings: s, offers: newOffers(s)}
+	c.offerBuiltFromList = c.offers.offersExactly(c.offeredImages())
+	return c
+}
+
+type limits struct {
+	maxUnused time.Duration
+	maxBytes  int64
+}
+
+func withChangedCache(ctx context.Context, s settings, change func(*imageCache) error) error {
+	cache, err := imagecache.OpenToChange(ctx, s.cacheFolder, log)
+	if err != nil {
+		return err
 	}
-	return readLimited(c.BlobFile(digest), largestManifest)
+	defer cache.Close()
+	return change(newImageCache(cache, s))
 }
 
-func (c *imageCache) hasDigest(digest string) bool {
-	return slices.ContainsFunc(c.Images, func(image imagecache.Image) bool { return image.Digest == digest })
+func withCacheToRead(ctx context.Context, s settings, read func(*imageCache)) error {
+	cache, err := imagecache.OpenToRead(ctx, s.cacheFolder, log)
+	if err != nil {
+		return err
+	}
+	defer cache.Close()
+	read(newImageCache(cache, s))
+	return nil
+}
+
+func incomingFolder(cacheFolder string) string {
+	return filepath.Join(cacheFolder, "incoming")
+}
+
+func (c *imageCache) indexOf(reference imagecache.Reference) int {
+	return slices.IndexFunc(c.Images, func(image imagecache.Image) bool { return image.Reference() == reference })
 }
 
 func (c *imageCache) named(name string) (imagecache.Image, bool) {
@@ -37,114 +66,228 @@ func (c *imageCache) named(name string) (imagecache.Image, bool) {
 	return imagecache.Image{}, false
 }
 
-func (c *imageCache) addBlobs(from dockerStorage, blobs []string) error {
-	for _, digest := range blobs {
-		destination := c.BlobFile(digest)
-		if _, err := os.Stat(destination); err == nil {
-			continue
-		}
-		if err := c.copyBlob(from, digest, destination+".new"); err != nil {
-			os.Remove(destination + ".new")
-			return err
-		}
-		if err := os.Rename(destination+".new", destination); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (c *imageCache) copyBlob(from dockerStorage, digest, destination string) error {
-	source, err := from.openBlob(digest)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	copied, err := os.OpenFile(destination, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	defer copied.Close()
-	if unix.IoctlFileClone(int(copied.Fd()), int(source.Fd())) != nil {
-		if _, err := io.Copy(copied, source); err != nil {
-			return fmt.Errorf("could not copy %s: %w", digest, err)
-		}
-	}
-	if !fileMatchesDigest(destination, digest) {
-		return fmt.Errorf("the copy of %s does not match its checksum", digest)
-	}
-	return nil
-}
-
-func (c *imageCache) removeOld(maxUnused time.Duration, maxBytes int64) {
-	now := time.Now()
-	kept := c.Images[:0]
+func (c *imageCache) withDigest(digest string) (imagecache.Image, bool) {
 	for _, image := range c.Images {
-		if now.Sub(image.LastUsed) > maxUnused {
-			log.Info(
-				"removed a cached image, because no job used it for longer than the setting UNUSED_DAYS allows",
-				"image", image.Name, "last_used", image.LastUsed,
-			)
-			continue
+		if image.Digest == digest {
+			return image, true
 		}
-		kept = append(kept, image)
 	}
-	c.Images = kept
+	return imagecache.Image{}, false
+}
 
-	slices.SortStableFunc(c.Images, func(a, b imagecache.Image) int { return b.LastUsed.Compare(a.LastUsed) })
-	for len(c.Images) > 0 && c.size() > maxBytes {
-		removed := c.Images[len(c.Images)-1]
-		c.Images = c.Images[:len(c.Images)-1]
-		log.Info(
-			"removed the least recently used cached image to keep the cache within the setting MAX_SIZE",
-			"image", removed.Name, "last_used", removed.LastUsed,
-		)
+func (c *imageCache) knownImages(runner imagecache.RunnerImages) imagecache.KnownImages {
+	return imagecache.KnownImages{
+		IsRunnerImage: runner.Contain,
+		CachedLayers: func(digest string) ([]string, bool) {
+			image, found := c.withDigest(digest)
+			return image.Layers, found
+		},
 	}
 }
 
-func (c *imageCache) keepWithinLimits(s settings) error {
-	c.removeOld(time.Duration(s.unusedDays)*24*time.Hour, s.maxBytes)
+func keptWithinLimits(
+	images []imagecache.Image, l limits, now time.Time, alwaysCounted map[string]int64,
+) (kept, dropped []imagecache.Image) {
+	for _, image := range images {
+		if now.Sub(image.LastUsed) > l.maxUnused {
+			dropped = append(dropped, image)
+		} else {
+			kept = append(kept, image)
+		}
+	}
+	slices.SortStableFunc(kept, func(a, b imagecache.Image) int { return b.LastUsed.Compare(a.LastUsed) })
+	for len(kept) > 0 && !fitsWithin(kept, alwaysCounted, l.maxBytes) {
+		dropped = append(dropped, kept[len(kept)-1])
+		kept = kept[:len(kept)-1]
+	}
+	return kept, dropped
+}
+
+func fitsWithin(images []imagecache.Image, alwaysCounted map[string]int64, maxBytes int64) bool {
+	counted := map[string]bool{}
+	var total int64
+	add := func(digest string, size int64) bool {
+		if counted[digest] {
+			return true
+		}
+		counted[digest] = true
+		if size < 0 || size > maxBytes-total {
+			return false
+		}
+		total += size
+		return true
+	}
+	for digest, size := range alwaysCounted {
+		if !add(digest, size) {
+			return false
+		}
+	}
+	for _, image := range images {
+		for _, blob := range image.Blobs {
+			if !add(blob.Digest, blob.Size) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (c *imageCache) keepWithinLimits() error {
+	c.dropBeyondLimits()
 	if err := c.WriteImageList(); err != nil {
 		return err
 	}
-	if err := c.removeUnreferencedBlobs(); err != nil {
-		log.Error("could not remove the files that no image uses any more", "error", err)
+	c.offerAndRemoveUnusedBlobs(false)
+	if c.offerBuiltFromList || !c.dropBeyondLimits() {
+		return nil
+	}
+	if err := c.WriteImageList(); err != nil {
+		return err
+	}
+	if err := c.removeUnusedBlobs(); err != nil {
+		log.Error("could not remove the files that no cached or offered image uses", "error", err)
 	}
 	return nil
 }
 
-func (c *imageCache) size() int64 {
-	var total int64
-	for digest := range c.usedBlobs() {
-		if info, err := os.Stat(c.BlobFile(digest)); err == nil {
-			total += info.Size()
+func (c *imageCache) dropBeyondLimits() (droppedAny bool) {
+	kept, dropped := keptWithinLimits(c.Images, c.settings.limits, time.Now(), c.blobsOfferedBeside())
+	for _, image := range dropped {
+		reason := "no job used it for longer than the setting UNUSED_DAYS allows"
+		if time.Since(image.LastUsed) <= c.settings.limits.maxUnused {
+			reason = "it was the least recently used one beyond the setting MAX_SIZE"
+		}
+		log.Info("removed a cached image", "image", image.Name, "last_used", image.LastUsed, "reason", reason)
+	}
+	c.Images = kept
+	return len(dropped) > 0
+}
+
+func (c *imageCache) blobsOfferedBeside() map[string]int64 {
+	current := c.offers.currentID()
+	return c.offers.blobsLinkedBy(func(offer string) bool { return offer != current || !c.offerBuiltFromList })
+}
+
+func (c *imageCache) offerAndRemoveUnusedBlobs(alwaysRebuildOffer bool) {
+	if alwaysRebuildOffer || !c.offers.offersExactly(c.offeredImages()) {
+		if err := c.offers.rebuild(c); err != nil {
+			log.Error("could not offer the cached images to the persisted runners", "error", err)
 		}
 	}
-	return total
+	c.offerBuiltFromList = c.offers.offersExactly(c.offeredImages())
+	if err := c.removeUnusedBlobs(); err != nil {
+		log.Error("could not remove the files that no cached or offered image uses", "error", err)
+	}
+}
+
+func (c *imageCache) offeredImages() []imagecache.Image {
+	var offered []imagecache.Image
+	for _, image := range c.Images {
+		if image.IsFor(imagecache.RunnerDocker) {
+			offered = append(offered, image)
+		}
+	}
+	slices.SortFunc(offered, func(a, b imagecache.Image) int {
+		return imagecache.CompareReferences(a.Reference(), b.Reference())
+	})
+	return offered
 }
 
 func (c *imageCache) usedBlobs() map[string]bool {
 	used := map[string]bool{}
 	for _, image := range c.Images {
-		for _, digest := range image.Blobs {
-			used[digest] = true
+		for _, blob := range image.Blobs {
+			used[blob.Digest] = true
 		}
+	}
+	for digest := range c.offers.blobsLinkedByEveryOffer() {
+		used[digest] = true
 	}
 	return used
 }
 
-func (c *imageCache) removeUnreferencedBlobs() error {
+func (c *imageCache) removeUnusedBlobs() error {
 	used := c.usedBlobs()
 	files, err := os.ReadDir(c.BlobsFolder())
 	if err != nil {
 		return err
 	}
+	var failures []error
 	for _, file := range files {
 		if !used["sha256:"+file.Name()] {
-			if err := os.Remove(filepath.Join(c.BlobsFolder(), file.Name())); err != nil {
-				return err
-			}
+			failures = append(failures, os.RemoveAll(filepath.Join(c.BlobsFolder(), file.Name())))
 		}
 	}
+	return errors.Join(failures...)
+}
+
+func (c *imageCache) moveInDownloaded(image imagecache.Image) error {
+	incoming := incomingFolder(c.Folder)
+	for _, blob := range image.Blobs {
+		destination := c.BlobFile(blob.Digest)
+		if _, err := os.Stat(destination); err == nil {
+			continue
+		}
+		if err := os.Rename(filepath.Join(incoming, filepath.Base(destination)), destination); err != nil {
+			return errors.New("a part of the image is neither downloaded nor held by the cache any more")
+		}
+	}
+	return durablefile.SyncFolder(c.BlobsFolder())
+}
+
+func (c *imageCache) decide(image imagecache.Image, now time.Time) error {
+	l := c.settings.limits
+	for _, blob := range image.Blobs {
+		if blob.Size < 0 || blob.Size > l.maxBytes {
+			return errors.New("the image declares a part larger than the setting MAX_SIZE allows")
+		}
+		if info, err := os.Stat(c.BlobFile(blob.Digest)); err == nil && info.Size() != blob.Size {
+			return errors.New("the image declares another size for a part the cache holds")
+		}
+	}
+	if cached, found := c.named(image.Name); found && cached.Digest != image.Digest &&
+		!cached.PulledAt.Before(image.PulledAt) {
+		return errors.New("the cache holds a newer pull of its name")
+	}
+	if now.Sub(image.LastUsed) > l.maxUnused {
+		return errors.New("no job used it for longer than the setting UNUSED_DAYS allows")
+	}
+	candidates := slices.DeleteFunc(slices.Clone(c.Images), func(cached imagecache.Image) bool {
+		return cached.Name == image.Name
+	})
+	kept, _ := keptWithinLimits(append(candidates, image), l, now, c.blobsOfferedBeside())
+	if slices.ContainsFunc(kept, func(kept imagecache.Image) bool { return kept.Reference() == image.Reference() }) {
+		return nil
+	}
+	if !fitsWithin([]imagecache.Image{image}, nil, l.maxBytes) {
+		return errors.New("the image is larger than the setting MAX_SIZE allows")
+	}
+	return errors.New("it would be the least recently used image beyond the setting MAX_SIZE")
+}
+
+func (c *imageCache) addImage(image imagecache.Image) {
+	for _, cached := range c.Images {
+		if cached.Name == image.Name {
+			image.Dockers = union(image.Dockers, cached.Dockers)
+		}
+	}
+	c.Images = slices.DeleteFunc(c.Images, func(cached imagecache.Image) bool { return cached.Name == image.Name })
+	c.Images = append(c.Images, image)
+	log.Info("cached a pulled image", "image", image.Name, "digest", image.Digest, "dockers", image.Dockers)
+}
+
+func (c *imageCache) recoverAfterStop() error {
+	if err := emptyFolder(incomingFolder(c.Folder)); err != nil {
+		return err
+	}
+	newRecordQueue(c.Folder).removeLeftovers()
+	if err := readWantedImages(c.Folder).dropImageLeftInProgress(c.Folder); err != nil {
+		return err
+	}
+	c.offers.removeAllButCurrent()
+	if err := c.WriteImageList(); err != nil {
+		return err
+	}
+	c.offerAndRemoveUnusedBlobs(false)
 	return nil
 }

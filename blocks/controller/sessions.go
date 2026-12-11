@@ -42,11 +42,11 @@ func (c *controller) wantsSession(t *target) bool {
 
 func (c *controller) someSourceCanStartRunners(t *target) bool {
 	for _, source := range t.sources {
-		if source.keepsStorage && source.places > 0 {
+		if source.keepsRunnerFolder && source.places > 0 {
 			return true
 		}
 	}
-	return c.storageTemplate.outcomeKnown
+	return c.runnerFolderTemplate.outcomeKnown
 }
 
 func (c *controller) startSession(ctx context.Context, t *target) {

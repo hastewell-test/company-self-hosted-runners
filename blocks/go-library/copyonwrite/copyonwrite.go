@@ -48,6 +48,19 @@ func CopiesShareData(folder string) bool {
 	return unix.IoctlFileClone(int(destination.Fd()), int(source.Fd())) == nil
 }
 
+func CopiesShareDataTestedIn(folder, writableFolder string) bool {
+	if OnBtrfs(folder) {
+		return true
+	}
+	return onSameFileSystem(folder, writableFolder) && CopiesShareData(writableFolder)
+}
+
+func onSameFileSystem(folder, otherFolder string) bool {
+	var folderInfo, otherFolderInfo syscall.Stat_t
+	return syscall.Stat(folder, &folderInfo) == nil && syscall.Stat(otherFolder, &otherFolderInfo) == nil &&
+		folderInfo.Dev == otherFolderInfo.Dev
+}
+
 func Copy(ctx context.Context, from, to string) error {
 	if IsSubvolume(from) {
 		return command.RunQuietly(ctx, "btrfs", "subvolume", "snapshot", from, to)

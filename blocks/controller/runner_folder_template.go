@@ -10,7 +10,7 @@ import (
 	"company-self-hosted-runners/blocks/go-library/setting"
 )
 
-type storageTemplate struct {
+type runnerFolderTemplate struct {
 	folder       string
 	outcomeKnown bool
 }
@@ -20,11 +20,11 @@ type templateMaker struct {
 	service string
 }
 
-func readStorageTemplateSettings() (storageTemplate, *templateMaker, error) {
-	template := storageTemplate{folder: setting.Text("RUNNER_STORAGE_TEMPLATE")}
+func readRunnerFolderTemplateSettings() (runnerFolderTemplate, *templateMaker, error) {
+	template := runnerFolderTemplate{folder: setting.Text("RUNNER_FOLDER_TEMPLATE")}
 	maker := templateMaker{
-		project: setting.Text("RUNNER_STORAGE_TEMPLATE_MAKER_PROJECT"),
-		service: setting.Text("RUNNER_STORAGE_TEMPLATE_MAKER_SERVICE"),
+		project: setting.Text("RUNNER_FOLDER_TEMPLATE_MAKER_PROJECT"),
+		service: setting.Text("RUNNER_FOLDER_TEMPLATE_MAKER_SERVICE"),
 	}
 	switch {
 	case maker.project == "" && maker.service == "":
@@ -32,28 +32,28 @@ func readStorageTemplateSettings() (storageTemplate, *templateMaker, error) {
 		return template, nil, nil
 	case maker.project == "" || maker.service == "" || template.folder == "":
 		return template, nil, errors.New(
-			"the settings RUNNER_STORAGE_TEMPLATE_MAKER_PROJECT and RUNNER_STORAGE_TEMPLATE_MAKER_SERVICE " +
-				"go together, and only with RUNNER_STORAGE_TEMPLATE",
+			"the settings RUNNER_FOLDER_TEMPLATE_MAKER_PROJECT and RUNNER_FOLDER_TEMPLATE_MAKER_SERVICE " +
+				"go together, and only with RUNNER_FOLDER_TEMPLATE",
 		)
 	default:
 		return template, &maker, nil
 	}
 }
 
-func waitForStorageTemplate(ctx context.Context, maker templateMaker) {
+func waitForRunnerFolderTemplate(ctx context.Context, maker templateMaker) {
 	log.Info(
-		"makes new runner storages once the storage template of this start is made",
+		"makes new runner folders once the runner folder template of this start is made",
 		"project", maker.project, "service", maker.service,
 	)
 	err := maker.waitForItsEnd(ctx)
 	switch {
 	case ctx.Err() != nil:
 	case err == nil:
-		log.Info("the storage template of this start is made, so new runner storages are made from it")
+		log.Info("the runner folder template of this start is made, so new runner folders are made from it")
 	default:
 		log.Error(
-			"the storage template of this start was not made, so new runner storages are made from the storage "+
-				"template as it is, or empty if there is none",
+			"the runner folder template of this start was not made, so new runner folders are made from the "+
+				"runner folder template as it is, or empty if there is none",
 			"error", err,
 		)
 	}
@@ -72,17 +72,17 @@ func (m templateMaker) waitForItsEnd(ctx context.Context) error {
 	return fmt.Errorf("could not learn how %s ended: %w: %s", m.service, err, strings.TrimSpace(string(output)))
 }
 
-func (c *controller) learnStorageTemplateOutcome(ctx context.Context, maker templateMaker) {
+func (c *controller) learnRunnerFolderTemplateOutcome(ctx context.Context, maker templateMaker) {
 	c.inWorker(func() event {
-		waitForStorageTemplate(ctx, maker)
-		return storageTemplateOutcomeKnown{cancelled: ctx.Err() != nil}
+		waitForRunnerFolderTemplate(ctx, maker)
+		return runnerFolderTemplateOutcomeKnown{cancelled: ctx.Err() != nil}
 	})
 }
 
-type storageTemplateOutcomeKnown struct {
+type runnerFolderTemplateOutcomeKnown struct {
 	cancelled bool
 }
 
-func (e storageTemplateOutcomeKnown) apply(c *controller) {
-	c.storageTemplate.outcomeKnown = !e.cancelled
+func (e runnerFolderTemplateOutcomeKnown) apply(c *controller) {
+	c.runnerFolderTemplate.outcomeKnown = !e.cancelled
 }

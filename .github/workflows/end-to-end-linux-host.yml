@@ -193,8 +193,27 @@ jobs:
             grep '^MAX_WAITING_ENDED_RUNNERS=' || true
           echo "runners started anew: $(cat /storage/runners-controller/runners-started-anew.json 2>&1)"
           for slot in /storage/sandboxes/persisted-runners/*/; do
-            echo "slot $slot last finished image removal round: $(cat "$slot/last-finished-image-removal-round" 2>&1)"
+            echo "slot $slot last finished image removal round: $(cat "$slot/storage/last-finished-image-removal-round" 2>&1)"
+            echo "slot $slot images given by the image cache:"
+            ls -ln "$slot/images-given-by-the-image-cache" 2>&1
+            for file in "$slot"/images-given-by-the-image-cache/*; do
+              [ -f "$file" ] && { echo "  $file:"; head -c 4000 "$file"; echo; }
+            done
           done
+          echo "image cache folder: $(ls -A /storage/job-image-cache 2>&1 | tr '\n' ' ')"
+          for file in cached-images.json wanted-images.json wanted-image-in-progress.json; do
+            echo "image cache $file:"; head -c 12000 "/storage/job-image-cache/$file" 2>&1; echo
+          done
+          echo "image cache blobs: $(du -sh /storage/job-image-cache/blobs 2>&1)"
+          echo "image cache records waiting: $(ls -A /storage/job-image-cache/records-waiting 2>&1 | tr '\n' ' ')"
+          echo "image cache incoming: $(ls -A /storage/job-image-cache/incoming 2>&1 | tr '\n' ' ')"
+          echo "offers to persisted runners:"
+          find /storage/job-image-cache/offers-to-persisted-runners -maxdepth 3 2>&1 | head -n 60
+          echo "runner template contents: $(head -c 8000 /storage/runner-template-state/template-contents.json 2>&1)"
+          echo "runner template folder: $(ls -lnA /storage/sandboxes/runner-template 2>&1 | tr '\n' ' ')"
+          echo "ended runner folders: $(ls -A /storage/sandboxes/ended-runners 2>&1 | tr '\n' ' ')"
+          echo "ephemeral runner folders: $(ls -A /storage/sandboxes/ephemeral-runners 2>&1 | tr '\n' ' ')"
+          echo "storage file system: $(stat -f -c %T /storage 2>&1)"
           for name in $(su rootless -c "docker ps --filter label=com.docker.compose.service=sandbox --format {{.Names}}"); do
             echo "images in the Docker of $name:"
             su rootless -c "docker exec $name su rootless -c 'docker image ls'" || true

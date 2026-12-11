@@ -7,13 +7,25 @@ services:
       service: runner
     command: ["prepare-just-in-time"]
 
+  runner-docker-image-loader:
+    extends:
+      file: ../../../../../blocks/listed-image-loader/compose.yaml
+      service: listed-image-loader
+    command: ["/images/for-runner-docker", "/images-loaded/runner-docker"]
+    volumes:
+      - /images:/images:ro
+      - /storage/${IMAGES_LOADED_FOLDER_IN_STORAGE:?}:/images-loaded
+
   runner-docker-image-remover:
     extends:
       file: ../../../../../blocks/listed-image-remover/compose.yaml
       service: listed-image-remover
-    command: ["/images/images-to-remove"]
+    command: ["/images/for-runner-docker/images-to-remove"]
     volumes:
       - /images:/images:ro
+    depends_on:
+      runner-docker-image-loader:
+        condition: service_completed_successfully
 
   job-docker-image-loader:
     extends:
@@ -21,10 +33,11 @@ services:
       service: job-docker-image-loader
     environment:
       IMAGES_FOLDER: /images/for-job-docker
+      IMAGES_LOADED_LIST_FILE: /images-loaded/job-docker
     volumes:
       - /images:/images:ro
-      - job-docker-data:/home/rootless/.local/share/docker
+      - /storage/${IMAGES_LOADED_FOLDER_IN_STORAGE:?}:/images-loaded
 
 volumes:
-  job-docker-data:
+  docker-data:
     name: ${JOB_DOCKER_DATA_VOLUME:?}

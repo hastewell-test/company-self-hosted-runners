@@ -1,0 +1,9 @@
+services:
+  sandbox:
+    environment:
+      DOCKER_DATA_OUTLIVES_SANDBOX: "yes"
+
+volumes:
+  docker-data:
+    name: ${DOCKER_DATA_VOLUME:?}
+    external: true

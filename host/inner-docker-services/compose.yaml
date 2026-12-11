@@ -1,8 +1,17 @@
 name: pool
 
-x-job-image-cache-limits: &job-image-cache-limits
+x-persisted-runner-folders-parent-folder: &persisted-runner-folders-parent-folder /storage/sandboxes/persisted-runners
+
+x-persisted-runner-folders-read-only: &persisted-runner-folders-read-only
+  type: bind
+  source: *persisted-runner-folders-parent-folder
+  target: *persisted-runner-folders-parent-folder
+  read_only: true
+
+x-job-image-cache-settings: &job-image-cache-settings
   UNUSED_DAYS: ${JOB_IMAGE_CACHE_UNUSED_DAYS:-7}
   MAX_SIZE: ${JOB_IMAGE_CACHE_MAX_SIZE:-20G}
+  SLOT_FOLDERS_PARENT_FOLDER: *persisted-runner-folders-parent-folder
 
 services:
   runner-image-fetcher:
@@ -18,13 +27,11 @@ services:
   job-image-cache-update:
     extends:
       file: job-image-cache/compose.yaml
-      service: update
-    environment:
-      SLOT_STORAGES_FOLDER_TO_TAKE_FROM: /storage/sandboxes/persisted-runners
-      SLOT_STORAGES_FOLDER_TO_GIVE_TO: /storage/sandboxes/persisted-runners
-      <<: *job-image-cache-limits
+      service: job-image-cache
+    command: ["update"]
+    environment: *job-image-cache-settings
     volumes:
-      - /storage/sandboxes/persisted-runners:/storage/sandboxes/persisted-runners
+      - *persisted-runner-folders-read-only
     depends_on:
       runner-image-fetcher:
         condition: service_completed_successfully
@@ -43,11 +50,13 @@ services:
     extends:
       file: ../../blocks/deduplicator/compose.yaml
       service: deduplicator
+    command:
+      - /storage/sandboxes/runner-image-fetcher
+      - /storage/saved-runner-images
+      - *persisted-runner-folders-parent-folder
+      - /storage/sandboxes/runner-template
+      - /storage/job-image-cache
     environment:
-      FOLDERS: >-
-        /storage/sandboxes/runner-image-fetcher /storage/saved-runner-images
-        /storage/sandboxes/persisted-runners /storage/sandboxes/runner-template
-        /storage/job-image-cache
       HASH_FILE: /storage/deduplicator/hashes.db
     volumes:
       - /storage/sandboxes:/storage/sandboxes
@@ -62,12 +71,14 @@ services:
   job-image-cache-take-from-ended-runners:
     extends:
       file: job-image-cache/compose.yaml
-      service: take-from-ended-runners
+      service: job-image-cache
+    command: ["take-from-ended-runners"]
     environment:
-      ENDED_RUNNER_STORAGE_FOLDER: /storage/sandboxes/ended-runners
+      <<: *job-image-cache-settings
+      ENDED_RUNNER_FOLDERS_PARENT_FOLDER: /storage/sandboxes/ended-runners
       MAX_WAITING_ENDED_RUNNERS: ${JOB_IMAGE_CACHE_MAX_WAITING_ENDED_RUNNERS:?}
-      <<: *job-image-cache-limits
     volumes:
+      - *persisted-runner-folders-read-only
       - /storage/sandboxes/ended-runners:/storage/sandboxes/ended-runners
     restart: on-failure
     depends_on:
@@ -91,11 +102,18 @@ services:
       service: controller
     environment:
       PERSISTED_RUNNERS_COUNT: ${PERSISTED_RUNNERS_COUNT:-0}
-      PERSISTED_RUNNER_STORAGE_PARENT_FOLDER: /storage/sandboxes/persisted-runners
+      PERSISTED_RUNNER_FOLDERS_PARENT_FOLDER: *persisted-runner-folders-parent-folder
       PERSISTED_RUNNERS_IMAGES_UNUSED_DAYS: ${PERSISTED_RUNNERS_IMAGES_UNUSED_DAYS:-7}
       PERSISTED_RUNNERS_IMAGES_MAX_SIZE: ${PERSISTED_RUNNERS_IMAGES_MAX_SIZE:-20G}
+      RUNNERS_RECORDS_KEEPING_DAYS: ${RUNNERS_RECORDS_KEEPING_DAYS:-7}
+      RUNNER_DOCKER_CONTAINER_CREATIONS_RECORD: ${RUNNER_DOCKER_CONTAINER_CREATIONS_RECORD:?}
+      RUNNER_DOCKER_PULLED_IMAGES_RECORD: ${RUNNER_DOCKER_PULLED_IMAGES_RECORD:?}
+      RUNNER_DOCKER_MADE_IMAGES_RECORD: ${RUNNER_DOCKER_MADE_IMAGES_RECORD:?}
+      JOB_DOCKER_CONTAINER_CREATIONS_RECORD: ${JOB_DOCKER_CONTAINER_CREATIONS_RECORD:?}
+      JOB_DOCKER_PULLED_IMAGES_RECORD: ${JOB_DOCKER_PULLED_IMAGES_RECORD:?}
+      JOB_DOCKER_MADE_IMAGES_RECORD: ${JOB_DOCKER_MADE_IMAGES_RECORD:?}
       EPHEMERAL_RUNNERS_MAX_COUNT: ${EPHEMERAL_RUNNERS_MAX_COUNT:-0}
-      EPHEMERAL_RUNNER_STORAGE_PARENT_FOLDER: /storage/sandboxes/ephemeral-runners
+      EPHEMERAL_RUNNER_FOLDERS_PARENT_FOLDER: /storage/sandboxes/ephemeral-runners
       PERSISTED_SCALE_SET_NAME: ${PERSISTED_RUNNERS_SCALE_SET_NAME:-}
       PERSISTED_SCALE_SET_URL: ${PERSISTED_RUNNERS_URL:-${RUNNERS_URL:-}}
       PERSISTED_SCALE_SET_RUNNER_GROUP: ${PERSISTED_RUNNERS_GROUP:-${RUNNERS_GROUP:-}}
@@ -111,10 +129,10 @@ services:
       ANY_KIND_SCALE_SET_LABELS: ${ANY_KIND_RUNNERS_LABELS:-}
       APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
       APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
-      RUNNER_STORAGE_TEMPLATE: /storage/sandboxes/runner-template
-      RUNNER_STORAGE_TEMPLATE_MAKER_PROJECT: ${COMPOSE_PROJECT_NAME}
-      RUNNER_STORAGE_TEMPLATE_MAKER_SERVICE: runner-template-refresh
-      ENDED_RUNNER_STORAGE_FOLDER: /storage/sandboxes/ended-runners
+      RUNNER_FOLDER_TEMPLATE: /storage/sandboxes/runner-template
+      RUNNER_FOLDER_TEMPLATE_MAKER_PROJECT: ${COMPOSE_PROJECT_NAME}
+      RUNNER_FOLDER_TEMPLATE_MAKER_SERVICE: runner-template-refresh
+      ENDED_RUNNER_FOLDERS_PARENT_FOLDER: /storage/sandboxes/ended-runners
       STATE_FOLDER: /storage/runners-controller
     volumes:
       - /storage/sandboxes:/storage/sandboxes

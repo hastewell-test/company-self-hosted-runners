@@ -1,8 +1,11 @@
 package imagecache
 
 import (
+	_ "crypto/sha256"
+	"fmt"
 	"regexp"
-	"strings"
+
+	"github.com/distribution/reference"
 )
 
 var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -11,14 +14,26 @@ func IsDigest(text string) bool {
 	return digestPattern.MatchString(text)
 }
 
-func SplitImageName(name string) (registry, repository, tag string, ok bool) {
-	registry, path, found := strings.Cut(name, "/")
-	if !found || !strings.ContainsAny(registry, ".:") && registry != "localhost" {
-		return "", "", "", false
+func ParseImageName(text string) (reference.Named, error) {
+	named, err := reference.ParseNormalizedNamed(text)
+	if err != nil {
+		return nil, err
 	}
-	path, _, _ = strings.Cut(path, "@")
-	if colon := strings.LastIndex(path, ":"); colon > strings.LastIndex(path, "/") {
-		path, tag = path[:colon], path[colon+1:]
+	_, isTagged := named.(reference.Tagged)
+	_, isDigested := named.(reference.Digested)
+	if !isTagged && !isDigested {
+		return nil, fmt.Errorf("the image name %q has neither a tag nor a digest", text)
 	}
-	return registry, path, tag, path != ""
+	return reference.ParseDockerRef(text)
+}
+
+func TagOf(name string) string {
+	named, err := reference.ParseNormalizedNamed(name)
+	if err != nil {
+		return ""
+	}
+	if tagged, ok := named.(reference.Tagged); ok {
+		return tagged.Tag()
+	}
+	return ""
 }

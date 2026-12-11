@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/distribution/reference"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
 type RunnerImages struct {
@@ -14,13 +17,8 @@ type RunnerImages struct {
 
 func ReadRunnerImages(folder string) (RunnerImages, error) {
 	images := RunnerImages{Digests: map[string]bool{}, Names: map[string]bool{}}
-	var index struct {
-		Manifests []struct {
-			Digest      string            `json:"digest"`
-			Annotations map[string]string `json:"annotations"`
-		} `json:"manifests"`
-	}
-	data, err := os.ReadFile(filepath.Join(folder, "index.json"))
+	var index ocispec.Index
+	data, err := os.ReadFile(filepath.Join(folder, ocispec.ImageIndexFile))
 	if err != nil {
 		return images, fmt.Errorf("could not read the saved runner images: %w", err)
 	}
@@ -28,10 +26,14 @@ func ReadRunnerImages(folder string) (RunnerImages, error) {
 		return images, fmt.Errorf("could not read the saved runner images: %w", err)
 	}
 	for _, manifest := range index.Manifests {
-		images.Digests[manifest.Digest] = true
-		if name := manifest.Annotations["io.containerd.image.name"]; name != "" {
+		images.Digests[manifest.Digest.String()] = true
+		if name := manifest.Annotations[imageNameAnnotation]; name != "" {
 			images.Names[name] = true
 		}
 	}
 	return images, nil
+}
+
+func (r RunnerImages) Contain(name reference.Named, digest string) bool {
+	return r.Digests[digest] || (name != nil && r.Names[name.String()])
 }

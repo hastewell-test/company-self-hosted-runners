@@ -1,10 +1,22 @@
 #!/bin/sh
 set -eu
 
-: "${FOLDERS:?}" "${HASH_FILE:?}"
+hash_file=${HASH_FILE:?}
 
-mkdir --parents "$(dirname "$HASH_FILE")"
-if ! duperemove -d -A -r -q --hashfile="$HASH_FILE" $FOLDERS; then
-  rm --force "$HASH_FILE"
-  duperemove -d -A -r -q --hashfile="$HASH_FILE" $FOLDERS
+log() {
+  echo "deduplicate-folders: $1" >&2
+}
+
+deduplicate() {
+  duperemove -d -A -r -q --hashfile="$hash_file" "$@"
+}
+
+if [ "$#" -eq 0 ]; then
+  log "no folder to deduplicate was given."
+  exit 1
+fi
+mkdir --parents "$(dirname "$hash_file")"
+if ! deduplicate "$@"; then
+  rm --force "$hash_file"
+  deduplicate "$@"
 fi

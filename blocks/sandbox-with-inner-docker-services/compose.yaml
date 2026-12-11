@@ -13,17 +13,18 @@ services:
     stop_grace_period: -1s
     environment:
       SUBUID_AND_SUBGID_COUNT: "200000"
+      DOCKER_DATA_FOLDER: /storage/docker
       INNER_DOCKER_SERVICES_MODE: keep-running
       IMAGE_PULL_POLICY: missing
-      IMAGES_TO_LOAD_ONCE_FOLDER: ""
+      OFFERS_OF_THE_IMAGE_CACHE_FOLDER: ""
+      NAME_IN_OFFERS_OF_THE_IMAGE_CACHE: ""
+      IMAGES_GIVEN_BY_THE_IMAGE_CACHE_LIST_FILE: ""
+      OFFER_LOADED_FROM_THE_IMAGE_CACHE_FILE: ""
       PROJECT_ONLY_IMAGES_FOLDER: ""
       USES_COPY_ON_WRITE_STORAGE: "no"
-      CONTAINER_CREATION_RECORD_FILES: ""
-      IMAGE_PULL_RECORD_FILE: ""
       COMMAND_BEFORE_INNER_DOCKER_SERVICES: ""
     volumes:
       - ..:/blocks:ro
-      - ./daemon.json:/home/rootless/.config/docker/daemon.json:ro
     tmpfs:
       - /var/lib/docker
       - /home/rootless/.local/share/docker

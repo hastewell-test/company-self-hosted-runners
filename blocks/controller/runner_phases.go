@@ -132,23 +132,27 @@ func (c *controller) startOrGiveUpRegisteredRunners(ctx context.Context) {
 func (c *controller) startRunnerProject(ctx context.Context, r *runner) {
 	r.phase = starting
 	source := c.sources.of(r)
-	registered, jitConfig, template, startedAnewAt := r.registration, r.jitConfig, c.storageTemplate.folder, c.startedAnewAt
+	registered, jitConfig := r.registration, r.jitConfig
+	template, startedAnewAt := c.runnerFolderTemplate.folder, c.startedAnewAt
 	r.jitConfig = ""
 	finishing := context.WithoutCancel(ctx)
 	c.inWorker(func() event {
-		storage := source.storageFolder(registered.storageName())
-		if !source.hasKeptStorage(registered.storageName()) {
-			if err := makeRunnerStorage(finishing, storage, template, registered.Project); err != nil {
+		runnerFolder := source.runnerFolder(registered.runnerFolderName())
+		if !source.hasKeptRunnerFolder(registered.runnerFolderName()) {
+			if err := makeRunnerFolder(finishing, runnerFolder, template, registered.Project); err != nil {
 				return runnerStarted{name: registered.Name, err: err}
 			}
 		}
-		err := startProject(
-			finishing, registered.Project, source.composeFile,
-			"RUNNER_REGISTRATION="+registered.Name,
-			"JITCONFIG="+jitConfig,
-			"STORAGE_FOLDER="+storage,
-			"RUNNERS_STARTED_ANEW_AT="+strconv.FormatInt(startedAnewAt.Unix(), 10),
-		)
+		variables := []string{
+			"RUNNER_REGISTRATION=" + registered.Name,
+			"JITCONFIG=" + jitConfig,
+			"RUNNER_FOLDER=" + runnerFolder,
+			"RUNNERS_STARTED_ANEW_AT=" + strconv.FormatInt(startedAnewAt.Unix(), 10),
+		}
+		if registered.isOnSlot() {
+			variables = append(variables, "SLOT_NAME="+registered.runnerFolderName())
+		}
+		err := startProject(finishing, registered.Project, source.composeFile, variables...)
 		return runnerStarted{name: registered.Name, err: err}
 	})
 }
@@ -182,13 +186,14 @@ func (c *controller) endRunners(ctx context.Context) {
 			continue
 		}
 		r.ending.begin()
-		source, registered, endedStorageFolder := c.sources.of(r), r.registration, c.endedStorageFolder
+		source, registered := c.sources.of(r), r.registration
+		endedRunnerFoldersParentFolder := c.endedRunnerFoldersParentFolder
 		c.inWorker(func() event {
 			if err := removeProject(ctx, registered.Project); err != nil {
 				return runnerEnded{name: registered.Name, err: err}
 			}
-			if !source.keepsStorage {
-				handStorageToImageCache(ctx, source, registered.storageName(), endedStorageFolder)
+			if !source.keepsRunnerFolder {
+				handRunnerFolderToImageCache(ctx, source, registered.runnerFolderName(), endedRunnerFoldersParentFolder)
 			}
 			return runnerEnded{name: registered.Name}
 		})
