@@ -157,7 +157,7 @@ jobs:
                 docker compose exec --no-TTY host sh <<'DAMAGE'
           cd /storage/runners-controller || exit 1
           for file in scale-sets/* registrations/*; do echo "before: $file: $(cat "$file")"; done
-          scale_set=$(ls scale-sets/*.json | grep persisted | head -n 1)
+          scale_set=$(grep -l '"Name": "[^"]*-persisted"' scale-sets/*.json | head -n 1)
           registration=$(ls registrations/*.json | grep persisted | head -n 1)
           printf 'not a record' > "$scale_set"
           printf '{"cut":' > "$registration"
@@ -175,10 +175,12 @@ jobs:
                 in_host_docker 'for network in $(cat /tmp/e2e-controller-networks); do docker network connect "$network" pool-runners-controller-1; done'
                 ;;
               freeze-pool-docker)
-                docker compose exec --no-TTY host sh <<'FREEZE' || return 1
-          ps -o pid,ppid,user,args | grep -E 'dockerd|rootlesskit|control[l]er'
+                controller=$(in_host_docker "docker inspect --format '{{.State.Pid}}' pool-runners-controller-1")
+                docker compose exec --no-TTY --env CONTROLLER="$controller" host sh <<'FREEZE' || return 1
+          ps -o pid,ppid,user,args | grep -E 'dockerd|rootlesskit|control[l]er' | grep -v 100999
           dockerd=$(pgrep -o -x dockerd)
-          controller=$(pgrep -x controller)
+          controller=$CONTROLLER
+          echo "controller process: $(cat /proc/$controller/comm 2>&1) $(tr '\0' ' ' < /proc/$controller/cmdline 2>&1)"
           echo "host dockerd $dockerd, controller $controller"
           if [ -z "$dockerd" ] || [ "$(echo "$controller" | wc -w)" != 1 ]; then echo "not found"; exit 1; fi
           echo "freezing dockerd at $(date -u +%H:%M:%S)"; kill -STOP "$dockerd"
