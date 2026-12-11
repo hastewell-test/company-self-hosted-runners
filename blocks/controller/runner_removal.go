@@ -160,7 +160,7 @@ func removeRegistration(ctx context.Context, client *scaleset.Client, scaleSetID
 		runnerID = found.ID
 	}
 	err := client.RemoveRunner(ctx, int64(runnerID))
-	if errors.Is(err, scaleset.RunnerNotFoundError) || errors.Is(err, scaleset.NotFoundError) {
+	if runnerIsGoneFromGitHub(err, runnerID) {
 		return nil
 	}
 	return err

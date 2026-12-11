@@ -25,6 +25,20 @@ fail_unless_settings_are_valid() {
       exit 1
       ;;
   esac
+  case $IMAGE_PULL_POLICY in
+    always | missing | never) ;;
+    *)
+      log "the setting IMAGE_PULL_POLICY is none of always, missing and never: $IMAGE_PULL_POLICY"
+      exit 1
+      ;;
+  esac
+  case $USES_COPY_ON_WRITE_STORAGE in
+    yes | no) ;;
+    *)
+      log "the setting USES_COPY_ON_WRITE_STORAGE is neither yes nor no: $USES_COPY_ON_WRITE_STORAGE"
+      exit 1
+      ;;
+  esac
   if [ -n "$offers_of_the_image_cache_folder" ] && {
     [ -z "${NAME_IN_OFFERS_OF_THE_IMAGE_CACHE:-}" ] || [ -z "${IMAGES_GIVEN_BY_THE_IMAGE_CACHE_LIST_FILE:-}" ] ||
       [ -z "${OFFER_LOADED_FROM_THE_IMAGE_CACHE_FILE:-}" ] || [ -z "${PULLED_IMAGES_RECORD_FILE:-}" ] ||
@@ -160,6 +174,11 @@ run_created_project_to_the_end() {
   fi
 }
 
+remove_project_with_its_anonymous_volumes() {
+  su rootless -c "$compose_command rm --force --stop --volumes"
+  su rootless -c "$compose_command down"
+}
+
 run_project_to_the_end() {
   if create_project; then
     remove_replaced_images
@@ -167,7 +186,7 @@ run_project_to_the_end() {
   else
     exit_code=$?
   fi
-  su rootless -c "$compose_command down"
+  remove_project_with_its_anonymous_volumes
   remove_replaced_images
 }
 

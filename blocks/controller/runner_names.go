@@ -36,12 +36,22 @@ func slotOfProject(project string) (number int, isSlot bool) {
 	return number, err == nil && slotProjectName(number) == project
 }
 
+const ephemeralProjectNamePrefix = "ephemeral-runner-"
+
 func ephemeralProjectName() string {
-	return "ephemeral-runner-" + randomPart()
+	return ephemeralProjectNamePrefix + randomPart()
 }
 
+func isEphemeralProjectName(project string) bool {
+	random, hasPrefix := strings.CutPrefix(project, ephemeralProjectNamePrefix)
+	_, err := hex.DecodeString(random)
+	return hasPrefix && len(random) == 2*randomPartBytes && err == nil
+}
+
+const randomPartBytes = 4
+
 func randomPart() string {
-	random := make([]byte, 4)
+	random := make([]byte, randomPartBytes)
 	rand.Read(random)
 	return hex.EncodeToString(random)
 }

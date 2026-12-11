@@ -42,6 +42,48 @@ func observeRunnerProjects(ctx context.Context) (observedProjects, error) {
 	return observed, nil
 }
 
+const listingRunnerProjectsProblem = "listing the runner projects"
+
+func (c *controller) listRunnerProjects(ctx context.Context) {
+	c.health.note(listingRunnerProjectsProblem, c.listingProjects.failure)
+	if c.listingProjects.inFlight || !c.listingIsDue {
+		return
+	}
+	c.listingIsDue = false
+	c.listingProjects.begin()
+	clear(c.projectsChangedSinceListing)
+	c.inWorker(func() event {
+		observed, err := observeRunnerProjects(context.WithoutCancel(ctx))
+		return runnerProjectsListed{observed: observed, err: err}
+	})
+}
+
+type runnerProjectsListed struct {
+	observed observedProjects
+	err      error
+}
+
+func (e runnerProjectsListed) apply(c *controller) {
+	if e.err != nil {
+		if !c.listingProjects.waits() {
+			log.Error("could not list the runner projects, so the controller tries again later", "error", e.err)
+		}
+		c.listingProjects.failed(e.err)
+		return
+	}
+	c.listingProjects.succeeded()
+	if !c.start.isDone {
+		c.start.projectsAreKnown, c.start.projects = true, e.observed
+		return
+	}
+	c.followRunnerProjects(e.observed)
+	c.followStrayProjects(e.observed)
+}
+
+func (c *controller) noteProjectChanged(project string) {
+	c.projectsChangedSinceListing[project] = true
+}
+
 func (o observedProjects) anyAlive() bool {
 	for _, project := range o {
 		if project.alive {
@@ -85,24 +127,40 @@ func environmentWithoutPrivateKey() []string {
 type strayProjects map[string]*strayProject
 
 type strayProject struct {
-	removal step
-	alive   bool
+	removal  step
+	alive    bool
+	adoption strayRunnerAdoption
 }
 
-func (c *controller) lookAfterStrayProjects(ctx context.Context, observed observedProjects) {
+func (c *controller) followStrayProjects(observed observedProjects) {
 	for project, seen := range observed {
-		if c.runnerOccupies(project) {
+		if c.runnerOccupies(project) || c.projectsChangedSinceListing[project] {
 			continue
 		}
 		stray, known := c.strayProjects[project]
 		if !known {
-			stray = &strayProject{}
+			stray = &strayProject{adoption: c.adoptionOf(project, seen)}
 			c.strayProjects[project] = stray
-			if seen.alive {
-				log.Warn("a runner project runs a registration the controller does not know, so it is left alone", "project", project)
+			if seen.alive && !stray.adoption.isPossible {
+				logStrayRunnerLeftAlone(project)
 			}
 		}
 		stray.alive = seen.alive
+	}
+	for project, stray := range c.strayProjects {
+		_, seen := observed[project]
+		if !seen && !stray.removal.inFlight && !stray.adoption.lookingUp.inFlight && !c.projectsChangedSinceListing[project] {
+			delete(c.strayProjects, project)
+		}
+	}
+}
+
+func (c *controller) lookAfterStrayProjects(ctx context.Context) {
+	for project, stray := range c.strayProjects {
+		if stray.adoption.mayStillSucceed() {
+			c.adoptStrayRunner(ctx, project, stray)
+			continue
+		}
 		if stray.alive {
 			continue
 		}
@@ -112,11 +170,6 @@ func (c *controller) lookAfterStrayProjects(ctx context.Context, observed observ
 		}
 		stray.removal.begin()
 		c.inWorker(func() event { return strayProjectRemoved{project: project, err: removeProject(ctx, project)} })
-	}
-	for project, stray := range c.strayProjects {
-		if _, seen := observed[project]; !seen && !stray.removal.inFlight {
-			delete(c.strayProjects, project)
-		}
 	}
 }
 
@@ -137,10 +190,11 @@ func (e strayProjectRemoved) apply(c *controller) {
 	}
 	log.Info("removed a runner project that has ended", "project", e.project)
 	delete(c.strayProjects, e.project)
+	c.noteProjectChanged(e.project)
 }
 
 func (c *controller) projectIsOccupied(project string) bool {
-	if stray, known := c.strayProjects[project]; known && (stray.alive || stray.removal.inFlight) {
+	if stray, known := c.strayProjects[project]; known && (stray.alive || stray.removal.inFlight || stray.adoption.mayStillSucceed()) {
 		return true
 	}
 	return c.runnerOccupies(project)

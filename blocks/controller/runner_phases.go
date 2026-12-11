@@ -14,7 +14,7 @@ import (
 
 func (c *controller) followRunnerProjects(observed observedProjects) {
 	for _, r := range c.runners {
-		if r.phase != started {
+		if r.phase != started || c.projectsChangedSinceListing[r.Project] {
 			continue
 		}
 		project := observed[r.Project]
@@ -30,10 +30,10 @@ func (c *controller) followRunnerProjects(observed observedProjects) {
 	}
 }
 
-func (c *controller) lookAfterRunners(ctx context.Context, observed observedProjects) {
+func (c *controller) lookAfterRunners(ctx context.Context) {
 	finishing := context.WithoutCancel(ctx)
 	c.endRunners(finishing)
-	c.lookAfterStrayProjects(finishing, observed)
+	c.lookAfterStrayProjects(finishing)
 	c.removeRunnersNoLongerWanted(finishing)
 	c.startOrGiveUpRegisteredRunners(ctx)
 	if !c.takesNoNewJobs {
@@ -53,7 +53,7 @@ func (c *controller) registerRunner(ctx context.Context, t *target, slot int, pr
 		phase:    registering,
 		replaces: replaces,
 	}
-	if err := c.registrations.write(r.registration); err != nil {
+	if err := c.registrations.write(r.Name, r.registration); err != nil {
 		t.registeringRunners.noteFailure(err)
 		log.Error("could not record a new registration", "scale_set", t.name, "error", err)
 		return false
@@ -96,7 +96,7 @@ func (e runnerRegistered) apply(c *controller) {
 		}
 		t.registeringRunners.noteFailure(e.err)
 		log.Error("could not register a runner, so the controller tries again later", "scale_set", t.name, "error", e.err)
-		if errors.Is(e.err, scaleset.NotFoundError) && t.scaleSet != nil && r.ScaleSet.is(t.scaleSet.record.address()) {
+		if scaleSetIsGoneFromGitHub(e.err, r.ScaleSet.ID) && t.scaleSet != nil && r.ScaleSet.is(t.scaleSet.record.address()) {
 			log.Warn("GitHub does not know the scale set any more, so the controller looks it up again", "scale_set", t.name)
 			c.stopUsingScaleSet(t)
 		}
@@ -104,7 +104,7 @@ func (e runnerRegistered) apply(c *controller) {
 	}
 	t.registeringRunners.noteSuccess()
 	r.RunnerID, r.jitConfig, r.phase = e.runnerID, e.jitConfig, registered
-	if err := c.registrations.write(r.registration); err != nil {
+	if err := c.registrations.write(r.Name, r.registration); err != nil {
 		log.Error("could not record the id of a new registration, so it is found by its name later", "error", err)
 	}
 }
@@ -167,6 +167,7 @@ func (e runnerStarted) apply(c *controller) {
 	if r == nil {
 		return
 	}
+	c.noteProjectChanged(r.Project)
 	if e.err != nil {
 		r.phase = ending
 		c.noteRunnerDidNotWork(r, e.err)
@@ -217,6 +218,7 @@ func (e runnerEnded) apply(c *controller) {
 	}
 	r.ending.succeeded()
 	r.markEnded()
+	c.noteProjectChanged(r.Project)
 	log.Info("removed the project of an ended runner", "project", r.Project)
 	if !r.startedAt.IsZero() && !r.provedWorking && !r.removal.removedFromGitHub {
 		c.noteRunnerDidNotWork(r, errors.New("the runner ended without taking a job"))

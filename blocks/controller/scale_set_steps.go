@@ -24,8 +24,12 @@ func (c *controller) lookAfterScaleSets(ctx context.Context) {
 		}
 	}
 	for _, s := range c.scaleSets {
+		role, _ := c.roleOf(s)
 		switch {
-		case c.isRetired(s) && !c.hasRunners(s):
+		case role == notKnownYet:
+			c.health.note("looking up a scale set on GitHub that the controller knows only by its id or its name", s.lookingUp.failure)
+			c.lookUpScaleSet(finishing, s)
+		case role == retired && !c.mayHaveRunners(s):
 			c.health.note("removing the scale set "+s.record.Name+", which is no longer wanted", s.deleting.failure)
 			c.deleteScaleSet(finishing, s)
 		case s.client == nil && c.hasRunners(s):
@@ -39,6 +43,8 @@ func (c *controller) registerScaleSetOf(ctx context.Context, t *target) {
 	var recorded *scaleSet
 	for _, s := range c.scaleSets {
 		switch {
+		case s.knowledge() == knownOnlyByAddress && isSamePlace(s.record.URL, t.settings.URL):
+			return
 		case s.record.matches(t.settings):
 			recorded = s
 		case s.record.hasSameNameAndGroupAs(t.settings) || s.record.sharesLabelWith(t.settings):
@@ -50,7 +56,7 @@ func (c *controller) registerScaleSetOf(ctx context.Context, t *target) {
 		return
 	}
 	if recorded == nil {
-		recorded = &scaleSet{key: "scale-set-" + randomPart()}
+		recorded = &scaleSet{key: newScaleSetKey()}
 		if err := c.recordScaleSet(recorded, scaleSetRecord{scaleSetSettings: t.settings}); err != nil {
 			t.registeringScaleSet.noteFailure(err)
 			log.Error("could not record the scale set before registering it", "scale_set", t.name, "error", err)
@@ -74,12 +80,8 @@ func registerScaleSet(
 		return nil, nil, false, err
 	}
 	if recordedID > 0 {
-		found, err = client.GetRunnerScaleSetByID(ctx, recordedID)
-		if errors.Is(err, scaleset.NotFoundError) {
-			return client, nil, false, nil
-		}
-		if err != nil {
-			return nil, nil, false, fmt.Errorf("could not look up the scale set %q: %w", settings.Name, err)
+		if found, err = findScaleSetByID(ctx, client, recordedID); err != nil {
+			return nil, nil, false, err
 		}
 		return client, found, false, nil
 	}
@@ -87,8 +89,8 @@ func registerScaleSet(
 	if err != nil {
 		return nil, nil, false, err
 	}
-	if found, err = client.GetRunnerScaleSet(ctx, groupID, settings.Name); err != nil {
-		return nil, nil, false, fmt.Errorf("could not look up the scale set %q: %w", settings.Name, err)
+	if found, err = findScaleSetInGroup(ctx, client, groupID, settings.Name); err != nil {
+		return nil, nil, false, err
 	}
 	if found != nil {
 		return client, found, false, nil
@@ -133,25 +135,19 @@ func (e scaleSetRegistered) apply(c *controller) {
 }
 
 func (c *controller) noteScaleSetOnGitHub(t *target, s *scaleSet, e scaleSetRegistered) {
-	onGitHub := scaleSetRecord{
-		scaleSetSettings: scaleSetSettings{
-			URL:         s.record.URL,
-			Name:        e.found.Name,
-			RunnerGroup: s.record.RunnerGroup,
-			Labels:      labelNames(e.found.Labels),
-		},
-		ID: e.found.ID,
+	onGitHub, err := recordOfScaleSetOnGitHub(s.record, e.found)
+	if err != nil {
+		failRecordingRegisteredScaleSet(t, err)
+		return
 	}
-	if e.found.RunnerGroupName != "" {
-		onGitHub.RunnerGroup = e.found.RunnerGroupName
-	}
+	others := c.otherEntriesOf(onGitHub, s)
 	if err := c.recordScaleSet(s, onGitHub); err != nil {
-		t.registeringScaleSet.failed(err)
-		log.Error("could not record the registered scale set", "scale_set", t.name, "error", err)
+		failRecordingRegisteredScaleSet(t, err)
 		return
 	}
 	t.registeringScaleSet.succeeded()
 	s.useClient(withScaleSetID(e.client, onGitHub.ID))
+	c.forgetScaleSets(others)
 	if !onGitHub.matches(t.settings) {
 		log.Info(
 			"the scale set on GitHub has other labels or another name, so the controller removes it "+
@@ -166,6 +162,63 @@ func (c *controller) noteScaleSetOnGitHub(t *target, s *scaleSet, e scaleSetRegi
 	} else {
 		log.Info("found the registered scale set", "scale_set", onGitHub.Name, "group", onGitHub.RunnerGroup)
 	}
+}
+
+func failRecordingRegisteredScaleSet(t *target, err error) {
+	t.registeringScaleSet.failed(err)
+	log.Error("could not record the registered scale set", "scale_set", t.name, "error", err)
+}
+
+func findScaleSet(ctx context.Context, client *scaleset.Client, record scaleSetRecord) (*scaleset.RunnerScaleSet, error) {
+	if record.ID > 0 {
+		return findScaleSetByID(ctx, client, record.ID)
+	}
+	groupID, err := runnerGroupID(ctx, client, record.RunnerGroup)
+	if runnerGroupIsMissing(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return findScaleSetInGroup(ctx, client, groupID, record.Name)
+}
+
+func findScaleSetByID(ctx context.Context, client *scaleset.Client, id int) (*scaleset.RunnerScaleSet, error) {
+	found, err := client.GetRunnerScaleSetByID(ctx, id)
+	if scaleSetIsGoneFromGitHub(err, id) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("could not look up the scale set with the id %d: %w", id, err)
+	}
+	return found, nil
+}
+
+func findScaleSetInGroup(ctx context.Context, client *scaleset.Client, groupID int, name string) (*scaleset.RunnerScaleSet, error) {
+	found, err := client.GetRunnerScaleSet(ctx, groupID, name)
+	if err != nil {
+		return nil, fmt.Errorf("could not look up the scale set %q: %w", name, err)
+	}
+	return found, nil
+}
+
+func recordOfScaleSetOnGitHub(known scaleSetRecord, found *scaleset.RunnerScaleSet) (scaleSetRecord, error) {
+	if found.ID <= 0 {
+		return scaleSetRecord{}, fmt.Errorf("GitHub answered the scale set %q without its id", found.Name)
+	}
+	onGitHub := scaleSetRecord{
+		scaleSetSettings: scaleSetSettings{
+			URL:         known.URL,
+			Name:        found.Name,
+			RunnerGroup: known.RunnerGroup,
+			Labels:      labelNames(found.Labels),
+		},
+		ID: found.ID,
+	}
+	if found.RunnerGroupName != "" {
+		onGitHub.RunnerGroup = found.RunnerGroupName
+	}
+	return onGitHub, nil
 }
 
 func (c *controller) connectToScaleSet(ctx context.Context, s *scaleSet) {
@@ -210,41 +263,33 @@ func (c *controller) deleteScaleSet(ctx context.Context, s *scaleSet) {
 	s.deleting.begin()
 	app, client, key, record := c.app, s.client, s.key, s.record
 	c.inWorker(func() event {
-		return scaleSetDeleted{key: key, err: deleteScaleSetFromGitHub(ctx, app, client, record)}
+		wasOnGitHub, err := deleteScaleSetFromGitHub(ctx, app, client, record)
+		return scaleSetDeleted{key: key, wasOnGitHub: wasOnGitHub, err: err}
 	})
 }
 
-func deleteScaleSetFromGitHub(ctx context.Context, app githubapp.App, client *scaleset.Client, record scaleSetRecord) error {
-	var err error
+func deleteScaleSetFromGitHub(
+	ctx context.Context, app githubapp.App, client *scaleset.Client, record scaleSetRecord,
+) (wasOnGitHub bool, err error) {
 	if client == nil {
 		if client, err = scaleSetClient(ctx, app, record.URL); err != nil {
-			return err
+			return false, err
 		}
 	}
-	id := record.ID
-	if id == 0 {
-		groupID, err := runnerGroupID(ctx, client, record.RunnerGroup)
-		if err != nil {
-			return err
-		}
-		found, err := client.GetRunnerScaleSet(ctx, groupID, record.Name)
-		if err != nil {
-			return fmt.Errorf("could not look up the scale set %q: %w", record.Name, err)
-		}
-		if found == nil {
-			return nil
-		}
-		id = found.ID
+	err = client.DeleteRunnerScaleSet(ctx, record.ID)
+	if scaleSetIsGoneFromGitHub(err, record.ID) {
+		return false, nil
 	}
-	if err := client.DeleteRunnerScaleSet(ctx, id); err != nil && !errors.Is(err, scaleset.NotFoundError) {
-		return fmt.Errorf("could not remove the scale set %q from GitHub: %w", record.Name, err)
+	if err != nil {
+		return false, fmt.Errorf("could not remove the scale set %q from GitHub: %w", record.Name, err)
 	}
-	return nil
+	return true, nil
 }
 
 type scaleSetDeleted struct {
-	key string
-	err error
+	key         string
+	wasOnGitHub bool
+	err         error
 }
 
 func (e scaleSetDeleted) apply(c *controller) {
@@ -259,9 +304,16 @@ func (e scaleSetDeleted) apply(c *controller) {
 	case e.err != nil:
 		s.deleting.failed(e.err)
 		log.Error("could not remove a scale set that is no longer wanted", "scale_set", s.record.Name, "error", e.err)
-	default:
+	case e.wasOnGitHub:
 		s.deleting.succeeded()
 		log.Info("removed the scale set from GitHub", "scale_set", s.record.Name, "group", s.record.RunnerGroup, "url", s.record.URL)
+		c.forgetScaleSet(s)
+	default:
+		s.deleting.succeeded()
+		log.Info(
+			"the scale set that is no longer wanted was already gone from GitHub, so the controller forgets it",
+			"scale_set", s.record.Name, "group", s.record.RunnerGroup, "url", s.record.URL,
+		)
 		c.forgetScaleSet(s)
 	}
 }
@@ -270,7 +322,7 @@ func (c *controller) forgetScaleSetWhereAppIsNotInstalled(s *scaleSet) {
 	log.Warn(
 		"the app is not installed where the scale set is registered, so the scale set and its runners stay "+
 			"registered there until someone removes them",
-		"scale_set", s.record.Name, "group", s.record.RunnerGroup, "url", s.record.URL,
+		"scale_set", s.record.Name, "scale_set_id", s.record.ID, "group", s.record.RunnerGroup, "url", s.record.URL,
 	)
 	c.forgetScaleSet(s)
 }

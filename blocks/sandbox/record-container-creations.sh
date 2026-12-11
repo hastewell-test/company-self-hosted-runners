@@ -7,7 +7,7 @@ started_at=$(date +%s)
 creations_recorded_between_compactions=1024
 
 log() {
-  echo "record-container-creations: $1" >&2
+  echo "record-container-creations: $*" >&2
 }
 
 wait_for_docker() {

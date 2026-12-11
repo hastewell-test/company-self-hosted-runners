@@ -7,6 +7,7 @@ container_creations_record_file=${CONTAINER_CREATIONS_RECORD_FILE:-}
 pulled_images_record_file=${PULLED_IMAGES_RECORD_FILE:-}
 made_images_record_file=${MADE_IMAGES_RECORD_FILE:-}
 records_keeping_days=${RECORDS_KEEPING_DAYS:-}
+docker_data_outlives_sandbox=${DOCKER_DATA_OUTLIVES_SANDBOX:-no}
 default_docker_data_folder=/home/rootless/.local/share/docker
 docker_ready_marker=/run/sandbox-docker-ready
 wrong_image_store_marker=/run/sandbox-docker-uses-wrong-image-store
@@ -19,7 +20,14 @@ log() {
   echo "sandbox: $*" >&2
 }
 
-fail_unless_record_settings_are_valid() {
+fail_unless_settings_are_valid() {
+  case $docker_data_outlives_sandbox in
+    yes | no) ;;
+    *)
+      log "the setting DOCKER_DATA_OUTLIVES_SANDBOX is neither yes nor no: $docker_data_outlives_sandbox"
+      exit 1
+      ;;
+  esac
   if [ "${pulled_images_record_file:+set}" != "${made_images_record_file:+set}" ]; then
     log "only one of the settings PULLED_IMAGES_RECORD_FILE and MADE_IMAGES_RECORD_FILE is set," \
       "but the sandbox needs both or neither."
@@ -98,7 +106,7 @@ end_with_docker() {
   exit "$exit_code"
 }
 
-fail_unless_record_settings_are_valid
+fail_unless_settings_are_valid
 trap stop_docker TERM INT
 rm -f "$docker_ready_marker" "$wrong_image_store_marker"
 
@@ -128,7 +136,7 @@ if [ -n "$docker_data_volume_folder" ]; then
   chown rootless:rootless "$docker_data_volume_folder"
 fi
 
-if [ "${DOCKER_DATA_OUTLIVES_SANDBOX:-no}" = yes ]; then
+if [ "$docker_data_outlives_sandbox" = yes ]; then
   exec 9< "${docker_data_volume_folder:?}"
   if ! flock --nonblock 9; then
     log "the Docker data is in use by another sandbox, so the sandbox stops."

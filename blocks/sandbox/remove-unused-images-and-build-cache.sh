@@ -13,7 +13,7 @@ work_folder=$(mktemp -d)
 trap 'rm -rf "$work_folder"' EXIT
 
 log() {
-  echo "remove-unused-images-and-build-cache: $1" >&2
+  echo "remove-unused-images-and-build-cache: $*" >&2
 }
 
 bytes_of_max_size() {

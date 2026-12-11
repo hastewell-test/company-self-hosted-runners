@@ -16,7 +16,7 @@ export HOME=/home/runner
 export RUNNER_MANUALLY_TRAP_SIG=1
 
 log() {
-  echo "start-runner: $1" >&2
+  echo "start-runner: $*" >&2
 }
 
 copy_runner_program_into() {

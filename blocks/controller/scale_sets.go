@@ -1,16 +1,10 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
-	"company-self-hosted-runners/blocks/go-library/durablefile"
 	"company-self-hosted-runners/blocks/go-library/githubapp"
-	"company-self-hosted-runners/blocks/go-library/jsonfile"
 
 	"github.com/actions/scaleset"
 )
@@ -76,57 +70,31 @@ func sortedLowerCase(labels []string) []string {
 	return lowered
 }
 
-type scaleSetRecords struct {
-	folder string
-}
-
-func (r scaleSetRecords) all() (map[string]scaleSetRecord, error) {
-	if err := durablefile.MakeFolder(r.folder); err != nil {
-		return nil, fmt.Errorf("could not make the folder of the scale set records: %w", err)
+func scaleSetRecordsIn(folder string) recordFolder[scaleSetRecord] {
+	return recordFolder[scaleSetRecord]{
+		folder: folder,
+		kind:   "scale set record",
+		isUsable: func(record scaleSetRecord) bool {
+			return record.URL != "" && record.Name != "" && record.RunnerGroup != "" && record.ID >= 0
+		},
 	}
-	files, err := os.ReadDir(r.folder)
-	if err != nil {
-		return nil, fmt.Errorf("could not list the scale set records: %w", err)
-	}
-	recorded := map[string]scaleSetRecord{}
-	for _, file := range files {
-		if !strings.HasSuffix(file.Name(), ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(r.folder, file.Name()))
-		if err != nil {
-			return nil, fmt.Errorf("could not read the scale set record %s: %w", file.Name(), err)
-		}
-		var record scaleSetRecord
-		if err := json.Unmarshal(data, &record); err != nil || record.URL == "" || record.Name == "" || record.ID < 0 {
-			return nil, fmt.Errorf("the scale set record %s is not readable", file.Name())
-		}
-		recorded[strings.TrimSuffix(file.Name(), ".json")] = record
-	}
-	return recorded, nil
-}
-
-func (r scaleSetRecords) write(key string, record scaleSetRecord) error {
-	return jsonfile.Write(filepath.Join(r.folder, key+".json"), record)
-}
-
-func (r scaleSetRecords) remove(key string) error {
-	if err := os.Remove(filepath.Join(r.folder, key+".json")); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("could not remove the scale set record %s: %w", key, err)
-	}
-	return nil
 }
 
 type scaleSet struct {
 	key        string
 	record     scaleSetRecord
 	client     *scaleset.Client
+	lookingUp  step
 	connecting step
 	deleting   step
 }
 
+func (s *scaleSet) hasID() bool {
+	return s.record.ID > 0
+}
+
 func (s *scaleSet) holds(r *runner) bool {
-	return s.record.ID > 0 && r.ScaleSet.is(s.record.address())
+	return s.hasID() && r.ScaleSet.is(s.record.address())
 }
 
 func (s *scaleSet) useClient(client *scaleset.Client) {
@@ -135,7 +103,8 @@ func (s *scaleSet) useClient(client *scaleset.Client) {
 }
 
 func (c *controller) canReachOnGitHub(s *scaleSet) bool {
-	return s != nil && c.appUnusable == nil && (s.client != nil || s.connecting.failure == nil)
+	return s != nil && c.appUnusable == nil &&
+		(s.client != nil || (s.connecting.failure == nil && s.lookingUp.failure == nil))
 }
 
 func (c *controller) loadScaleSets() error {
@@ -144,15 +113,24 @@ func (c *controller) loadScaleSets() error {
 		return err
 	}
 	for key, record := range recorded {
-		c.scaleSets[key] = &scaleSet{key: key, record: record}
-		if c.appUnusable != nil {
-			log.Error(
-				"could not reach the scale set on GitHub, so it stays there until the app settings are back",
-				"scale_set", record.Name, "group", record.RunnerGroup, "url", record.URL, "error", c.appUnusable,
-			)
-		}
+		c.addScaleSet(&scaleSet{key: key, record: record})
 	}
 	return nil
+}
+
+func (c *controller) addScaleSet(s *scaleSet) {
+	c.scaleSets[s.key] = s
+	if c.appUnusable != nil {
+		log.Error(
+			"could not reach the scale set on GitHub, so it stays there until the app settings are back",
+			"scale_set", s.record.Name, "scale_set_id", s.record.ID, "group", s.record.RunnerGroup, "url", s.record.URL,
+			"error", c.appUnusable,
+		)
+	}
+}
+
+func newScaleSetKey() string {
+	return "scale-set-" + randomPart()
 }
 
 func (c *controller) recordScaleSet(s *scaleSet, record scaleSetRecord) error {
@@ -164,10 +142,10 @@ func (c *controller) recordScaleSet(s *scaleSet, record scaleSetRecord) error {
 	return nil
 }
 
-func (c *controller) forgetScaleSet(s *scaleSet) {
+func (c *controller) forgetScaleSet(s *scaleSet) (forgotten bool) {
 	if err := c.scaleSetRecords.remove(s.key); err != nil {
 		log.Error("could not forget a scale set, so the controller tries again later", "error", err)
-		return
+		return false
 	}
 	delete(c.scaleSets, s.key)
 	for _, t := range c.targets {
@@ -175,6 +153,7 @@ func (c *controller) forgetScaleSet(s *scaleSet) {
 			c.stopUsingScaleSet(t)
 		}
 	}
+	return true
 }
 
 func (c *controller) noteRunnersRemovedWith(s *scaleSet) {
@@ -185,9 +164,32 @@ func (c *controller) noteRunnersRemovedWith(s *scaleSet) {
 	}
 }
 
+func (c *controller) otherEntriesOf(onGitHub scaleSetRecord, s *scaleSet) []*scaleSet {
+	var others []*scaleSet
+	for _, other := range c.scaleSets {
+		if other != s && other.isEntryOf(onGitHub) {
+			others = append(others, other)
+		}
+	}
+	return others
+}
+
+func (s *scaleSet) isEntryOf(onGitHub scaleSetRecord) bool {
+	if !s.hasID() {
+		return s.record.hasSameNameAndGroupAs(onGitHub.scaleSetSettings)
+	}
+	return s.record.address().is(onGitHub.address())
+}
+
+func (c *controller) forgetScaleSets(entries []*scaleSet) {
+	for _, s := range entries {
+		c.forgetScaleSet(s)
+	}
+}
+
 func (c *controller) scaleSetAt(address scaleSetAddress) *scaleSet {
 	for _, s := range c.scaleSets {
-		if s.record.ID > 0 && s.record.address().is(address) {
+		if s.hasID() && s.record.address().is(address) {
 			return s
 		}
 	}
@@ -218,6 +220,7 @@ const (
 	servesTarget scaleSetRole = iota
 	awaitsTarget
 	retired
+	notKnownYet
 )
 
 func (c *controller) roleOf(s *scaleSet) (scaleSetRole, *target) {
@@ -227,12 +230,14 @@ func (c *controller) roleOf(s *scaleSet) (scaleSetRole, *target) {
 	if c.isAwaitedByTarget(s) {
 		return awaitsTarget, nil
 	}
+	if !s.isFullyKnown() {
+		return notKnownYet, nil
+	}
 	return retired, nil
 }
 
-func (c *controller) isRetired(s *scaleSet) bool {
-	role, _ := c.roleOf(s)
-	return role == retired
+func (c *controller) mayHaveRunners(s *scaleSet) bool {
+	return c.hasRunners(s) || c.strayRunnerMayStillBeAdoptedOrRetried()
 }
 
 func (c *controller) hasRunners(s *scaleSet) bool {

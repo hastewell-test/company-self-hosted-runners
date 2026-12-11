@@ -7,6 +7,7 @@ job_labels_file=$action_folder/compose.job-of-sandbox-labels.yaml
 labels_removed_at_runner_start_file=$action_folder/compose.labels-removed-at-runner-start.yaml
 job_of_sandbox_file=$RUNNER_TEMP/job-of-sandbox
 exit_code_when_docker_data_is_in_use=75
+exit_code_when_no_image_is_named=78
 
 random_id() {
   od --address-radix=n --read-bytes=8 --format=x8 /dev/urandom | tr --delete ' '
@@ -35,13 +36,20 @@ lift_user_namespace_limit_on_github_hosted_runner() {
   fi
 }
 
+run_in_sandbox_image() {
+  local exit_code=0
+  helper_output=$(bash "$sandbox_block_folder/run-in-sandbox-image.sh" "$@") || exit_code=$?
+  if (( exit_code == exit_code_when_no_image_is_named )); then
+    echo "::error::The Compose file of the Docker image names no image"
+    exit 1
+  fi
+  return "$exit_code"
+}
+
 remove_sandboxes_that_earlier_jobs_left_on_the_runner() {
-  local removed_projects project
-  removed_projects=$(
-    bash "$sandbox_block_folder/run-in-sandbox-image.sh" \
-      remove-leftovers.sh "runner-of-job=$RUNNER_NAME" "job-of-sandbox=$JOB_OF_SANDBOX"
-  )
-  for project in $removed_projects; do
+  local project
+  run_in_sandbox_image remove-leftovers.sh "runner-of-job=$RUNNER_NAME" "job-of-sandbox=$JOB_OF_SANDBOX"
+  for project in $helper_output; do
     echo "::notice::The sandbox $project is removed, because an earlier job left it on the runner"
   done
 }
@@ -84,7 +92,7 @@ choose_helper_options_and_compose_files() {
 }
 
 start_sandbox_once() {
-  bash "$sandbox_block_folder/run-in-sandbox-image.sh" "${helper_options[@]}" \
+  run_in_sandbox_image "${helper_options[@]}" \
     --env DOCKER_DATA_VOLUME --env RUNNER_NAME --env JOB_OF_SANDBOX \
     --env DOCKER_DATA_VOLUME_RECORDS_KEEPING_DAYS --env DOCKER_DATA_VOLUME_CONTAINER_CREATIONS_RECORD \
     --env DOCKER_DATA_VOLUME_PULLED_IMAGES_RECORD --env DOCKER_DATA_VOLUME_MADE_IMAGES_RECORD \
@@ -94,15 +102,16 @@ start_sandbox_once() {
 
 start_sandbox() {
   local exit_code=0
-  container_id=$(start_sandbox_once) || exit_code=$?
+  start_sandbox_once || exit_code=$?
   if [[ $exit_code == "$exit_code_when_docker_data_is_in_use" ]]; then
     echo "::notice::Another sandbox keeps its images in the Docker data volume $DOCKER_DATA_VOLUME, so the images" \
       "of this sandbox end with it"
     DOCKER_DATA_VOLUME=""
-    container_id=$(start_sandbox_once)
+    start_sandbox_once
   elif (( exit_code != 0 )); then
     exit 1
   fi
+  container_id=$helper_output
 }
 
 install_commands() {

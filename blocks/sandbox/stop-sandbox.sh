@@ -3,10 +3,7 @@ set -eu
 
 project_name=${1:?}
 sandbox_block_folder=$(dirname "$0")
-
-log() {
-  echo "stop-sandbox: $1" >&2
-}
+result_when_containers_stay_in_docker_data=containers-stay-in-docker-data
 
 container_of_sandbox() {
   docker ps --all --quiet --filter "label=com.docker.compose.project=$project_name" \
@@ -23,9 +20,9 @@ docker_data_outlives_sandbox() {
 
 leave_only_images_in_docker_data() {
   if ! docker exec "$container_id" remove-all-but-images > /dev/null; then
-    log "the sandbox's Docker did not remove its containers, so they stay in its Docker data volume."
+    echo "$result_when_containers_stay_in_docker_data"
   fi
-  docker stop --time 30 "$container_id" > /dev/null || true
+  docker stop "$container_id" > /dev/null || true
 }
 
 container_id=$(container_of_sandbox)

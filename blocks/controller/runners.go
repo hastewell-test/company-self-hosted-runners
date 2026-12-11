@@ -1,17 +1,11 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"company-self-hosted-runners/blocks/go-library/durablefile"
-	"company-self-hosted-runners/blocks/go-library/jsonfile"
 	"company-self-hosted-runners/blocks/go-library/runnerfolder"
 
 	"github.com/actions/scaleset"
@@ -87,50 +81,14 @@ func (r *runner) isKnownBusy() bool {
 	return r.hasJob && !r.finishedJob
 }
 
-type registrationRecords struct {
-	folder string
-}
-
-func (r registrationRecords) write(registered registration) error {
-	return jsonfile.Write(r.file(registered.Name), registered)
-}
-
-func (r registrationRecords) remove(name string) error {
-	if err := os.Remove(r.file(name)); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("could not remove the record of the registration %s: %w", name, err)
+func registrationRecordsIn(folder string) recordFolder[registration] {
+	return recordFolder[registration]{
+		folder: folder,
+		kind:   "registration record",
+		isUsable: func(registered registration) bool {
+			return registered.Name != "" && registered.Project != "" && registered.ScaleSet.URL != "" && registered.ScaleSet.ID > 0
+		},
 	}
-	return nil
-}
-
-func (r registrationRecords) all() ([]registration, error) {
-	if err := durablefile.MakeFolder(r.folder); err != nil {
-		return nil, fmt.Errorf("could not make the folder of the registration records: %w", err)
-	}
-	files, err := os.ReadDir(r.folder)
-	if err != nil {
-		return nil, fmt.Errorf("could not list the registration records: %w", err)
-	}
-	var recorded []registration
-	for _, file := range files {
-		if !strings.HasSuffix(file.Name(), ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(r.folder, file.Name()))
-		if err != nil {
-			return nil, fmt.Errorf("could not read the registration record %s: %w", file.Name(), err)
-		}
-		var registered registration
-		if err := json.Unmarshal(data, &registered); err != nil || registered.Name == "" || registered.Project == "" ||
-			registered.ScaleSet.URL == "" || registered.ScaleSet.ID <= 0 {
-			return nil, fmt.Errorf("the registration record %s is not readable", file.Name())
-		}
-		recorded = append(recorded, registered)
-	}
-	return recorded, nil
-}
-
-func (r registrationRecords) file(name string) string {
-	return filepath.Join(r.folder, name+".json")
 }
 
 func (c *controller) loadRunners(observed observedProjects) error {

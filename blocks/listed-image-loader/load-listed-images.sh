@@ -7,7 +7,7 @@ images_list_file=$images_folder/images
 layouts_folder=$images_folder/layouts
 
 log() {
-  echo "load-listed-images: $1" >&2
+  echo "load-listed-images: $*" >&2
 }
 
 load_layout() {

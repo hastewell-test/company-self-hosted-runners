@@ -10,7 +10,7 @@ sandbox_versions_folder=/scratch/sandbox-versions
 merged_versions_folder=/scratch/merged-versions
 
 log() {
-  echo "bring-changes-into-volume: $1" >&2
+  echo "bring-changes-into-volume: $*" >&2
 }
 
 read_instructions() {

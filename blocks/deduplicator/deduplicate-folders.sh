@@ -4,7 +4,7 @@ set -eu
 hash_file=${HASH_FILE:?}
 
 log() {
-  echo "deduplicate-folders: $1" >&2
+  echo "deduplicate-folders: $*" >&2
 }
 
 deduplicate() {

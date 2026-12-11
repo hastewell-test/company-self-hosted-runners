@@ -13,7 +13,7 @@ seconds_between_rounds=$((24 * 60 * 60))
 helper_start_log=$(mktemp)
 
 log() {
-  echo "remove-unused-images-and-build-cache-when-due: $1" >&2
+  echo "remove-unused-images-and-build-cache-when-due: $*" >&2
 }
 
 start_helper() {

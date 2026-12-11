@@ -4,9 +4,10 @@ set -euo pipefail
 sandbox_block_folder=$(cd "$(dirname "$0")" && pwd)
 blocks_folder=$(dirname "$sandbox_block_folder")
 docker_run_options=()
+exit_code_when_no_image_is_named=78
 
 log() {
-  echo "run-in-sandbox-image: $1" >&2
+  echo "run-in-sandbox-image: $*" >&2
 }
 
 read_options() {
@@ -30,7 +31,7 @@ read_sandbox_image() {
   sandbox_image=$(awk '$1 == "image:" { print $2; exit }' "$blocks_folder/docker-image/compose.yaml")
   if [[ -z $sandbox_image ]]; then
     log "the Compose file of the Docker image names no image."
-    exit 1
+    exit "$exit_code_when_no_image_is_named"
   fi
 }
 

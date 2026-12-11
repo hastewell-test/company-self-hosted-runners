@@ -18,7 +18,7 @@ fields_before_path_in_listing='\([^ ]* \)\{6\}'
 fields_before_path_in_listing_line='* * * * * * '
 
 log() {
-  echo "bring-working-directory-into-sandbox-volume: $1" >&2
+  echo "bring-working-directory-into-sandbox-volume: $*" >&2
 }
 
 fail_unless_arguments_are_valid() {

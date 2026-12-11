@@ -7,7 +7,7 @@ on:
         description: >-
           Phases in order, separated by spaces. btrfs, xfs or none starts a new host with new storage and allows only
           that storage (none allows neither btrfs nor XFS), and with +no-ipv6-reject also blocks the kernel modules for
-          rejecting IPv6; restart starts the host again with its storage and every module allowed; hard-stop kills the
+          rejecting IPv6 (btrfs:NAME=VALUE,NAME=VALUE and the like apply the given settings first); restart starts the host again with its storage and every module allowed; hard-stop kills the
           host's processes at once, as a crash or power loss does, and starts it again; settings-change applies the
           restart settings and lets docker compose up recreate the host (settings-change:NAME=VALUE,NAME=VALUE applies
           the given settings instead); stop runs docker compose stop and starts the host again (both with no time limit,
@@ -15,7 +15,11 @@ on:
           the host again with its storage and every module allowed. Test commands on the running host:
           kill-runners-controller kills the runners' controller and starts
           it again, as a crash does; block-slot-N ends the runner of persisted slot N and puts a container in
-          the way of its next start; unblock-slot-N removes that container.
+          the way of its next start; unblock-slot-N removes that container; damage-records kills the controller, makes
+          the persisted scale set record and one persisted runner's registration record unreadable, leaves a cut-off
+          write, and starts it again; disconnect-controller and connect-controller take the controller off its network
+          and back; freeze-pool-docker stops the host's own dockerd process, sends the controller its stop signal while
+          that Docker is frozen, lets the Docker go on after a minute and starts the controller again once it ended.
         default: btrfs
       first-code:
         description: A commit of this repository whose files the first phases run, or empty for the dispatched commit.
@@ -148,6 +152,45 @@ jobs:
                 container=$(persisted_slot_container "${1#unblock-slot-}")
                 in_host_docker "docker rm $container"
                 ;;
+              damage-records)
+                in_host_docker "docker kill pool-runners-controller-1"
+                docker compose exec --no-TTY host sh <<'DAMAGE'
+          cd /storage/runners-controller || exit 1
+          for file in scale-sets/* registrations/*; do echo "before: $file: $(cat "$file")"; done
+          scale_set=$(ls scale-sets/*.json | grep persisted | head -n 1)
+          registration=$(ls registrations/*.json | grep persisted | head -n 1)
+          printf 'not a record' > "$scale_set"
+          printf '{"cut":' > "$registration"
+          printf '{"cut-off write":' > registrations/cut-off-write.json.new
+          echo "made unreadable: $scale_set $registration; left registrations/cut-off-write.json.new"
+          ls -ln scale-sets registrations
+          DAMAGE
+                in_host_docker "docker start pool-runners-controller-1"
+                ;;
+              disconnect-controller)
+                in_host_docker 'rm -f /tmp/e2e-controller-networks; for network in $(docker inspect --format "{{range \$name, \$value := .NetworkSettings.Networks}}{{\$name}} {{end}}" pool-runners-controller-1); do
+                    echo "$network" >> /tmp/e2e-controller-networks; docker network disconnect "$network" pool-runners-controller-1; done'
+                ;;
+              connect-controller)
+                in_host_docker 'for network in $(cat /tmp/e2e-controller-networks); do docker network connect "$network" pool-runners-controller-1; done'
+                ;;
+              freeze-pool-docker)
+                docker compose exec --no-TTY host sh <<'FREEZE' || return 1
+          ps -o pid,ppid,user,args | grep -E 'dockerd|rootlesskit|local/bin/control[l]er'
+          dockerd=$(pgrep -o -x dockerd)
+          controller=$(pgrep -f 'local/bin/control[l]er')
+          echo "host dockerd $dockerd, controller $controller"
+          if [ -z "$dockerd" ] || [ "$(echo "$controller" | wc -w)" != 1 ]; then echo "not found"; exit 1; fi
+          echo "freezing dockerd at $(date -u +%H:%M:%S)"; kill -STOP "$dockerd"
+          sleep 20
+          echo "stop signal to the controller at $(date -u +%H:%M:%S)"; kill -TERM "$controller"
+          sleep 60
+          echo "controller process still there before the thaw: $(kill -0 "$controller" 2>/dev/null && echo yes || echo no)"
+          echo "thawing dockerd at $(date -u +%H:%M:%S)"; kill -CONT "$dockerd"
+          FREEZE
+                in_host_docker 'timeout 300 docker wait pool-runners-controller-1; echo "controller state: $(docker inspect --format "{{.State.Status}} exit {{.State.ExitCode}} finished {{.State.FinishedAt}}" pool-runners-controller-1)";
+                  [ "$(docker inspect --format "{{.State.Running}}" pool-runners-controller-1)" = true ] || docker start pool-runners-controller-1'
+                ;;
             esac
             echo "test command $1 done at $(date -u +%H:%M:%SZ)"
           }
@@ -228,6 +271,13 @@ jobs:
           echo "saved runner images folder: $(ls -lnA /storage/saved-runner-images 2>&1 | tr '\n' ' ')"
           echo "old runner image fetcher folder: $(ls -A /storage/sandboxes/runner-image-fetcher 2>&1 | tr '\n' ' ')"
           echo "runners controller folder: $(ls -lnAR /storage/runners-controller 2>&1 | tr '\n' ' ')"
+          for file in /storage/runners-controller/scale-sets/* /storage/runners-controller/registrations/*; do
+            echo "controller record $file: $(head -c 2000 "$file" 2>&1)"
+          done
+          echo "volumes in the runner template's Docker: $(ls -A /storage/sandboxes/runner-template/storage/docker/volumes 2>&1 | tr '\n' ' ')"
+          for slot in /storage/sandboxes/persisted-runners/*/; do
+            echo "volumes in the Docker of slot $slot: $(ls -A "$slot/storage/docker/volumes" 2>&1 | tr '\n' ' ')"
+          done
           for slot in /storage/sandboxes/persisted-runners/*/; do
             echo "slot $slot runner Docker pulled-images record:"; head -c 4000 "$slot/storage/pulled-images" 2>&1; echo
             echo "slot $slot job Docker pulled-images record:"
@@ -272,7 +322,8 @@ jobs:
             number=$(( number + 1 ))
             echo "::group::Phase $number: $phase"
             case $phase in
-              kill-runners-controller | block-slot-* | unblock-slot-*)
+              kill-runners-controller | block-slot-* | unblock-slot-* | damage-records | disconnect-controller | \
+                connect-controller | freeze-pool-docker)
                 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
                 run_test_command "$phase" || echo "test command $phase failed"
                 gh api "repos/$GITHUB_REPOSITORY/issues/$SIGNAL_ISSUE/comments" \
@@ -304,11 +355,22 @@ jobs:
               echo "stop ended at $(date -u +%H:%M:%SZ)"
               docker compose logs --timestamps --since 30m host 2>&1 | tail -n 40
             else
+              if [ "${phase#*:}" != "$phase" ]; then apply_restart_settings "$(tr , '\n' <<< "${phase#*:}")"; fi
               docker compose down --volumes --timeout 120
-              allow_only "$phase"
+              allow_only "${phase%%:*}"
             fi
             started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-            docker compose up --detach --wait --wait-timeout 1200
+            if ! docker compose up --detach --wait --wait-timeout 1200; then
+              echo "host did not come up at $(date -u +%H:%M:%SZ)"
+              docker compose ps --all
+              docker compose logs --timestamps host 2>&1 | tail -n 60
+              gh api "repos/$GITHUB_REPOSITORY/issues/$SIGNAL_ISSUE/comments" \
+                -f body="phase $number ($phase) did not come up at $(date -u +%H:%M:%SZ)" > /dev/null
+              echo "::endgroup::"
+              wait_for_signal "$started"
+              docker compose logs --timestamps host > "../phase-$number-host.log" 2>&1 || true
+              continue
+            fi
             echo "host is up again at $(date -u +%H:%M:%SZ)"
             docker compose ps
             docker compose exec --no-TTY host sh -c 'grep " /storage " /proc/mounts || echo "storage is no mount"; ls -A /storage'

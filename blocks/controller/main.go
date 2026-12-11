@@ -64,16 +64,17 @@ func run(ctx context.Context) error {
 		return appUnusable
 	}
 	stateFolder := locations["STATE_FOLDER"]
-	c, err := newController(ctx, controllerParts{
+	c, err := newController(controllerParts{
 		targets:         targets,
 		sources:         sources,
-		registrations:   registrationRecords{folder: filepath.Join(stateFolder, "registrations")},
-		scaleSetRecords: scaleSetRecords{folder: filepath.Join(stateFolder, "scale-sets")},
+		registrations:   registrationRecordsIn(filepath.Join(stateFolder, "registrations")),
+		scaleSetRecords: scaleSetRecordsIn(filepath.Join(stateFolder, "scale-sets")),
 		startedAnew: runnersStartedAnewRecord{
 			file: filepath.Join(stateFolder, "runners-started-anew.json"),
 		},
 		endedRunnerFoldersParentFolder: locations["ENDED_RUNNER_FOLDERS_PARENT_FOLDER"],
 		runnerFolderTemplate:           template,
+		templateMaker:                  maker,
 		app:                            app,
 		appUnusable:                    appUnusable,
 		host:                           host,
@@ -81,9 +82,5 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if maker != nil && anyTargetWanted(targets) {
-		c.learnRunnerFolderTemplateOutcome(ctx, *maker)
-	}
-	c.lookAfterEverythingUntilDone(ctx)
-	return nil
+	return c.lookAfterEverythingUntilDone(ctx)
 }

@@ -1,9 +1,7 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"time"
 
 	"company-self-hosted-runners/blocks/go-library/jsonfile"
@@ -18,18 +16,9 @@ type runnersStartedAnewRecord struct {
 }
 
 func (r runnersStartedAnewRecord) read() (runnersStartedAnew, bool, error) {
-	var noted runnersStartedAnew
-	data, err := os.ReadFile(r.file)
-	if os.IsNotExist(err) {
-		return noted, false, nil
-	}
-	if err != nil {
-		return noted, false, fmt.Errorf("could not read the record of when the runners started anew: %w", err)
-	}
-	if err := json.Unmarshal(data, &noted); err != nil || noted.At.IsZero() {
-		return noted, false, fmt.Errorf("the record of when the runners started anew is not readable: %s", r.file)
-	}
-	return noted, true, nil
+	return readRecordFile(r.file, "record of when the runners started anew", func(noted runnersStartedAnew) bool {
+		return !noted.At.IsZero()
+	})
 }
 
 func (r runnersStartedAnewRecord) write(noted runnersStartedAnew) error {
@@ -40,7 +29,7 @@ func noteWhenRunnersStartedAnew(record runnersStartedAnewRecord, adopting bool) 
 	if adopting {
 		noted, found, err := record.read()
 		if err != nil {
-			log.Warn("notes the runners as started anew now, because the earlier record is not usable", "error", err)
+			return time.Time{}, err
 		}
 		if found {
 			return noted.At, nil

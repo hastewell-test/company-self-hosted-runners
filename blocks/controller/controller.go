@@ -16,10 +16,11 @@ type controller struct {
 	scaleSets                      map[string]*scaleSet
 	runners                        map[string]*runner
 	slots                          []*slot
-	registrations                  registrationRecords
-	scaleSetRecords                scaleSetRecords
+	registrations                  recordFolder[registration]
+	scaleSetRecords                recordFolder[scaleSetRecord]
 	endedRunnerFoldersParentFolder string
 	runnerFolderTemplate           runnerFolderTemplate
+	start                          controllerStart
 	startedAnewAt                  time.Time
 	app                            githubapp.App
 	appUnusable                    error
@@ -28,7 +29,9 @@ type controller struct {
 	strayProjects                  strayProjects
 	runnerFolderTidying            map[string]*step
 	ephemeralPlacesRetry           failureWait
-	listingProjects                failureWait
+	listingProjects                step
+	listingIsDue                   bool
+	projectsChangedSinceListing    map[string]bool
 	health                         healthReport
 	workers                        sync.WaitGroup
 	eventsMutex                    sync.Mutex
@@ -39,11 +42,12 @@ type controller struct {
 type controllerParts struct {
 	targets                        []*target
 	sources                        runnerSources
-	registrations                  registrationRecords
-	scaleSetRecords                scaleSetRecords
+	registrations                  recordFolder[registration]
+	scaleSetRecords                recordFolder[scaleSetRecord]
 	startedAnew                    runnersStartedAnewRecord
 	endedRunnerFoldersParentFolder string
 	runnerFolderTemplate           runnerFolderTemplate
+	templateMaker                  *templateMaker
 	app                            githubapp.App
 	appUnusable                    error
 	host                           string
@@ -53,7 +57,7 @@ type event interface {
 	apply(c *controller)
 }
 
-func newController(ctx context.Context, parts controllerParts) (*controller, error) {
+func newController(parts controllerParts) (*controller, error) {
 	c := &controller{
 		targets:                        parts.targets,
 		sources:                        parts.sources,
@@ -63,11 +67,14 @@ func newController(ctx context.Context, parts controllerParts) (*controller, err
 		scaleSetRecords:                parts.scaleSetRecords,
 		endedRunnerFoldersParentFolder: parts.endedRunnerFoldersParentFolder,
 		runnerFolderTemplate:           parts.runnerFolderTemplate,
+		start:                          controllerStart{startedAnew: parts.startedAnew, templateMaker: parts.templateMaker},
 		app:                            parts.app,
 		appUnusable:                    parts.appUnusable,
 		host:                           parts.host,
 		strayProjects:                  strayProjects{},
 		runnerFolderTidying:            map[string]*step{},
+		projectsChangedSinceListing:    map[string]bool{},
+		listingIsDue:                   true,
 		health:                         newHealthReport(),
 		wake:                           make(chan struct{}, 1),
 	}
@@ -77,17 +84,38 @@ func newController(ctx context.Context, parts controllerParts) (*controller, err
 	if err := c.loadScaleSets(); err != nil {
 		return nil, err
 	}
-	observed, err := observeRunnerProjects(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := c.loadRunners(observed); err != nil {
-		return nil, err
-	}
-	if c.startedAnewAt, err = noteWhenRunnersStartedAnew(parts.startedAnew, observed.anyAlive()); err != nil {
-		return nil, err
-	}
 	return c, nil
+}
+
+type controllerStart struct {
+	startedAnew      runnersStartedAnewRecord
+	templateMaker    *templateMaker
+	projectsAreKnown bool
+	projects         observedProjects
+	isDone           bool
+}
+
+func (c *controller) startOnceProjectsAreKnown(ctx context.Context) error {
+	if c.start.isDone || !c.start.projectsAreKnown {
+		return nil
+	}
+	observed := c.start.projects
+	if err := c.loadRunners(observed); err != nil {
+		return err
+	}
+	c.followStrayProjects(observed)
+	c.knowScaleSetsOfRecordedRunners()
+	c.knowLeftoverScaleSetsOfUnwantedTargets()
+	var err error
+	if c.startedAnewAt, err = noteWhenRunnersStartedAnew(c.start.startedAnew, observed.anyAlive()); err != nil {
+		return err
+	}
+	maker := c.start.templateMaker
+	c.start = controllerStart{isDone: true}
+	if maker != nil && anyTargetWanted(c.targets) {
+		c.learnRunnerFolderTemplateOutcome(ctx, *maker)
+	}
+	return nil
 }
 
 func (c *controller) queue(e event) {
@@ -115,16 +143,22 @@ func (c *controller) applyEvents() {
 	c.eventsMutex.Unlock()
 	for _, e := range events {
 		e.apply(c)
+		if _, isListing := e.(runnerProjectsListed); !isListing {
+			c.listingIsDue = true
+		}
 	}
 }
 
-func (c *controller) lookAfterEverythingUntilDone(ctx context.Context) {
+func (c *controller) lookAfterEverythingUntilDone(ctx context.Context) error {
 	ticker := time.NewTicker(lookAfterEverythingEvery)
 	defer ticker.Stop()
 	stopRequested := ctx.Done()
 	for {
 		c.applyEvents()
-		c.noteWhetherItTakesNewJobs(ctx)
+		if err := c.startOnceProjectsAreKnown(ctx); err != nil {
+			c.workers.Wait()
+			return err
+		}
 		c.lookAfterEverything(ctx)
 		if c.isDone(ctx) {
 			break
@@ -132,7 +166,9 @@ func (c *controller) lookAfterEverythingUntilDone(ctx context.Context) {
 		select {
 		case <-stopRequested:
 			stopRequested = nil
+			c.listingIsDue = true
 		case <-ticker.C:
+			c.listingIsDue = true
 		case <-c.wake:
 		}
 	}
@@ -141,6 +177,7 @@ func (c *controller) lookAfterEverythingUntilDone(ctx context.Context) {
 	if !anyTargetWanted(c.targets) {
 		log.Info(startedNoRunnersMessage)
 	}
+	return nil
 }
 
 func (c *controller) noteWhetherItTakesNewJobs(ctx context.Context) {
@@ -152,15 +189,17 @@ func (c *controller) noteWhetherItTakesNewJobs(ctx context.Context) {
 }
 
 func (c *controller) lookAfterEverything(ctx context.Context) {
-	observed, listed := c.listRunnerProjects(ctx)
-	if listed {
-		c.followRunnerProjects(observed)
+	c.listRunnerProjects(ctx)
+	if !c.start.isDone {
+		c.health.publish()
+		return
 	}
+	c.noteWhetherItTakesNewJobs(ctx)
 	c.lookAfterScaleSets(ctx)
 	c.lookAfterSessions(ctx)
-	if listed {
+	if c.listingProjects.failure == nil {
 		c.health.noteDuringRunnerLookAfter(func() {
-			c.lookAfterRunners(ctx, observed)
+			c.lookAfterRunners(ctx)
 			c.tidyRunnerFolders(ctx)
 		})
 	} else {
@@ -169,28 +208,17 @@ func (c *controller) lookAfterEverything(ctx context.Context) {
 	c.health.publish()
 }
 
-func (c *controller) listRunnerProjects(ctx context.Context) (observedProjects, bool) {
-	observed, err := observeRunnerProjects(context.WithoutCancel(ctx))
-	if err != nil {
-		if !c.listingProjects.waits() {
-			log.Error("could not list the runner projects, so the controller tries again later", "error", err)
-		}
-		c.listingProjects.noteFailure(err)
-		c.health.note("listing the runner projects", err)
-		return nil, false
-	}
-	c.listingProjects.noteSuccess()
-	return observed, true
-}
-
 func (c *controller) isDone(ctx context.Context) bool {
-	if !c.takesNoNewJobs {
+	if !c.start.isDone || !c.takesNoNewJobs {
 		return false
 	}
 	for _, r := range c.runners {
 		if r.phase != ended || c.removalMayStillSucceed(r) {
 			return false
 		}
+	}
+	if c.strayRunnerMayStillBeAdopted() {
+		return false
 	}
 	if ctx.Err() != nil || c.appUnusable != nil {
 		return true

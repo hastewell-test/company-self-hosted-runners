@@ -12,7 +12,7 @@ largest_record_bytes=4194304
 seconds_to_read_a_record=60
 
 log() {
-  echo "give-images-offered-by-the-image-cache: $1" >&2
+  echo "give-images-offered-by-the-image-cache: $*" >&2
 }
 
 is_digest() {

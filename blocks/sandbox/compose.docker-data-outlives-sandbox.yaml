@@ -1,5 +1,6 @@
 services:
   sandbox:
+    stop_grace_period: 30s
     environment:
       DOCKER_DATA_OUTLIVES_SANDBOX: "yes"
 

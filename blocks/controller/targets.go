@@ -65,14 +65,14 @@ func readTarget(name, settingsPrefix string, sources []*runnerSource) (*target, 
 		return nil, err
 	}
 	t.isWanted = len(memberLabels) > 0 && t.maxRunners > 0
+	nameAndPlace, err := readScaleSetNameAndPlace(settingsPrefix)
 	if !t.isWanted {
+		if err == nil {
+			t.settings = nameAndPlace
+		}
 		return t, nil
 	}
-	settings, err := setting.Required(settingsPrefix+"NAME", settingsPrefix+"URL", settingsPrefix+"RUNNER_GROUP")
 	if err != nil {
-		return nil, err
-	}
-	if _, err := githubapp.PlaceAPIPath(settings[settingsPrefix+"URL"]); err != nil {
 		return nil, err
 	}
 	if t.readyRunners, err = setting.WholeNumber(settingsPrefix + "READY_RUNNERS"); err != nil {
@@ -86,16 +86,27 @@ func readTarget(name, settingsPrefix string, sources []*runnerSource) (*target, 
 	if err != nil {
 		return nil, err
 	}
-	t.settings = scaleSetSettings{
-		URL:         settings[settingsPrefix+"URL"],
-		Name:        settings[settingsPrefix+"NAME"],
-		RunnerGroup: settings[settingsPrefix+"RUNNER_GROUP"],
-		Labels:      labels,
-	}
+	t.settings = nameAndPlace
+	t.settings.Labels = labels
 	if t.runnerNames, err = newRunnerNamer(t.settings.Name); err != nil {
 		return nil, err
 	}
 	return t, nil
+}
+
+func readScaleSetNameAndPlace(settingsPrefix string) (scaleSetSettings, error) {
+	settings, err := setting.Required(settingsPrefix+"NAME", settingsPrefix+"URL", settingsPrefix+"RUNNER_GROUP")
+	if err != nil {
+		return scaleSetSettings{}, err
+	}
+	if _, err := githubapp.PlaceAPIPath(settings[settingsPrefix+"URL"]); err != nil {
+		return scaleSetSettings{}, err
+	}
+	return scaleSetSettings{
+		URL:         settings[settingsPrefix+"URL"],
+		Name:        settings[settingsPrefix+"NAME"],
+		RunnerGroup: settings[settingsPrefix+"RUNNER_GROUP"],
+	}, nil
 }
 
 func checkEverySourceIsUsed(targets []*target, sources ...*runnerSource) error {
@@ -159,6 +170,10 @@ func (c *controller) targetNamed(name string) *target {
 		}
 	}
 	return nil
+}
+
+func (t *target) hasNameAndPlace() bool {
+	return t.settings.Name != "" && t.settings.URL != "" && t.settings.RunnerGroup != ""
 }
 
 func anyTargetWanted(targets []*target) bool {

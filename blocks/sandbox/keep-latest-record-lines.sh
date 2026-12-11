@@ -8,7 +8,7 @@ kept_lines_file=$record_file.new
 keeping_days=$(echo "$RECORDS_KEEPING_DAYS" | sed 's/^0*\([0-9]\)/\1/')
 
 log() {
-  echo "keep-latest-record-lines: $1" >&2
+  echo "keep-latest-record-lines: $*" >&2
 }
 
 fail_unless_settings_are_valid() {

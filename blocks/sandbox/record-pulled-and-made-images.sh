@@ -8,7 +8,7 @@ started_at=$(date +%s)
 images_recorded_between_compactions=1024
 
 log() {
-  echo "record-pulled-and-made-images: $1" >&2
+  echo "record-pulled-and-made-images: $*" >&2
 }
 
 wait_for_docker() {

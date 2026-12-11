@@ -12,13 +12,14 @@ import (
 )
 
 type targetSession struct {
-	generation int
-	running    bool
-	startedAt  time.Time
-	cancel     context.CancelFunc
-	retry      failureWait
-	takesJobs  bool
-	jobs       jobBook
+	generation         int
+	running            bool
+	startedAt          time.Time
+	cancel             context.CancelFunc
+	retry              failureWait
+	jobCountsKnown     bool
+	askingForJobsWorks bool
+	jobs               jobBook
 }
 
 func (c *controller) lookAfterSessions(ctx context.Context) {
@@ -27,7 +28,7 @@ func (c *controller) lookAfterSessions(ctx context.Context) {
 			c.endSession(t)
 			continue
 		}
-		if !t.session.takesJobs {
+		if !t.session.askingForJobsWorks {
 			c.health.note("taking jobs from GitHub for the "+t.name+" scale set", t.session.retry.failure)
 		}
 		if !t.session.running && !t.session.retry.waits() {
@@ -57,8 +58,16 @@ func (c *controller) startSession(ctx context.Context, t *target) {
 	client, scaleSetID, maxRunners, host := t.scaleSet.client, t.scaleSet.record.ID, t.maxRunners, c.host
 	c.inWorker(func() event {
 		err := scaler.takeJobs(sessionCtx, client, scaleSetID, maxRunners, host)
-		return sessionEnded{target: scaler.target, generation: scaler.generation, cancelled: sessionCtx.Err() != nil, err: err}
+		return sessionEnded{
+			target: scaler.target, generation: scaler.generation, scaleSetID: scaleSetID,
+			cancelled: sessionCtx.Err() != nil, err: err,
+		}
 	})
+}
+
+func (s *targetSession) noteAskingForJobsWorks() {
+	s.askingForJobsWorks = true
+	s.retry.failure = nil
 }
 
 func (c *controller) endSession(t *target) {
@@ -107,12 +116,11 @@ func (s *targetScaler) takeJobs(ctx context.Context, client *scaleset.Client, sc
 }
 
 func (s *targetScaler) Scale(ctx context.Context, message *scaleset.RunnerScaleSetMessage) error {
-	if message == nil {
-		return nil
-	}
-	logGitHubMessage(s.target, message)
-	if err := s.acquireAvailableJobs(ctx, message); err != nil {
-		return err
+	if message != nil {
+		logGitHubMessage(s.target, message)
+		if err := s.acquireAvailableJobs(ctx, message); err != nil {
+			return err
+		}
 	}
 	s.controller.queue(jobMessage{target: s.target, generation: s.generation, message: message})
 	return nil
@@ -143,10 +151,15 @@ func (e jobMessage) apply(c *controller) {
 	if t == nil || !t.session.running || t.session.generation != e.generation {
 		return
 	}
-	if e.message.MessageID == listener.InitialMessageID {
-		t.session.takesJobs = true
+	switch {
+	case e.message == nil:
+		t.session.noteAskingForJobsWorks()
+		return
+	case e.message.MessageID != listener.InitialMessageID:
+		t.session.noteAskingForJobsWorks()
+	default:
+		t.session.jobCountsKnown = true
 		t.session.jobs = newJobBook()
-		t.session.retry.failure = nil
 		log.Info(
 			"started listening for jobs",
 			"scale_set", t.settings.Name, "labels", strings.Join(t.settings.Labels, ","), "max_runners", t.maxRunners,
@@ -161,6 +174,7 @@ func (e jobMessage) apply(c *controller) {
 type sessionEnded struct {
 	target     string
 	generation int
+	scaleSetID int
 	cancelled  bool
 	err        error
 }
@@ -172,7 +186,7 @@ func (e sessionEnded) apply(c *controller) {
 	}
 	session := &t.session
 	session.cancel()
-	session.running, session.takesJobs, session.jobs = false, false, newJobBook()
+	session.running, session.jobCountsKnown, session.askingForJobsWorks, session.jobs = false, false, false, newJobBook()
 	if e.cancelled {
 		return
 	}
@@ -184,7 +198,7 @@ func (e sessionEnded) apply(c *controller) {
 		"could not take jobs from GitHub, so the controller tries again after a wait",
 		"scale_set", t.name, "error", e.err, "wait", session.retry.retry.wait.String(),
 	)
-	if errors.Is(e.err, scaleset.NotFoundError) {
+	if scaleSetIsGoneFromGitHub(e.err, e.scaleSetID) {
 		log.Warn("GitHub does not know the scale set any more, so the controller looks it up again", "scale_set", t.name)
 		c.stopUsingScaleSet(t)
 	}

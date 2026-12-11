@@ -39,7 +39,7 @@ func (c *controller) registerWantedRunners(ctx context.Context) {
 func (c *controller) targetsTakingJobs() []*target {
 	var targets []*target
 	for _, t := range c.targets {
-		if t.isWanted && t.scaleSet != nil && t.scaleSet.client != nil && t.session.takesJobs {
+		if t.isWanted && t.scaleSet != nil && t.scaleSet.client != nil && t.session.jobCountsKnown {
 			targets = append(targets, t)
 		}
 	}
