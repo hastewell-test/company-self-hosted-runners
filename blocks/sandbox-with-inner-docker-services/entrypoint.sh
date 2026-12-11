@@ -65,12 +65,20 @@ stop_inner_docker_services() {
 }
 
 stop_sandbox() {
+  local exit_code_of_the_stop=$1
   if [ -n "${sandbox_process_id:-}" ]; then
     stop_inner_docker_services
     kill -TERM "$sandbox_process_id"
     wait "$sandbox_process_id"
   fi
-  exit 0
+  if [ "$INNER_DOCKER_SERVICES_MODE" = keep-running ]; then
+    exit 0
+  fi
+  if [ "$work_has_ended" = yes ]; then
+    exit "${exit_code:-0}"
+  fi
+  log "the sandbox was stopped before its work had ended, so it ends with a failure."
+  exit "$exit_code_of_the_stop"
 }
 
 note_named_images() {
@@ -113,10 +121,42 @@ create_project() {
   wait $!
 }
 
+list_inner_service_container_endings() {
+  su rootless -c "$compose_command ps --all --orphans=false --format '{{.Name}} {{.State}} {{.ExitCode}}'"
+}
+
+note_inner_services_that_did_not_succeed() {
+  local container_endings container state container_exit_code first_failed_exit_code="" any_failed=no
+  if ! container_endings=$(list_inner_service_container_endings); then
+    log "could not read how the inner Docker services ended, so the sandbox ends with a failure."
+    exit_code=1
+    return
+  fi
+  while read -r container state container_exit_code; do
+    if [ -n "$container" ] && { [ "$state" != exited ] || [ "$container_exit_code" != 0 ]; }; then
+      log "the inner Docker service container $container ended as $state with exit code $container_exit_code," \
+        "so the sandbox ends with a failure."
+      any_failed=yes
+      if [ "$container_exit_code" != 0 ]; then
+        first_failed_exit_code=${first_failed_exit_code:-$container_exit_code}
+      fi
+    fi
+  done << CONTAINER_ENDINGS
+$container_endings
+CONTAINER_ENDINGS
+  if [ "$any_failed" = yes ]; then
+    exit_code=${first_failed_exit_code:-1}
+  fi
+}
+
 run_created_project_to_the_end() {
   note_named_images
   su rootless -c "$compose_command up --no-build" &
-  wait $! || exit_code=$?
+  if wait $!; then
+    note_inner_services_that_did_not_succeed
+  else
+    exit_code=$?
+  fi
 }
 
 run_project_to_the_end() {
@@ -168,7 +208,9 @@ set_up_inner_docker_services() {
 }
 
 fail_unless_settings_are_valid
-trap stop_sandbox TERM INT
+work_has_ended=no
+trap 'stop_sandbox 143' TERM
+trap 'stop_sandbox 130' INT
 rm -f "$started_marker" "$image_preparation_failed_marker" "$problems_since_file" "$checked_since_start_marker"
 remove_leftovers_of_project_only_images
 prepare_storage
@@ -182,6 +224,7 @@ fi
 touch "$started_marker"
 
 if [ "$INNER_DOCKER_SERVICES_MODE" != keep-running ]; then
+  work_has_ended=yes
   kill -TERM "$sandbox_process_id"
 fi
 wait "$sandbox_process_id"
