@@ -18,9 +18,9 @@ log() {
 
 fail_unless_settings_are_valid() {
   case $INNER_DOCKER_SERVICES_MODE in
-    keep-running | run-to-the-end | save-images) ;;
+    keep-running | run-to-the-end) ;;
     *)
-      log "the setting INNER_DOCKER_SERVICES_MODE is none of keep-running, run-to-the-end and save-images:" \
+      log "the setting INNER_DOCKER_SERVICES_MODE is neither keep-running nor run-to-the-end:" \
         "$INNER_DOCKER_SERVICES_MODE"
       exit 1
       ;;
@@ -42,9 +42,6 @@ prepare_storage() {
     sh "$script_folder/mount-copy-on-write-storage.sh"
   fi
   chown rootless:rootless /storage
-  if [ "$INNER_DOCKER_SERVICES_MODE" = save-images ] && [ -d /images ]; then
-    chown rootless:rootless /images
-  fi
 }
 
 wait_for_docker() {
@@ -117,7 +114,11 @@ prepare_images() {
 }
 
 create_project() {
-  su rootless -c "$compose_command create" &
+  local pull_option=""
+  if [ "$IMAGE_PULL_POLICY" = never ]; then
+    pull_option="--pull never"
+  fi
+  su rootless -c "$compose_command create $pull_option" &
   wait $!
 }
 
@@ -167,7 +168,6 @@ run_project_to_the_end() {
     exit_code=$?
   fi
   su rootless -c "$compose_command down"
-  su rootless -c "sh $script_folder/project-only-images.sh remove"
   remove_replaced_images
 }
 
@@ -188,10 +188,6 @@ run_command_before_inner_docker_services() {
     "so the services start without what it would have done."
 }
 
-remove_leftovers_of_project_only_images() {
-  su rootless -c "sh $script_folder/project-only-images.sh forget"
-}
-
 set_up_inner_docker_services() {
   wait_for_docker
   stop_services_started_by_docker_itself
@@ -203,7 +199,6 @@ set_up_inner_docker_services() {
   case $INNER_DOCKER_SERVICES_MODE in
     run-to-the-end) run_project_to_the_end ;;
     keep-running) start_project ;;
-    save-images) remove_replaced_images ;;
   esac
 }
 
@@ -212,7 +207,6 @@ work_has_ended=no
 trap 'stop_sandbox 143' TERM
 trap 'stop_sandbox 130' INT
 rm -f "$started_marker" "$image_preparation_failed_marker" "$problems_since_file" "$checked_since_start_marker"
-remove_leftovers_of_project_only_images
 prepare_storage
 
 "$@" &

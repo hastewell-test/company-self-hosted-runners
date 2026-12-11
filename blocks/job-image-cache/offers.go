@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -107,7 +106,7 @@ func (o offers) blobsLinkedBy(isCounted func(offer string) bool) map[string]int6
 }
 
 func (o offers) rebuild(cache *imageCache) error {
-	if err := os.MkdirAll(o.folder, 0o755); err != nil {
+	if err := durablefile.MakeFolder(o.folder); err != nil {
 		return err
 	}
 	builtAt := time.Now()
@@ -148,7 +147,7 @@ func (o offers) build(cache *imageCache, folder, id string, builtAt time.Time, o
 	if err := o.writeReplaceable(filepath.Join(folder, replaceableFolder), offered); err != nil {
 		return err
 	}
-	return syncEverythingIn(folder)
+	return durablefile.SyncEverythingIn(folder)
 }
 
 func (o offers) writeReplaceable(folder string, offered []imagecache.Image) error {
@@ -230,13 +229,4 @@ func (o offers) removeAllButCurrent() {
 			log.Error("could not remove an earlier offer, so it stays until the next offer", "offer", entry.Name(), "error", err)
 		}
 	}
-}
-
-func syncEverythingIn(folder string) error {
-	return filepath.WalkDir(folder, func(path string, _ fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		return durablefile.SyncFile(path)
-	})
 }

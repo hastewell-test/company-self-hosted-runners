@@ -1,11 +1,13 @@
 services:
-  sandbox:
+  runner-image-fetcher:
     extends:
-      file: ../../../blocks/sandbox-with-inner-docker-services/compose.yaml
-      service: sandbox
-    healthcheck:
-      disable: true
+      file: ../../../blocks/runner-image-fetcher/compose.yaml
+      service: runner-image-fetcher
+    image: pool-runner-image-fetcher
     environment:
-      INNER_DOCKER_SERVICES_MODE: save-images
+      RUNNER_IMAGES_PROJECT_FILE: /inner-docker-services/runner-image-fetcher/runner-images.compose.yaml
+      SAVED_IMAGES_FOLDER: /storage/saved-runner-images/saved
+      SAVED_IMAGE_DIGESTS_FILE: /storage/saved-runner-images/saved-image-digests
+      LOCAL_NETWORK_ADDRESS_RANGES_FILE: /blocks/sandbox/local-network-address-ranges.txt
     volumes:
-      - ./inner-docker-services:/inner-docker-services:ro
+      - .:/inner-docker-services/runner-image-fetcher:ro

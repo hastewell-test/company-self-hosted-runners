@@ -1,0 +1,15 @@
+services:
+  runner-image-fetcher:
+    build:
+      context: ..
+      dockerfile: go-program.Dockerfile
+      target: on-docker-image
+      args:
+        PROGRAM: runner-image-fetcher
+    user: root
+    entrypoint: ["runner-image-fetcher"]
+    volumes:
+      - ..:/blocks:ro
+    tmpfs:
+      - /var/lib/docker
+      - /home/rootless/.local/share/docker

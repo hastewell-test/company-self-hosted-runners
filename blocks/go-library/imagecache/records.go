@@ -8,13 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"company-self-hosted-runners/blocks/go-library/imagelayout"
+
 	"github.com/distribution/reference"
 )
 
 const (
-	LargestRecord       = 4 << 20
-	MostLayersOfAnImage = 512
-	longestLine         = 64 << 10
+	LargestRecord = 4 << 20
+	longestLine   = 64 << 10
 )
 
 type RecordedImage struct {
@@ -118,7 +119,7 @@ func timeAndDigest(fields []string, readAt time.Time) (time.Time, string, bool) 
 		return time.Time{}, "", false
 	}
 	seconds, err := strconv.ParseInt(fields[0], 10, 64)
-	if err != nil || !IsDigest(fields[1]) {
+	if err != nil || !imagelayout.IsDigest(fields[1]) {
 		return time.Time{}, "", false
 	}
 	at := time.Unix(seconds, 0).UTC()
@@ -141,11 +142,11 @@ func parseLayers(field string) ([]string, bool) {
 		return nil, true
 	}
 	layers := strings.Split(field, ",")
-	if len(layers) > MostLayersOfAnImage {
+	if len(layers) > imagelayout.MostLayersOfAnImage {
 		return nil, false
 	}
 	for _, layer := range layers {
-		if !IsDigest(layer) {
+		if !imagelayout.IsDigest(layer) {
 			return nil, false
 		}
 	}

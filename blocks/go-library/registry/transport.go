@@ -1,4 +1,4 @@
-package main
+package registry
 
 import (
 	"errors"
@@ -28,7 +28,7 @@ func (t onlyHTTPS) RoundTrip(request *http.Request) (*http.Response, error) {
 	return t.next.RoundTrip(request)
 }
 
-func newRegistryTransport(localNetwork []netip.Prefix) http.RoundTripper {
+func newTransport(localNetwork []netip.Prefix) http.RoundTripper {
 	return onlyHTTPS{&http.Transport{
 		DialContext: (&net.Dialer{
 			Timeout: connectTimeout,
@@ -43,7 +43,7 @@ func newRegistryTransport(localNetwork []netip.Prefix) http.RoundTripper {
 	}}
 }
 
-func readAddressRanges(file string) ([]netip.Prefix, error) {
+func ReadLocalNetwork(file string) ([]netip.Prefix, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return nil, fmt.Errorf("could not read the local network address ranges: %w", err)

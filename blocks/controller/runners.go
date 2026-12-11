@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"company-self-hosted-runners/blocks/go-library/durablefile"
 	"company-self-hosted-runners/blocks/go-library/jsonfile"
 	"company-self-hosted-runners/blocks/go-library/runnerfolder"
 
@@ -102,7 +103,7 @@ func (r registrationRecords) remove(name string) error {
 }
 
 func (r registrationRecords) all() ([]registration, error) {
-	if err := os.MkdirAll(r.folder, 0o755); err != nil {
+	if err := durablefile.MakeFolder(r.folder); err != nil {
 		return nil, fmt.Errorf("could not make the folder of the registration records: %w", err)
 	}
 	files, err := os.ReadDir(r.folder)

@@ -11,10 +11,15 @@ on:
           host's processes at once, as a crash or power loss does, and starts it again; settings-change applies the
           restart settings and lets docker compose up recreate the host (settings-change:NAME=VALUE,NAME=VALUE applies
           the given settings instead); stop runs docker compose stop and starts the host again (both with no time limit,
-          timed). Test commands on the running host: kill-runners-controller kills the runners' controller and starts
+          timed); code:REF stops the host with a planned stop, checks out the commit REF of this repository and starts
+          the host again with its storage and every module allowed. Test commands on the running host:
+          kill-runners-controller kills the runners' controller and starts
           it again, as a crash does; block-slot-N ends the runner of persisted slot N and puts a container in
           the way of its next start; unblock-slot-N removes that container.
         default: btrfs
+      first-code:
+        description: A commit of this repository whose files the first phases run, or empty for the dispatched commit.
+        default: ""
       signal-issue:
         description: The issue whose new comment "next" ends the current phase.
         required: true
@@ -42,6 +47,15 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Check out the first code
+        if: inputs.first-code != ''
+        env:
+          FIRST_CODE: ${{ inputs.first-code }}
+        run: |
+          git fetch --depth 1 origin "$FIRST_CODE"
+          git checkout --detach FETCH_HEAD
+          git log --oneline -1
 
       - name: Free disk space
         run: |
@@ -209,6 +223,16 @@ jobs:
           echo "image cache incoming: $(ls -A /storage/job-image-cache/incoming 2>&1 | tr '\n' ' ')"
           echo "offers to persisted runners:"
           find /storage/job-image-cache/offers-to-persisted-runners -maxdepth 3 2>&1 | head -n 60
+          echo "saved runner images: $(cat /storage/saved-runner-images/saved-image-digests 2>&1)"
+          echo "saved runner images index: $(head -c 4000 /storage/saved-runner-images/saved/index.json 2>&1)"
+          echo "saved runner images folder: $(ls -lnA /storage/saved-runner-images 2>&1 | tr '\n' ' ')"
+          echo "old runner image fetcher folder: $(ls -A /storage/sandboxes/runner-image-fetcher 2>&1 | tr '\n' ' ')"
+          echo "runners controller folder: $(ls -lnAR /storage/runners-controller 2>&1 | tr '\n' ' ')"
+          for slot in /storage/sandboxes/persisted-runners/*/; do
+            echo "slot $slot runner Docker pulled-images record:"; head -c 4000 "$slot/storage/pulled-images" 2>&1; echo
+            echo "slot $slot job Docker pulled-images record:"
+            head -c 4000 "$slot/storage/docker/volumes/job-docker-data/_data/pulled-images" 2>&1; echo
+          done
           echo "runner template contents: $(head -c 8000 /storage/runner-template-state/template-contents.json 2>&1)"
           echo "runner template folder: $(ls -lnA /storage/sandboxes/runner-template 2>&1 | tr '\n' ' ')"
           echo "ended runner folders: $(ls -A /storage/sandboxes/ended-runners 2>&1 | tr '\n' ' ')"
@@ -216,7 +240,7 @@ jobs:
           echo "storage file system: $(stat -f -c %T /storage 2>&1)"
           for name in $(su rootless -c "docker ps --filter label=com.docker.compose.service=sandbox --format {{.Names}}"); do
             echo "images in the Docker of $name:"
-            su rootless -c "docker exec $name su rootless -c 'docker image ls'" || true
+            su rootless -c "docker exec $name su rootless -c 'docker image ls --digests'" || true
           done
           SLOTS
             docker compose exec --no-TTY host sh -c '
@@ -259,7 +283,13 @@ jobs:
                 continue
                 ;;
             esac
-            if [ "$phase" = restart ]; then
+            if [ "${phase%%:*}" = code ]; then
+              docker compose down --timeout 120
+              git fetch --depth 1 origin "${phase#code:}"
+              git checkout --detach FETCH_HEAD
+              git log --oneline -1
+              allow_only all
+            elif [ "$phase" = restart ]; then
               docker compose down --timeout 120
               allow_only all
               apply_restart_settings

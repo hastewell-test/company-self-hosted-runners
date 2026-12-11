@@ -12,17 +12,16 @@ import (
 	"syscall"
 	"time"
 
-	"company-self-hosted-runners/blocks/go-library/command"
 	"company-self-hosted-runners/blocks/go-library/copyonwrite"
 	"company-self-hosted-runners/blocks/go-library/durablefile"
 	"company-self-hosted-runners/blocks/go-library/folderlock"
 	"company-self-hosted-runners/blocks/go-library/imagecache"
+	"company-self-hosted-runners/blocks/go-library/imagelayout"
 	"company-self-hosted-runners/blocks/go-library/jsonfile"
 	"company-self-hosted-runners/blocks/go-library/runnerfolder"
 
-	"github.com/opencontainers/go-digest"
+	"github.com/distribution/reference"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -37,7 +36,7 @@ type refreshOutcome struct {
 }
 
 func refresh(ctx context.Context, s settings, retryMissing bool) (outcome refreshOutcome, err error) {
-	if err := os.MkdirAll(s.stateFolder, 0o755); err != nil {
+	if err := durablefile.MakeFolder(s.stateFolder); err != nil {
 		return outcome, fmt.Errorf("could not make the state folder: %w", err)
 	}
 	stateLock, err := folderlock.Open(ctx, s.stateFolder, syscall.LOCK_EX)
@@ -67,12 +66,6 @@ func refresh(ctx context.Context, s settings, retryMissing bool) (outcome refres
 		return refreshOutcome{holdsAllWanted: err == nil && loaded.holdsAllWanted()}, err
 	}
 	outcome.triedLoading = true
-	if err := saveProjectImages(
-		ctx, s.loaderInnerDockerServicesFile, s.runnerImagesFolder,
-		filepath.Join(imagesToLoadFolder, "project-only", "saved"),
-	); err != nil {
-		return outcome, err
-	}
 
 	nextTemplate := s.template + ".next"
 	if err := makeNextTemplate(ctx, s.template, nextTemplate, startsEmpty); err != nil {
@@ -124,19 +117,27 @@ func readWantedAndPrepareLoading(
 	if err := linkRunnerImages(s.runnerImagesFolder, filepath.Join(imagesToLoadFolder, "saved")); err != nil {
 		return wanted, false, err
 	}
-	for folder, images := range map[string][2][]imagecache.Reference{
-		"for-runner-docker": {loaded.RunnerDockerImagesHeld, wanted.RunnerDockerImagesWanted},
-		"for-job-docker":    {loaded.JobDockerImagesHeld, wanted.JobDockerImagesWanted},
-	} {
-		if err := prepareCachedImages(cache, filepath.Join(imagesToLoadFolder, folder), images[0], images[1]); err != nil {
-			return wanted, false, err
-		}
+	runner, err := imagecache.ReadRunnerImages(s.runnerImagesFolder)
+	if err != nil {
+		return wanted, false, err
 	}
-	return wanted, true, nil
+	err = prepareCachedImages(
+		cache, filepath.Join(imagesToLoadFolder, "for-runner-docker"),
+		loaded.RunnerDockerImagesHeld, wanted.RunnerDockerImagesWanted,
+		imagesToRemoveFromRunnerDocker(loaded, wanted, runner),
+	)
+	if err == nil {
+		err = prepareCachedImages(
+			cache, filepath.Join(imagesToLoadFolder, "for-job-docker"),
+			loaded.JobDockerImagesHeld, wanted.JobDockerImagesWanted,
+			noLongerWanted(loaded.JobDockerImagesHeld, wanted.JobDockerImagesWanted),
+		)
+	}
+	return wanted, err == nil, err
 }
 
 func linkRunnerImages(runnerImagesFolder, savedFolder string) error {
-	blobsFolder := filepath.Join(savedFolder, ocispec.ImageBlobsDir, string(digest.SHA256))
+	blobsFolder := imagelayout.BlobsFolder(savedFolder)
 	if err := os.MkdirAll(blobsFolder, 0o755); err != nil {
 		return err
 	}
@@ -149,7 +150,7 @@ func linkRunnerImages(runnerImagesFolder, savedFolder string) error {
 			return fmt.Errorf("could not prepare the saved runner images for loading: %w", err)
 		}
 	}
-	runnerImageBlobsFolder := filepath.Join(runnerImagesFolder, ocispec.ImageBlobsDir, string(digest.SHA256))
+	runnerImageBlobsFolder := imagelayout.BlobsFolder(runnerImagesFolder)
 	blobs, err := os.ReadDir(runnerImageBlobsFolder)
 	if err != nil {
 		return fmt.Errorf("could not read the saved runner images: %w", err)
@@ -163,7 +164,9 @@ func linkRunnerImages(runnerImagesFolder, savedFolder string) error {
 	return nil
 }
 
-func prepareCachedImages(cache *imagecache.Cache, folder string, held, wanted []imagecache.Reference) error {
+func prepareCachedImages(
+	cache *imagecache.Cache, folder string, held, wanted, toRemove []imagecache.Reference,
+) error {
 	var toLoad []imagecache.Image
 	for _, image := range cache.Images {
 		if slices.Contains(wanted, image.Reference()) && !slices.Contains(held, image.Reference()) {
@@ -176,15 +179,46 @@ func prepareCachedImages(cache *imagecache.Cache, folder string, held, wanted []
 	if err := cache.WriteImageLayouts(folder, toLoad); err != nil {
 		return err
 	}
-	return writeImagesToRemove(folder, held, wanted)
+	return writeImagesToRemove(folder, toRemove)
 }
 
-func writeImagesToRemove(folder string, held, wanted []imagecache.Reference) error {
-	var imagesToRemove strings.Builder
-	for _, reference := range held {
-		if !slices.Contains(wanted, reference) {
-			fmt.Fprintf(&imagesToRemove, "%s %s\n", reference.Digest, reference.Name)
+func noLongerWanted(held, wanted []imagecache.Reference) []imagecache.Reference {
+	return slices.DeleteFunc(slices.Clone(held), func(reference imagecache.Reference) bool {
+		return slices.Contains(wanted, reference)
+	})
+}
+
+func imagesToRemoveFromRunnerDocker(
+	loaded, wanted templateContents, runner imagecache.RunnerImages,
+) []imagecache.Reference {
+	toRemove := slices.Concat(
+		noLongerWanted(loaded.RunnerDockerImagesHeld, wanted.RunnerDockerImagesWanted),
+		earlierRunnerImages(loaded.RunnerImageDigests),
+	)
+	return slices.DeleteFunc(toRemove, func(reference imagecache.Reference) bool {
+		named, err := imagecache.ParseImageName(reference.Name)
+		return err == nil && runner.Contain(named, reference.Digest)
+	})
+}
+
+func earlierRunnerImages(earlierDigests string) []imagecache.Reference {
+	var earlier []imagecache.Reference
+	for _, line := range strings.Split(earlierDigests, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			continue
 		}
+		if named, err := reference.ParseDockerRef(fields[0]); err == nil {
+			earlier = append(earlier, imagecache.Reference{Name: named.String(), Digest: fields[1]})
+		}
+	}
+	return earlier
+}
+
+func writeImagesToRemove(folder string, toRemove []imagecache.Reference) error {
+	var imagesToRemove strings.Builder
+	for _, reference := range toRemove {
+		fmt.Fprintf(&imagesToRemove, "%s %s\n", reference.Digest, reference.Name)
 	}
 	return os.WriteFile(filepath.Join(folder, "images-to-remove"), []byte(imagesToRemove.String()), 0o644)
 }
@@ -242,10 +276,6 @@ func loadImagesInto(
 		err = removeErr
 	}
 	return made, err
-}
-
-func imagesLoadedFolderSetting() string {
-	return "IMAGES_LOADED_FOLDER_IN_STORAGE=" + imagesLoadedFolderInStorage
 }
 
 func readImagesLoaded(storageRoot *os.Root, docker string) []imagecache.Reference {
@@ -331,8 +361,13 @@ func timesGivenIn(file string, readAt time.Time) map[imagecache.Reference]time.T
 }
 
 func putTemplateInPlace(ctx context.Context, template, nextTemplate string, templateExists bool) error {
+	if err := durablefile.SyncFileSystemOf(nextTemplate); err != nil {
+		copyonwrite.Remove(ctx, nextTemplate)
+		return fmt.Errorf("could not make the next runner folder template durable: %w", err)
+	}
 	if !templateExists {
-		if err := os.Rename(nextTemplate, template); err != nil {
+		if err := durablefile.PutFolderInPlace(nextTemplate, template); err != nil {
+			copyonwrite.Remove(ctx, nextTemplate)
 			return fmt.Errorf("could not put the runner folder template in place: %w", err)
 		}
 		return nil
@@ -342,7 +377,7 @@ func putTemplateInPlace(ctx context.Context, template, nextTemplate string, temp
 		copyonwrite.Remove(ctx, nextTemplate)
 		return fmt.Errorf("could not lock the runner folder template: %w", err)
 	}
-	err = unix.Renameat2(unix.AT_FDCWD, nextTemplate, unix.AT_FDCWD, template, unix.RENAME_EXCHANGE)
+	err = durablefile.PutFolderInPlace(nextTemplate, template)
 	currentTemplateLock.Close()
 	if err != nil {
 		copyonwrite.Remove(ctx, nextTemplate)
@@ -350,31 +385,6 @@ func putTemplateInPlace(ctx context.Context, template, nextTemplate string, temp
 	}
 	if err := copyonwrite.Remove(ctx, nextTemplate); err != nil {
 		log.Error("could not remove the earlier runner folder template, so it stays until the next refresh", "error", err)
-	}
-	return nil
-}
-
-func saveProjectImages(ctx context.Context, innerDockerServicesFile, runnerImagesFolder, savedFolder string) error {
-	config := exec.CommandContext(ctx, "docker", "compose", "--file", innerDockerServicesFile, "config", "--images")
-	config.Env = append(os.Environ(), imagesLoadedFolderSetting())
-	output, err := config.Output()
-	if err != nil {
-		return fmt.Errorf("could not read which images the template image loader's project runs: %w", err)
-	}
-	runner, err := imagecache.ReadRunnerImages(runnerImagesFolder)
-	if err != nil {
-		return err
-	}
-	images := slices.DeleteFunc(
-		slices.Compact(slices.Sorted(slices.Values(strings.Fields(string(output))))),
-		func(image string) bool { return runner.Names[image] },
-	)
-	if err := os.MkdirAll(savedFolder, 0o755); err != nil {
-		return err
-	}
-	save := `set -o pipefail; docker save "$@" | tar --directory "$0" --extract`
-	if err := command.RunQuietly(ctx, "sh", append([]string{"-c", save, savedFolder}, images...)...); err != nil {
-		return fmt.Errorf("could not save the images of the template image loader's project: %w", err)
 	}
 	return nil
 }
@@ -388,7 +398,7 @@ func runLoader(ctx context.Context, composeFile, storage, imagesFolder string) e
 			os.Environ(),
 			"STORAGE_FOLDER="+storage,
 			"IMAGES_FOLDER="+imagesFolder,
-			imagesLoadedFolderSetting(),
+			"IMAGES_LOADED_FOLDER_IN_STORAGE="+imagesLoadedFolderInStorage,
 		)
 		return command
 	}

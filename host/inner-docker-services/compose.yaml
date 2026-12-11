@@ -17,12 +17,11 @@ services:
   runner-image-fetcher:
     extends:
       file: runner-image-fetcher/compose.yaml
-      service: sandbox
+      service: runner-image-fetcher
     environment:
       IMAGE_PULL_POLICY: ${IMAGE_PULL_POLICY:?}
     volumes:
-      - /storage/sandboxes/runner-image-fetcher:/storage
-      - /storage/saved-runner-images:/images
+      - /storage/saved-runner-images:/storage/saved-runner-images
 
   job-image-cache-update:
     extends:
@@ -51,7 +50,6 @@ services:
       file: ../../blocks/deduplicator/compose.yaml
       service: deduplicator
     command:
-      - /storage/sandboxes/runner-image-fetcher
       - /storage/saved-runner-images
       - *persisted-runner-folders-parent-folder
       - /storage/sandboxes/runner-template

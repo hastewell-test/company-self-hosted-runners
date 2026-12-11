@@ -211,10 +211,7 @@ func noteImageInProgress(cacheFolder string, reference imagecache.Reference) err
 }
 
 func forgetImageInProgress(cacheFolder string) error {
-	if err := os.Remove(imageInProgressFile(cacheFolder)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return durablefile.SyncFolder(cacheFolder)
+	return durablefile.Remove(imageInProgressFile(cacheFolder))
 }
 
 func (w *wantedImages) dropImageLeftInProgress(cacheFolder string) error {

@@ -2,7 +2,6 @@
 set -eu
 
 images_named_before_file=$1
-script_folder=$(dirname "$0")
 
 image_ids_named_now() {
   docker image ls --no-trunc --filter dangling=false --format '{{.ID}}'
@@ -31,14 +30,9 @@ is_in() {
 }
 
 named_image_ids=$(image_ids_named_now)
-borrowed_image_ids=$(sh "$script_folder/project-only-images.sh" borrowed-image-ids)
 : > "$images_named_before_file.new"
 while read -r image_id_before; do
-  if [ -z "$image_id_before" ] || is_in "$named_image_ids" "$image_id_before"; then
-    continue
-  elif is_in "$borrowed_image_ids" "$image_id_before"; then
-    keep_listed "$image_id_before"
-  else
+  if [ -n "$image_id_before" ] && ! is_in "$named_image_ids" "$image_id_before"; then
     remove_image_or_keep_it_listed "$image_id_before"
   fi
 done < "$images_named_before_file"

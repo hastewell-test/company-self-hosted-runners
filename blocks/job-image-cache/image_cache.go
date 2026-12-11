@@ -163,6 +163,59 @@ func (c *imageCache) dropBeyondLimits() (droppedAny bool) {
 	return len(dropped) > 0
 }
 
+func (c *imageCache) stopCachingRunnerImagesForTheRunnerDocker() error {
+	runner, err := imagecache.ReadRunnerImages(c.settings.runnerImagesFolder)
+	if err != nil {
+		log.Error("could not check whether a cached image became a runner image, so all stay cached", "error", err)
+		return nil
+	}
+	if err := c.stopCachingForTheRunnerDocker(runner); err != nil {
+		return err
+	}
+	return stopWantingForTheRunnerDocker(readWantedImages(c.Folder), runner)
+}
+
+func (c *imageCache) stopCachingForTheRunnerDocker(runner imagecache.RunnerImages) error {
+	changed := false
+	var kept []imagecache.Image
+	for _, image := range c.Images {
+		named, err := imagecache.ParseImageName(image.Name)
+		if err != nil {
+			kept = append(kept, image)
+			continue
+		}
+		dockers := dockersToCacheFor(runner, named, image.Digest, image.Dockers)
+		changed = changed || len(dockers) != len(image.Dockers)
+		if image.Dockers = dockers; len(dockers) > 0 {
+			kept = append(kept, image)
+		} else {
+			log.Info("removed a cached image", "image", image.Name, "reason", "it is a runner image, which every runner gets")
+		}
+	}
+	if !changed {
+		return nil
+	}
+	c.Images = kept
+	return c.WriteImageList()
+}
+
+func stopWantingForTheRunnerDocker(wanted *wantedImages, runner imagecache.RunnerImages) error {
+	changed := false
+	var stillWanted []wantedImage
+	for _, image := range wanted.Images {
+		dockers := dockersToCacheFor(runner, image.named, image.Digest, image.Dockers)
+		changed = changed || len(dockers) != len(image.Dockers)
+		if image.Dockers = dockers; len(dockers) > 0 {
+			stillWanted = append(stillWanted, image)
+		}
+	}
+	if !changed {
+		return nil
+	}
+	wanted.Images = stillWanted
+	return wanted.write()
+}
+
 func (c *imageCache) blobsOfferedBeside() map[string]int64 {
 	current := c.offers.currentID()
 	return c.offers.blobsLinkedBy(func(offer string) bool { return offer != current || !c.offerBuiltFromList })

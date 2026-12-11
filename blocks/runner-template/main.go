@@ -23,14 +23,13 @@ const (
 )
 
 type settings struct {
-	jobImageCacheFolder           string
-	runnerImagesFolder            string
-	runnerImageDigestsFile        string
-	template                      string
-	stateFolder                   string
-	loaderComposeFile             string
-	loaderInnerDockerServicesFile string
-	jobDockerDataVolume           string
+	jobImageCacheFolder    string
+	runnerImagesFolder     string
+	runnerImageDigestsFile string
+	template               string
+	stateFolder            string
+	loaderComposeFile      string
+	jobDockerDataVolume    string
 }
 
 func main() {
@@ -63,21 +62,19 @@ func readSettings() (settings, error) {
 		"RUNNER_FOLDER_TEMPLATE",
 		"STATE_FOLDER",
 		"TEMPLATE_IMAGE_LOADER_COMPOSE_FILE",
-		"TEMPLATE_IMAGE_LOADER_INNER_DOCKER_SERVICES_FILE",
 		"JOB_DOCKER_DATA_VOLUME_IN_STORAGE",
 	)
 	if err != nil {
 		return settings{}, err
 	}
 	s := settings{
-		jobImageCacheFolder:           required["JOB_IMAGE_CACHE_FOLDER"],
-		runnerImagesFolder:            required["RUNNER_IMAGES_FOLDER"],
-		runnerImageDigestsFile:        required["RUNNER_IMAGE_DIGESTS_FILE"],
-		template:                      required["RUNNER_FOLDER_TEMPLATE"],
-		stateFolder:                   required["STATE_FOLDER"],
-		loaderComposeFile:             required["TEMPLATE_IMAGE_LOADER_COMPOSE_FILE"],
-		loaderInnerDockerServicesFile: required["TEMPLATE_IMAGE_LOADER_INNER_DOCKER_SERVICES_FILE"],
-		jobDockerDataVolume:           required["JOB_DOCKER_DATA_VOLUME_IN_STORAGE"],
+		jobImageCacheFolder:    required["JOB_IMAGE_CACHE_FOLDER"],
+		runnerImagesFolder:     required["RUNNER_IMAGES_FOLDER"],
+		runnerImageDigestsFile: required["RUNNER_IMAGE_DIGESTS_FILE"],
+		template:               required["RUNNER_FOLDER_TEMPLATE"],
+		stateFolder:            required["STATE_FOLDER"],
+		loaderComposeFile:      required["TEMPLATE_IMAGE_LOADER_COMPOSE_FILE"],
+		jobDockerDataVolume:    required["JOB_DOCKER_DATA_VOLUME_IN_STORAGE"],
 	}
 	if !filepath.IsLocal(s.jobDockerDataVolume) {
 		return s, fmt.Errorf(

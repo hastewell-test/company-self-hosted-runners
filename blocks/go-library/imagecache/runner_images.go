@@ -1,13 +1,11 @@
 package imagecache
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
+
+	"company-self-hosted-runners/blocks/go-library/imagelayout"
 
 	"github.com/distribution/reference"
-	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
 type RunnerImages struct {
@@ -17,17 +15,13 @@ type RunnerImages struct {
 
 func ReadRunnerImages(folder string) (RunnerImages, error) {
 	images := RunnerImages{Digests: map[string]bool{}, Names: map[string]bool{}}
-	var index ocispec.Index
-	data, err := os.ReadFile(filepath.Join(folder, ocispec.ImageIndexFile))
+	index, err := imagelayout.ReadIndex(folder)
 	if err != nil {
-		return images, fmt.Errorf("could not read the saved runner images: %w", err)
-	}
-	if err := json.Unmarshal(data, &index); err != nil {
 		return images, fmt.Errorf("could not read the saved runner images: %w", err)
 	}
 	for _, manifest := range index.Manifests {
 		images.Digests[manifest.Digest.String()] = true
-		if name := manifest.Annotations[imageNameAnnotation]; name != "" {
+		if name := manifest.Annotations[imagelayout.NameAnnotation]; name != "" {
 			images.Names[name] = true
 		}
 	}

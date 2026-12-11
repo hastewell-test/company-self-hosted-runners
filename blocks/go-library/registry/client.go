@@ -1,4 +1,4 @@
-package main
+package registry
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -18,9 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"company-self-hosted-runners/blocks/go-library/imagecache"
+	"company-self-hosted-runners/blocks/go-library/imagelayout"
 
-	"github.com/containerd/platforms"
 	"github.com/distribution/reference"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -29,25 +29,14 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 	godigest "github.com/opencontainers/go-digest"
-	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
 const (
-	largestDocument               = 4 << 20
-	documentDeadline              = 5 * time.Minute
-	downloadGracePeriod           = 5 * time.Minute
-	downloadMinimumBytesPerSecond = 256 << 10
-	downloadStallLimit            = time.Minute
-	downloadCheckPeriod           = 5 * time.Second
+	documentDeadline    = 5 * time.Minute
+	downloadCheckPeriod = 5 * time.Second
 )
 
 var (
-	indexMediaTypes    = []types.MediaType{types.OCIImageIndex, types.DockerManifestList}
-	manifestMediaTypes = []types.MediaType{types.OCIManifestSchema1, types.DockerManifestSchema2}
-	configMediaTypes   = []types.MediaType{types.OCIConfigJSON, types.DockerConfigJSON}
-	layerMediaTypes    = []types.MediaType{
-		types.OCILayer, types.OCIUncompressedLayer, types.OCILayerZStd, types.DockerLayer,
-	}
 	registryRetryBackoff = remote.Backoff{Duration: time.Second, Factor: 3, Jitter: 0.1, Steps: 3}
 	retriedStatusCodes   = []int{
 		http.StatusInternalServerError,
@@ -57,77 +46,57 @@ var (
 	}
 	errRegistrySkipped = errors.New("the registry timed out or asked to wait earlier in this pass")
 	errDownloadStalled = errors.New("the download stopped making progress")
-	errDownloadTooSlow = errors.New("the download is slower than the cache's lowest download speed")
+	errDownloadTooSlow = errors.New("the download is slower than the lowest download speed taken")
 )
 
-type registryClient struct {
+type DownloadLimits struct {
+	GracePeriod           time.Duration
+	MinimumBytesPerSecond int64
+	StallLimit            time.Duration
+}
+
+type Client struct {
 	transport         http.RoundTripper
+	limits            *DownloadLimits
 	skippedRegistries map[string]bool
 }
 
-func newRegistryClient(transport http.RoundTripper) *registryClient {
-	return &registryClient{transport: transport, skippedRegistries: map[string]bool{}}
+func NewClient(localNetwork []netip.Prefix, limits *DownloadLimits) *Client {
+	return &Client{transport: newTransport(localNetwork), limits: limits, skippedRegistries: map[string]bool{}}
 }
 
-func (r *registryClient) startPass() {
+func (r *Client) StartPass() {
 	r.skippedRegistries = map[string]bool{}
 }
 
-func (r *registryClient) skips(named reference.Named) bool {
+func (r *Client) Skips(named reference.Named) bool {
 	return r.skippedRegistries[reference.Domain(named)]
 }
 
-type document struct {
-	digest    string
-	mediaType types.MediaType
-	data      []byte
+type Document struct {
+	Digest    string
+	MediaType types.MediaType
+	Data      []byte
 }
 
-type describedImage struct {
-	name     reference.Named
-	root     document
-	manifest *document
-	config   document
-	layers   []v1.Descriptor
-	diffIDs  []string
+type Image struct {
+	Name     reference.Named
+	Root     Document
+	Manifest *Document
+	Config   Document
+	Layers   []v1.Descriptor
+	DiffIDs  []string
 }
 
-func (d describedImage) documents() []document {
-	documents := []document{d.root}
-	if d.manifest != nil {
-		documents = append(documents, *d.manifest)
+func (i Image) Documents() []Document {
+	documents := []Document{i.Root}
+	if i.Manifest != nil {
+		documents = append(documents, *i.Manifest)
 	}
-	return append(documents, d.config)
+	return append(documents, i.Config)
 }
 
-func (d describedImage) image(wanted wantedImage) imagecache.Image {
-	image := imagecache.Image{
-		Name:      wanted.Name,
-		Digest:    d.root.digest,
-		MediaType: string(d.root.mediaType),
-		Size:      int64(len(d.root.data)),
-		Layers:    d.diffIDs,
-		PulledAt:  wanted.PulledAt,
-		LastUsed:  wanted.LastUse,
-		Dockers:   wanted.Dockers,
-	}
-	for _, document := range d.documents() {
-		image.Blobs = appendBlob(image.Blobs, imagecache.Blob{Digest: document.digest, Size: int64(len(document.data))})
-	}
-	for _, layer := range d.layers {
-		image.Blobs = appendBlob(image.Blobs, imagecache.Blob{Digest: layer.Digest.String(), Size: layer.Size})
-	}
-	return image
-}
-
-func appendBlob(blobs []imagecache.Blob, blob imagecache.Blob) []imagecache.Blob {
-	if slices.ContainsFunc(blobs, func(known imagecache.Blob) bool { return known.Digest == blob.Digest }) {
-		return blobs
-	}
-	return append(blobs, blob)
-}
-
-func (r *registryClient) options(ctx context.Context) []remote.Option {
+func (r *Client) options(ctx context.Context) []remote.Option {
 	return []remote.Option{
 		remote.WithContext(ctx),
 		remote.WithTransport(r.transport),
@@ -152,13 +121,16 @@ func repositoryOf(named reference.Named) (name.Repository, error) {
 	return name.NewRepository(reference.Domain(named)+"/"+reference.Path(named), name.StrictValidation)
 }
 
-func (r *registryClient) call(
+func (r *Client) call(
 	ctx context.Context, named reference.Named, deadline time.Duration, ask func(context.Context) error,
 ) error {
-	if r.skips(named) {
+	if r.Skips(named) {
 		return errRegistrySkipped
 	}
-	callCtx, cancel := context.WithTimeout(ctx, deadline)
+	callCtx, cancel := context.WithCancel(ctx)
+	if deadline > 0 {
+		callCtx, cancel = context.WithTimeout(ctx, deadline)
+	}
 	defer cancel()
 	err := ask(callCtx)
 	if err == nil || ctx.Err() != nil {
@@ -177,7 +149,7 @@ func (r *registryClient) call(
 	return err
 }
 
-func (r *registryClient) servesUnderName(
+func (r *Client) ServesUnderName(
 	ctx context.Context, named reference.Named, digest string,
 ) (v1.Descriptor, error) {
 	repository, err := repositoryOf(named)
@@ -188,62 +160,91 @@ func (r *registryClient) servesUnderName(
 	if tagged, isTagged := named.(reference.Tagged); isTagged {
 		asked = repository.Tag(tagged.Tag())
 	}
+	served, err := r.head(ctx, named, asked)
+	if err != nil {
+		return v1.Descriptor{}, err
+	}
+	if served.Digest.String() != digest {
+		return v1.Descriptor{}, errors.New("the registry serves another image under its name now")
+	}
+	return served, nil
+}
+
+func (r *Client) Find(ctx context.Context, named reference.Named) (v1.Descriptor, error) {
+	repository, err := repositoryOf(named)
+	if err != nil {
+		return v1.Descriptor{}, err
+	}
+	var asked name.Reference
+	switch named := named.(type) {
+	case reference.Digested:
+		asked = repository.Digest(named.Digest().String())
+	case reference.Tagged:
+		asked = repository.Tag(named.Tag())
+	default:
+		return v1.Descriptor{}, errors.New("the image name has neither a tag nor a digest")
+	}
+	found, err := r.head(ctx, named, asked)
+	if err != nil {
+		return v1.Descriptor{}, err
+	}
+	if digested, isDigested := named.(reference.Digested); isDigested && found.Digest.String() != digested.Digest().String() {
+		return v1.Descriptor{}, errors.New("the registry serves another image under its digest")
+	}
+	return found, nil
+}
+
+func (r *Client) head(ctx context.Context, named reference.Named, asked name.Reference) (v1.Descriptor, error) {
 	var served *v1.Descriptor
-	err = r.call(ctx, named, documentDeadline, func(ctx context.Context) error {
+	err := r.call(ctx, named, documentDeadline, func(ctx context.Context) error {
+		var err error
 		served, err = remote.Head(asked, r.options(ctx)...)
 		return err
 	})
 	if err != nil {
 		return v1.Descriptor{}, fmt.Errorf("could not ask the registry which image it serves under the name: %w", err)
 	}
-	if served.Digest.String() != digest {
-		return v1.Descriptor{}, errors.New("the registry serves another image under its name now")
-	}
 	return *served, nil
 }
 
-func (r *registryClient) describe(ctx context.Context, named reference.Named, digest string) (describedImage, error) {
-	image := describedImage{name: named}
-	served, err := r.servesUnderName(ctx, named, digest)
-	if err != nil {
-		return image, err
-	}
+func (r *Client) Describe(ctx context.Context, named reference.Named, root v1.Descriptor) (Image, error) {
+	image := Image{Name: named}
 	repository, err := repositoryOf(named)
 	if err != nil {
 		return image, err
 	}
-	if image.root, err = r.document(ctx, named, repository, served); err != nil {
+	if image.Root, err = r.document(ctx, named, repository, root); err != nil {
 		return image, err
 	}
-	manifest := image.root
-	if slices.Contains(indexMediaTypes, image.root.mediaType) {
-		chosen, err := manifestForThisPlatform(image.root.data)
+	manifest := image.Root
+	if slices.Contains(imagelayout.IndexMediaTypes, image.Root.MediaType) {
+		chosen, err := imagelayout.ManifestForThisPlatform(image.Root.Data)
 		if err != nil {
 			return image, err
 		}
 		if manifest, err = r.document(ctx, named, repository, chosen); err != nil {
 			return image, err
 		}
-		if manifest.mediaType != chosen.MediaType {
+		if manifest.MediaType != chosen.MediaType {
 			return image, errors.New("the image's index describes its platform's manifest differently than it is")
 		}
-		image.manifest = &manifest
+		image.Manifest = &manifest
 	}
-	if !slices.Contains(manifestMediaTypes, manifest.mediaType) {
-		return image, fmt.Errorf("the image is of a kind the cache does not take: %s", manifest.mediaType)
+	if !slices.Contains(imagelayout.ManifestMediaTypes, manifest.MediaType) {
+		return image, fmt.Errorf("the image is of a kind that is not taken: %s", manifest.MediaType)
 	}
-	return image, r.describeParts(ctx, named, repository, manifest.data, &image)
+	return image, r.describeParts(ctx, named, repository, manifest.Data, &image)
 }
 
-func (r *registryClient) document(
+func (r *Client) document(
 	ctx context.Context, named reference.Named, repository name.Repository, declared v1.Descriptor,
-) (document, error) {
+) (Document, error) {
 	digest := declared.Digest.String()
-	if !imagecache.IsDigest(digest) {
-		return document{}, fmt.Errorf("the registry's description %s is not named by a digest the cache takes", digest)
+	if !imagelayout.IsDigest(digest) {
+		return Document{}, fmt.Errorf("the registry's description %s is not named by a sha256 digest", digest)
 	}
-	if declared.Size < 0 || declared.Size > largestDocument {
-		return document{}, fmt.Errorf("the registry's description %s is larger than the cache takes", digest)
+	if declared.Size < 0 || declared.Size > imagelayout.LargestDescription {
+		return Document{}, fmt.Errorf("the registry's description %s is larger than descriptions taken", digest)
 	}
 	var data []byte
 	var contentType string
@@ -253,26 +254,26 @@ func (r *registryClient) document(
 		return err
 	})
 	if err != nil {
-		return document{}, fmt.Errorf("could not get %s from the registry: %w", digest, err)
+		return Document{}, fmt.Errorf("could not get %s from the registry: %w", digest, err)
 	}
 	if int64(len(data)) != declared.Size {
-		return document{}, fmt.Errorf("the registry's description %s has another size than declared", digest)
+		return Document{}, fmt.Errorf("the registry's description %s has another size than declared", digest)
 	}
 	if godigest.FromBytes(data).String() != digest {
-		return document{}, fmt.Errorf("the registry's description %s does not match its digest", digest)
+		return Document{}, fmt.Errorf("the registry's description %s does not match its digest", digest)
 	}
 	mediaType, err := mediaTypeOf(data)
 	if err != nil {
-		return document{}, fmt.Errorf("could not read the registry's description %s: %w", digest, err)
+		return Document{}, fmt.Errorf("could not read the registry's description %s: %w", digest, err)
 	}
 	headerType, _, err := mime.ParseMediaType(contentType)
 	if err != nil || types.MediaType(headerType) != mediaType {
-		return document{}, fmt.Errorf("the registry names the kind of %s differently than its content does", digest)
+		return Document{}, fmt.Errorf("the registry names the kind of %s differently than its content does", digest)
 	}
-	return document{digest: digest, mediaType: mediaType, data: data}, nil
+	return Document{Digest: digest, MediaType: mediaType, Data: data}, nil
 }
 
-func (r *registryClient) manifestOrIndex(
+func (r *Client) manifestOrIndex(
 	ctx context.Context, repository name.Repository, declared v1.Descriptor,
 ) (data []byte, contentType string, err error) {
 	signedIn, err := transport.NewWithContext(
@@ -297,7 +298,7 @@ func (r *registryClient) manifestOrIndex(
 		return nil, "", err
 	}
 	var accepted []string
-	for _, mediaType := range slices.Concat(indexMediaTypes, manifestMediaTypes) {
+	for _, mediaType := range slices.Concat(imagelayout.IndexMediaTypes, imagelayout.ManifestMediaTypes) {
 		accepted = append(accepted, string(mediaType))
 	}
 	request.Header.Set("Accept", strings.Join(accepted, ","))
@@ -331,72 +332,34 @@ func mediaTypeOf(data []byte) (types.MediaType, error) {
 	}
 }
 
-func manifestForThisPlatform(indexData []byte) (v1.Descriptor, error) {
-	index, err := v1.ParseIndexManifest(bytes.NewReader(indexData))
-	if err != nil {
-		return v1.Descriptor{}, fmt.Errorf("could not read the image's index: %w", err)
-	}
-	thisPlatform := platforms.Only(platforms.DefaultSpec())
-	var matching []v1.Descriptor
-	for _, manifest := range index.Manifests {
-		if manifest.Platform != nil && thisPlatform.Match(ociPlatform(*manifest.Platform)) &&
-			slices.Contains(manifestMediaTypes, manifest.MediaType) {
-			matching = append(matching, manifest)
-		}
-	}
-	if len(matching) == 0 {
-		return v1.Descriptor{}, errors.New("the image has no version for this machine's platform")
-	}
-	slices.SortStableFunc(matching, func(a, b v1.Descriptor) int {
-		switch {
-		case thisPlatform.Less(ociPlatform(*a.Platform), ociPlatform(*b.Platform)):
-			return -1
-		case thisPlatform.Less(ociPlatform(*b.Platform), ociPlatform(*a.Platform)):
-			return 1
-		}
-		return 0
-	})
-	return matching[0], nil
-}
-
-func ociPlatform(platform v1.Platform) ocispec.Platform {
-	return ocispec.Platform{
-		Architecture: platform.Architecture,
-		OS:           platform.OS,
-		OSVersion:    platform.OSVersion,
-		OSFeatures:   platform.OSFeatures,
-		Variant:      platform.Variant,
-	}
-}
-
-func (r *registryClient) describeParts(
-	ctx context.Context, named reference.Named, repository name.Repository, manifestData []byte, image *describedImage,
+func (r *Client) describeParts(
+	ctx context.Context, named reference.Named, repository name.Repository, manifestData []byte, image *Image,
 ) error {
 	manifest, err := v1.ParseManifest(bytes.NewReader(manifestData))
 	if err != nil {
 		return fmt.Errorf("could not read the image's manifest: %w", err)
 	}
-	if !slices.Contains(configMediaTypes, manifest.Config.MediaType) {
-		return fmt.Errorf("the image's settings are of a kind the cache does not take: %s", manifest.Config.MediaType)
+	if !slices.Contains(imagelayout.ConfigMediaTypes, manifest.Config.MediaType) {
+		return fmt.Errorf("the image's settings are of a kind that is not taken: %s", manifest.Config.MediaType)
 	}
-	if len(manifest.Layers) > imagecache.MostLayersOfAnImage {
-		return fmt.Errorf("the image has more layers than the cache takes (%d)", imagecache.MostLayersOfAnImage)
+	if len(manifest.Layers) > imagelayout.MostLayersOfAnImage {
+		return fmt.Errorf("the image has more layers than are taken (%d)", imagelayout.MostLayersOfAnImage)
 	}
 	for _, part := range append([]v1.Descriptor{manifest.Config}, manifest.Layers...) {
-		if !imagecache.IsDigest(part.Digest.String()) || part.Size < 0 || len(part.URLs) > 0 {
-			return errors.New("the image names a part that the cache cannot download by its digest")
+		if !imagelayout.IsDigest(part.Digest.String()) || part.Size < 0 || len(part.URLs) > 0 {
+			return errors.New("the image names a part that cannot be downloaded by its digest")
 		}
 	}
 	for _, layer := range manifest.Layers {
-		if !slices.Contains(layerMediaTypes, layer.MediaType) {
-			return fmt.Errorf("the image has a layer of a kind the cache does not take: %s", layer.MediaType)
+		if !slices.Contains(imagelayout.LayerMediaTypes, layer.MediaType) {
+			return fmt.Errorf("the image has a layer of a kind that is not taken: %s", layer.MediaType)
 		}
 	}
-	image.layers = manifest.Layers
-	if image.config, err = r.smallBlob(ctx, named, repository, manifest.Config); err != nil {
+	image.Layers = manifest.Layers
+	if image.Config, err = r.smallBlob(ctx, named, repository, manifest.Config); err != nil {
 		return err
 	}
-	config, err := v1.ParseConfigFile(bytes.NewReader(image.config.data))
+	config, err := v1.ParseConfigFile(bytes.NewReader(image.Config.Data))
 	if err != nil {
 		return fmt.Errorf("could not read the image's settings: %w", err)
 	}
@@ -404,16 +367,16 @@ func (r *registryClient) describeParts(
 		return errors.New("the image's settings name another number of layers than its manifest")
 	}
 	for _, diffID := range config.RootFS.DiffIDs {
-		image.diffIDs = append(image.diffIDs, diffID.String())
+		image.DiffIDs = append(image.DiffIDs, diffID.String())
 	}
 	return nil
 }
 
-func (r *registryClient) smallBlob(
+func (r *Client) smallBlob(
 	ctx context.Context, named reference.Named, repository name.Repository, part v1.Descriptor,
-) (document, error) {
-	if part.Size > largestDocument {
-		return document{}, fmt.Errorf("the part %s is larger than the cache takes", part.Digest)
+) (Document, error) {
+	if part.Size > imagelayout.LargestDescription {
+		return Document{}, fmt.Errorf("the part %s is larger than descriptions taken", part.Digest)
 	}
 	var data []byte
 	err := r.call(ctx, named, documentDeadline, func(ctx context.Context) error {
@@ -426,15 +389,15 @@ func (r *registryClient) smallBlob(
 		return err
 	})
 	if err != nil {
-		return document{}, fmt.Errorf("could not download %s: %w", part.Digest, err)
+		return Document{}, fmt.Errorf("could not download %s: %w", part.Digest, err)
 	}
 	if int64(len(data)) != part.Size {
-		return document{}, fmt.Errorf("the download of %s does not match its size", part.Digest)
+		return Document{}, fmt.Errorf("the download of %s does not match its size", part.Digest)
 	}
-	return document{digest: part.Digest.String(), mediaType: part.MediaType, data: data}, nil
+	return Document{Digest: part.Digest.String(), MediaType: part.MediaType, Data: data}, nil
 }
 
-func (r *registryClient) blobBody(
+func (r *Client) blobBody(
 	ctx context.Context, repository name.Repository, part v1.Descriptor,
 ) (io.ReadCloser, error) {
 	layer, err := remote.Layer(repository.Digest(part.Digest.String()), r.options(ctx)...)
@@ -444,12 +407,15 @@ func (r *registryClient) blobBody(
 	return layer.Compressed()
 }
 
-func downloadDeadline(totalSize int64) time.Duration {
-	seconds := totalSize / downloadMinimumBytesPerSecond
-	if seconds > int64((math.MaxInt64-downloadGracePeriod)/time.Second) {
+func (l *DownloadLimits) deadline(totalSize int64) time.Duration {
+	if l == nil {
+		return 0
+	}
+	seconds := totalSize / l.MinimumBytesPerSecond
+	if seconds > int64((math.MaxInt64-l.GracePeriod)/time.Second) {
 		return math.MaxInt64
 	}
-	return downloadGracePeriod + time.Duration(seconds)*time.Second
+	return l.GracePeriod + time.Duration(seconds)*time.Second
 }
 
 func totalSizeOf(layers []v1.Descriptor) int64 {
@@ -463,7 +429,7 @@ func totalSizeOf(layers []v1.Descriptor) int64 {
 	return total
 }
 
-func (r *registryClient) downloadLayers(
+func (r *Client) DownloadLayers(
 	ctx context.Context, named reference.Named, layers []v1.Descriptor, fileOf func(v1.Descriptor) string,
 ) error {
 	if len(layers) == 0 {
@@ -473,10 +439,10 @@ func (r *registryClient) downloadLayers(
 	if err != nil {
 		return err
 	}
-	return r.call(ctx, named, downloadDeadline(totalSizeOf(layers)), func(ctx context.Context) error {
+	return r.call(ctx, named, r.limits.deadline(totalSizeOf(layers)), func(ctx context.Context) error {
 		ctx, stop := context.WithCancel(ctx)
 		defer stop()
-		pace := watchDownloadPace(ctx, stop)
+		pace := watchDownloadPace(ctx, stop, r.limits)
 		for _, layer := range layers {
 			if err := r.downloadLayer(ctx, repository, layer, fileOf(layer), pace); err != nil {
 				return fmt.Errorf("could not download %s: %w", layer.Digest, pace.explain(err))
@@ -486,7 +452,7 @@ func (r *registryClient) downloadLayers(
 	})
 }
 
-func (r *registryClient) downloadLayer(
+func (r *Client) downloadLayer(
 	ctx context.Context, repository name.Repository, layer v1.Descriptor, file string, pace *downloadPace,
 ) error {
 	body, err := r.blobBody(ctx, repository, layer)
@@ -511,6 +477,7 @@ func (r *registryClient) downloadLayer(
 }
 
 type downloadPace struct {
+	limits       *DownloadLimits
 	startedAt    time.Time
 	received     atomic.Int64
 	lastProgress atomic.Int64
@@ -518,10 +485,12 @@ type downloadPace struct {
 	stop         context.CancelFunc
 }
 
-func watchDownloadPace(ctx context.Context, stop context.CancelFunc) *downloadPace {
-	pace := &downloadPace{startedAt: time.Now(), stop: stop}
+func watchDownloadPace(ctx context.Context, stop context.CancelFunc, limits *DownloadLimits) *downloadPace {
+	pace := &downloadPace{limits: limits, startedAt: time.Now(), stop: stop}
 	pace.lastProgress.Store(pace.startedAt.UnixNano())
-	go pace.watch(ctx)
+	if limits != nil {
+		go pace.watch(ctx)
+	}
 	return pace
 }
 
@@ -543,11 +512,12 @@ func (p *downloadPace) watch(ctx context.Context) {
 }
 
 func (p *downloadPace) problemAt(now time.Time) error {
-	if now.Sub(time.Unix(0, p.lastProgress.Load())) > downloadStallLimit {
+	if now.Sub(time.Unix(0, p.lastProgress.Load())) > p.limits.StallLimit {
 		return errDownloadStalled
 	}
-	afterGracePeriod := now.Sub(p.startedAt) - downloadGracePeriod
-	if afterGracePeriod > 0 && float64(p.received.Load()) < afterGracePeriod.Seconds()*downloadMinimumBytesPerSecond {
+	afterGracePeriod := now.Sub(p.startedAt) - p.limits.GracePeriod
+	if afterGracePeriod > 0 &&
+		float64(p.received.Load()) < afterGracePeriod.Seconds()*float64(p.limits.MinimumBytesPerSecond) {
 		return errDownloadTooSlow
 	}
 	return nil

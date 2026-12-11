@@ -1,0 +1,12 @@
+name: runner-images
+
+services:
+  runner:
+    extends:
+      file: ../../../blocks/runner/compose.yaml
+      service: runner
+
+  job-sandbox:
+    extends:
+      file: ../../../blocks/sandbox/compose.yaml
+      service: sandbox

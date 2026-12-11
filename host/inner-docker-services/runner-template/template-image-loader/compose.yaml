@@ -7,7 +7,7 @@ services:
       service: sandbox
     environment:
       INNER_DOCKER_SERVICES_MODE: run-to-the-end
-      PROJECT_ONLY_IMAGES_FOLDER: /images/project-only
+      IMAGE_PULL_POLICY: never
       JOB_DOCKER_DATA_VOLUME: ${JOB_DOCKER_DATA_VOLUME:?}
       IMAGES_LOADED_FOLDER_IN_STORAGE: ${IMAGES_LOADED_FOLDER_IN_STORAGE:?}
     volumes:

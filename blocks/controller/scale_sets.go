@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"company-self-hosted-runners/blocks/go-library/durablefile"
 	"company-self-hosted-runners/blocks/go-library/githubapp"
 	"company-self-hosted-runners/blocks/go-library/jsonfile"
 
@@ -80,7 +81,7 @@ type scaleSetRecords struct {
 }
 
 func (r scaleSetRecords) all() (map[string]scaleSetRecord, error) {
-	if err := os.MkdirAll(r.folder, 0o755); err != nil {
+	if err := durablefile.MakeFolder(r.folder); err != nil {
 		return nil, fmt.Errorf("could not make the folder of the scale set records: %w", err)
 	}
 	files, err := os.ReadDir(r.folder)

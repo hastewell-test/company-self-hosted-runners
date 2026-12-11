@@ -1,7 +1,0 @@
-name: runner-image-fetcher
-
-services:
-  runner:
-    extends:
-      file: ../../../../blocks/runner/compose.yaml
-      service: runner

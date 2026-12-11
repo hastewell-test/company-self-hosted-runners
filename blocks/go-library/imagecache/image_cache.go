@@ -13,7 +13,9 @@ import (
 	"syscall"
 	"time"
 
+	"company-self-hosted-runners/blocks/go-library/durablefile"
 	"company-self-hosted-runners/blocks/go-library/folderlock"
+	"company-self-hosted-runners/blocks/go-library/imagelayout"
 	"company-self-hosted-runners/blocks/go-library/jsonfile"
 )
 
@@ -73,7 +75,7 @@ type Cache struct {
 
 func OpenToChange(ctx context.Context, folder string, log *slog.Logger) (*Cache, error) {
 	cache := &Cache{Folder: folder, log: log}
-	if err := os.MkdirAll(cache.BlobsFolder(), 0o755); err != nil {
+	if err := durablefile.MakeFolder(cache.BlobsFolder()); err != nil {
 		return nil, fmt.Errorf("could not make the cache folder: %w", err)
 	}
 	return cache, cache.lockAndRead(ctx, syscall.LOCK_EX)
@@ -142,11 +144,11 @@ func (c *Cache) readImageList() error {
 }
 
 func (c *Cache) problemWithFilesOf(image Image) string {
-	if !IsDigest(image.Digest) || !image.HasBlob(image.Digest) {
+	if !imagelayout.IsDigest(image.Digest) || !image.HasBlob(image.Digest) {
 		return "its list entry is not well-formed"
 	}
 	for _, blob := range image.Blobs {
-		if !IsDigest(blob.Digest) {
+		if !imagelayout.IsDigest(blob.Digest) {
 			return "its list entry is not well-formed"
 		}
 		info, err := os.Stat(c.BlobFile(blob.Digest))

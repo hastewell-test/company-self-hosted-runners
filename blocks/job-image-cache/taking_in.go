@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"company-self-hosted-runners/blocks/go-library/imagecache"
+
+	"github.com/distribution/reference"
 )
 
 type takingIn struct {
@@ -121,28 +123,38 @@ func findWantedImages(
 	for _, latest := range latestPullPerName(records) {
 		pull, name := latest.pull, latest.pull.Name.String()
 		reference := imagecache.Reference{Name: name, Digest: pull.Digest}
-		if runner.Contain(pull.Name, pull.Digest) {
+		dockers := dockersToCacheFor(runner, pull.Name, pull.Digest, latest.dockers)
+		if len(dockers) == 0 {
 			continue
 		}
 		if cache.holds(reference) {
-			cache.giveToDockers(reference, latest.dockers, pull.Time)
+			cache.giveToDockers(reference, dockers, pull.Time)
 			continue
 		}
 		if cached, found := cache.named(name); found && !pull.Time.After(cached.PulledAt) {
 			continue
 		}
 		var lastUse time.Time
-		for _, docker := range latest.dockers {
+		for _, docker := range dockers {
 			lastUse = latestTime(lastUse, records[docker].LastUse(pull.Digest, pull.Layers, known))
 		}
 		if now.Sub(lastUse) <= cache.settings.limits.maxUnused {
 			wanted = append(wanted, wantedImage{
-				Name: name, Digest: pull.Digest, Dockers: latest.dockers, PulledAt: pull.Time, LastUse: lastUse,
+				Name: name, Digest: pull.Digest, Dockers: dockers, PulledAt: pull.Time, LastUse: lastUse,
 				named: pull.Name,
 			})
 		}
 	}
 	return wanted
+}
+
+func dockersToCacheFor(
+	runner imagecache.RunnerImages, named reference.Named, digest string, dockers []string,
+) []string {
+	if !runner.Contain(named, digest) {
+		return dockers
+	}
+	return slices.DeleteFunc(slices.Clone(dockers), func(docker string) bool { return docker == imagecache.RunnerDocker })
 }
 
 func (c *imageCache) holds(reference imagecache.Reference) bool {

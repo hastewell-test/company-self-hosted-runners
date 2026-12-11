@@ -18,6 +18,9 @@ func update(ctx context.Context, s settings) error {
 		return ctx.Err()
 	}
 	return withChangedCache(ctx, s, func(cache *imageCache) error {
+		if err := cache.stopCachingRunnerImagesForTheRunnerDocker(); err != nil {
+			return err
+		}
 		cache.offerAndRemoveUnusedBlobs(true)
 		return nil
 	})

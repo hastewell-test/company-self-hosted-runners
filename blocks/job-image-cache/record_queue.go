@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"company-self-hosted-runners/blocks/go-library/durablefile"
 	"company-self-hosted-runners/blocks/go-library/imagecache"
 	"company-self-hosted-runners/blocks/go-library/runnerfolder"
 )
@@ -72,10 +73,11 @@ func entrySource(entry string) string {
 }
 
 func (q recordQueue) add(kind, source, runnerFolder string, records recordsInStorage) error {
-	if err := os.MkdirAll(q.folder, 0o755); err != nil {
+	if err := durablefile.MakeFolder(q.folder); err != nil {
 		return err
 	}
-	entry := filepath.Join(q.folder, entryName(kind, source))
+	name := entryName(kind, source)
+	entry := filepath.Join(q.folder, name)
 	partial := entry + ".new"
 	defer os.RemoveAll(partial)
 	for docker, files := range records.dockers() {
@@ -88,10 +90,16 @@ func (q recordQueue) add(kind, source, runnerFolder string, records recordsInSto
 			}
 		}
 	}
-	if kind == slotEntryKind {
-		q.removeEntriesOf(kind, source)
+	if err := durablefile.SyncEverythingIn(partial); err != nil {
+		return err
 	}
-	return os.Rename(partial, entry)
+	if err := durablefile.Rename(partial, entry); err != nil {
+		return err
+	}
+	if kind == slotEntryKind {
+		q.removeEarlierEntriesOf(kind, source, name)
+	}
+	return nil
 }
 
 func copyRecord(runnerFolder, inStorage, destination string) error {
@@ -144,9 +152,9 @@ func isEntry(file os.DirEntry) bool {
 	return file.IsDir() && !strings.HasSuffix(file.Name(), ".new") && entryKind(file.Name()) != ""
 }
 
-func (q recordQueue) removeEntriesOf(kind, source string) {
+func (q recordQueue) removeEarlierEntriesOf(kind, source, latest string) {
 	for _, entry := range q.entries() {
-		if strings.HasSuffix(entry, "-"+kind+"-"+source) {
+		if entry < latest && strings.HasSuffix(entry, "-"+kind+"-"+source) {
 			q.remove(entry)
 		}
 	}

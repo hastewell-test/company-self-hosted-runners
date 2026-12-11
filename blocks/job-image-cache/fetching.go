@@ -10,25 +10,32 @@ import (
 
 	"company-self-hosted-runners/blocks/go-library/durablefile"
 	"company-self-hosted-runners/blocks/go-library/imagecache"
+	"company-self-hosted-runners/blocks/go-library/registry"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 )
 
 const lockWaitWhenStopped = 5 * time.Second
 
+var downloadLimits = registry.DownloadLimits{
+	GracePeriod:           5 * time.Minute,
+	MinimumBytesPerSecond: 256 << 10,
+	StallLimit:            time.Minute,
+}
+
 type fetching struct {
 	settings   settings
-	client     *registryClient
+	client     *registry.Client
 	lastSource string
 }
 
 func newFetching(s settings) *fetching {
-	return &fetching{settings: s, client: newRegistryClient(newRegistryTransport(s.localNetwork))}
+	return &fetching{settings: s, client: registry.NewClient(s.localNetwork, &downloadLimits)}
 }
 
 func (f *fetching) keepFetching(ctx context.Context, wake <-chan struct{}) {
 	for {
-		f.client.startPass()
+		f.client.StartPass()
 		for f.fetchNext(ctx) {
 		}
 		select {
@@ -51,7 +58,7 @@ func (f *fetching) fetchNext(ctx context.Context) bool {
 }
 
 func (f *fetching) isSkipped(wanted wantedImage) bool {
-	return f.client.skips(wanted.named)
+	return f.client.Skips(wanted.named)
 }
 
 func (f *fetching) startNext(ctx context.Context) (next wantedImage, found bool) {
@@ -97,18 +104,19 @@ func (f *fetching) fetch(ctx context.Context, wanted wantedImage) error {
 		return err
 	}
 	var image imagecache.Image
-	var described *describedImage
+	var described *registry.Image
+	served, err := f.client.ServesUnderName(ctx, named, wanted.Digest)
+	if err != nil {
+		return err
+	}
 	if hasSameContent {
-		if _, err := f.client.servesUnderName(ctx, named, wanted.Digest); err != nil {
-			return err
-		}
 		image = underAnotherName(sameContent, wanted)
 	} else {
-		found, err := f.client.describe(ctx, named, wanted.Digest)
+		found, err := f.client.Describe(ctx, named, served)
 		if err != nil {
 			return err
 		}
-		described, image = &found, found.image(wanted)
+		described, image = &found, cachedImageOf(found, wanted)
 	}
 	missing, err := f.reserve(ctx, image)
 	if err != nil {
@@ -124,6 +132,33 @@ func (f *fetching) fetch(ctx context.Context, wanted wantedImage) error {
 		}
 	}
 	return f.commit(ctx, image)
+}
+
+func cachedImageOf(described registry.Image, wanted wantedImage) imagecache.Image {
+	image := imagecache.Image{
+		Name:      wanted.Name,
+		Digest:    described.Root.Digest,
+		MediaType: string(described.Root.MediaType),
+		Size:      int64(len(described.Root.Data)),
+		Layers:    described.DiffIDs,
+		PulledAt:  wanted.PulledAt,
+		LastUsed:  wanted.LastUse,
+		Dockers:   wanted.Dockers,
+	}
+	for _, document := range described.Documents() {
+		image.Blobs = appendBlob(image.Blobs, imagecache.Blob{Digest: document.Digest, Size: int64(len(document.Data))})
+	}
+	for _, layer := range described.Layers {
+		image.Blobs = appendBlob(image.Blobs, imagecache.Blob{Digest: layer.Digest.String(), Size: layer.Size})
+	}
+	return image
+}
+
+func appendBlob(blobs []imagecache.Blob, blob imagecache.Blob) []imagecache.Blob {
+	if slices.ContainsFunc(blobs, func(known imagecache.Blob) bool { return known.Digest == blob.Digest }) {
+		return blobs
+	}
+	return append(blobs, blob)
 }
 
 func underAnotherName(sameContent imagecache.Image, wanted wantedImage) imagecache.Image {
@@ -151,7 +186,7 @@ func (f *fetching) reserve(ctx context.Context, image imagecache.Image) (missing
 	return missing, err
 }
 
-func (f *fetching) download(ctx context.Context, described describedImage, missing []imagecache.Blob) error {
+func (f *fetching) download(ctx context.Context, described registry.Image, missing []imagecache.Blob) error {
 	incoming := incomingFolder(f.settings.cacheFolder)
 	if err := emptyFolder(incoming); err != nil {
 		return err
@@ -160,20 +195,20 @@ func (f *fetching) download(ctx context.Context, described describedImage, missi
 	for _, blob := range missing {
 		isMissing[blob.Digest] = true
 	}
-	for _, document := range described.documents() {
-		if isMissing[document.digest] {
-			if err := durablefile.Write(incomingFile(incoming, document.digest), document.data); err != nil {
+	for _, document := range described.Documents() {
+		if isMissing[document.Digest] {
+			if err := durablefile.Write(incomingFile(incoming, document.Digest), document.Data); err != nil {
 				return err
 			}
 		}
 	}
 	var missingLayers []v1.Descriptor
-	for _, layer := range described.layers {
+	for _, layer := range described.Layers {
 		if isMissing[layer.Digest.String()] {
 			missingLayers = append(missingLayers, layer)
 		}
 	}
-	err := f.client.downloadLayers(ctx, described.name, missingLayers, func(layer v1.Descriptor) string {
+	err := f.client.DownloadLayers(ctx, described.Name, missingLayers, func(layer v1.Descriptor) string {
 		return incomingFile(incoming, layer.Digest.String())
 	})
 	if err != nil {

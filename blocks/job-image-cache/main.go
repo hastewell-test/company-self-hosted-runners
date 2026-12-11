@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"company-self-hosted-runners/blocks/go-library/registry"
 	"company-self-hosted-runners/blocks/go-library/setting"
 )
 
@@ -108,7 +109,7 @@ func readSettings() (settings, error) {
 		}
 		s.maxWaitingEndedRunners = maxWaitingEndedRunners
 	}
-	s.localNetwork, err = readAddressRanges(required["LOCAL_NETWORK_ADDRESS_RANGES_FILE"])
+	s.localNetwork, err = registry.ReadLocalNetwork(required["LOCAL_NETWORK_ADDRESS_RANGES_FILE"])
 	return s, err
 }
 
