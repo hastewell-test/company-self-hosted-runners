@@ -108,7 +108,7 @@ start_sandbox() {
 install_commands() {
   local command
   commands_folder=$(mktemp --directory "$RUNNER_TEMP/sandbox-commands.XXXXXX")
-  for command in sandbox-docker copy-working-directory-into-sandbox; do
+  for command in sandbox-docker bring-working-directory-into-sandbox-volume git-config-without-credentials; do
     install --mode 755 "$action_folder/commands/$command.sh" "$commands_folder/$command"
   done
   echo "$container_id" > "$commands_folder/sandbox-container-id"
@@ -116,8 +116,9 @@ install_commands() {
 
 write_command_outputs() {
   echo "sandbox-docker-path=$commands_folder/sandbox-docker" >> "$GITHUB_OUTPUT"
-  echo "copy-working-directory-into-sandbox-path=$commands_folder/copy-working-directory-into-sandbox" \
+  echo "bring-working-directory-into-sandbox-volume-path=$commands_folder/bring-working-directory-into-sandbox-volume" \
     >> "$GITHUB_OUTPUT"
+  echo "git-config-without-credentials-path=$commands_folder/git-config-without-credentials" >> "$GITHUB_OUTPUT"
 }
 
 name_job_of_sandbox_once_per_job

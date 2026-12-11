@@ -3,7 +3,8 @@ description: >-
   Starts a sandbox, which is a container with a Docker of its own. Keeps the containers of the sandbox's Docker from
   connecting to the local network. Removes the sandboxes that earlier jobs left on the same runner. The sandbox runs
   until the job ends, also when the job is cancelled, and is then stopped and removed. Makes commands that run the
-  sandbox's Docker and copy the working directory into the sandbox.
+  sandbox's Docker, bring the working directory into a volume of the sandbox's Docker, and remove credentials from Git
+  configuration.
 
 inputs:
   keep-images:
@@ -21,11 +22,25 @@ outputs:
     description: >-
       The path of a command that runs the sandbox's Docker, is called like docker itself, and always passes its
       standard input on to it.
-  copy-working-directory-into-sandbox-path:
+  bring-working-directory-into-sandbox-volume-path:
     description: >-
-      The path of a command that copies its working directory into the sandbox, to the same path, without the
-      credentials that Git configuration files hold in URLs and extra headers. It takes the owner of the copied files
-      as a user ID and a group ID, such as 1000:1000, as the containers of the sandbox's Docker see them.
+      The path of a command that brings its working directory into a volume of the sandbox's Docker. It takes the
+      volume's name and the owner of the files it writes as a user ID and a group ID, such as 1000:1000, as the
+      containers of the sandbox's Docker see them. Its first call for a volume makes the volume and copies the whole
+      working directory into it. Each later call brings in what changed in the working directory since the previous
+      call: it writes what was added or changed, with the same modes, and removes what was removed, while what only the
+      volume has stays. A text file that changed in both places since the previous call is merged with Git's own
+      three-way merge, and where both changed the same lines the working directory's lines win; for Git configuration
+      files both sides' lines are kept, the working directory's last, so its settings win. A file that is not text, a
+      file in a Git folder other than its configuration, and an entry whose type changed are taken from the working
+      directory as they are. Git configuration files go without the credentials that they hold in URLs and extra
+      headers. Calls for the same volume wait for each other, and every call has to run in the working directory of
+      the first. The command never writes through a link in the volume, and its own container in the sandbox's Docker
+      has no network and only the rights to own and change the volume's files.
+  git-config-without-credentials-path:
+    description: >-
+      The path of a command that reads Git configuration in the format of Git's configuration files and writes it
+      without the credentials that it holds in URLs and extra headers.
 
 runs:
   using: node24

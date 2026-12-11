@@ -117,10 +117,11 @@ sh "$script_folder/prevent-connections-to-local-network.sh" "$rootless_user_id"
 
 ln -sf "/run/user/$rootless_user_id/docker.sock" /run/docker.sock
 
-for command in descriptor-digest-of-image extract-into-folder keep-latest-record-lines record-container-creations \
+for command in descriptor-digest-of-image keep-latest-record-lines record-container-creations \
   record-pulled-and-made-images remove-all-but-images remove-unused-images-and-build-cache; do
   install --mode 755 "$script_folder/$command.sh" "/usr/local/bin/$command"
 done
+install --mode 755 "$script_folder/volume-tools/make-volume-tools-image.sh" /usr/local/bin/make-volume-tools-image
 
 chown rootless:rootless "$default_docker_data_folder"
 if [ -n "$docker_data_volume_folder" ]; then
