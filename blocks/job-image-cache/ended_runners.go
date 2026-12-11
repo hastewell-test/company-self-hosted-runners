@@ -111,7 +111,7 @@ func (e *endedRunners) queueArrived(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		_, err := e.queue.add(endedRunnerEntryKind, runnerFolder, filepath.Join(e.folder, runnerFolder), e.records)
+		err := e.queue.add(endedRunnerEntryKind, runnerFolder, filepath.Join(e.folder, runnerFolder), e.records)
 		if err != nil {
 			log.Error(
 				"could not take the records of an ended runner, so its images are not cached",

@@ -43,7 +43,7 @@ func queueSlotRecords(s settings) {
 			)
 			continue
 		}
-		if _, err := queue.add(slotEntryKind, slot, slotFolder, s.records); err != nil {
+		if err := queue.add(slotEntryKind, slot, slotFolder, s.records); err != nil {
 			log.Error("could not take the records of the slot", "slot", slot, "error", err)
 		}
 	}

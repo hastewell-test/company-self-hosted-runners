@@ -8,18 +8,20 @@ labels_removed_at_runner_start_file=$action_folder/compose.labels-removed-at-run
 job_of_sandbox_file=$RUNNER_TEMP/job-of-sandbox
 exit_code_when_docker_data_is_in_use=75
 
+random_id() {
+  od --address-radix=n --read-bytes=8 --format=x8 /dev/urandom | tr --delete ' '
+}
+
 name_job_of_sandbox_once_per_job() {
   if [[ ! -s $job_of_sandbox_file ]]; then
-    od --address-radix=n --read-bytes=8 --format=x8 /dev/urandom | tr --delete ' ' > "$job_of_sandbox_file"
+    random_id > "$job_of_sandbox_file"
   fi
   JOB_OF_SANDBOX=$(< "$job_of_sandbox_file")
   export JOB_OF_SANDBOX
 }
 
 name_project_of_this_start() {
-  project_name=$SANDBOX_NAME-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$JOB_OF_SANDBOX
-  project_name=${project_name,,}
-  project_name=${project_name//[^a-z0-9_-]/-}
+  project_name=sandbox-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$(random_id)
   echo "project_name=$project_name" >> "$GITHUB_STATE"
 }
 
@@ -83,7 +85,7 @@ choose_helper_options_and_compose_files() {
 
 start_sandbox_once() {
   bash "$sandbox_block_folder/run-in-sandbox-image.sh" "${helper_options[@]}" \
-    --env DOCKER_DATA_VOLUME --env COMPOSE_OVERRIDE_CONTENT --env RUNNER_NAME --env JOB_OF_SANDBOX \
+    --env DOCKER_DATA_VOLUME --env RUNNER_NAME --env JOB_OF_SANDBOX \
     --env DOCKER_DATA_VOLUME_RECORDS_KEEPING_DAYS --env DOCKER_DATA_VOLUME_CONTAINER_CREATIONS_RECORD \
     --env DOCKER_DATA_VOLUME_PULLED_IMAGES_RECORD --env DOCKER_DATA_VOLUME_MADE_IMAGES_RECORD \
     --volume "$action_folder:$action_folder:ro" \

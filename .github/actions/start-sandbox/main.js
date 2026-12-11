@@ -33,11 +33,7 @@ function runShellScript(scriptName, environment = {}) {
 }
 
 function startSandbox() {
-  runShellScript("start-sandbox-of-job.sh", {
-    SANDBOX_NAME: process.env["INPUT_NAME"],
-    COMPOSE_OVERRIDE_CONTENT: process.env["INPUT_COMPOSE-OVERRIDE-CONTENT"],
-    KEEP_IMAGES: process.env["INPUT_KEEP-IMAGES"],
-  });
+  runShellScript("start-sandbox-of-job.sh", { KEEP_IMAGES: process.env["INPUT_KEEP-IMAGES"] });
 }
 
 if (require.main === module) {

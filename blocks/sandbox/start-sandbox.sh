@@ -4,7 +4,6 @@ set -eu
 project_name=${1:?}
 shift
 docker_data_volume=${DOCKER_DATA_VOLUME:-}
-compose_override_content=${COMPOSE_OVERRIDE_CONTENT:-}
 sandbox_block_folder=$(dirname "$0")
 exit_code_when_docker_data_is_in_use=75
 
@@ -18,12 +17,6 @@ use_compose_files() {
   for file in "$@"; do
     COMPOSE_FILE=$COMPOSE_FILE:$file
   done
-  if [ -n "$compose_override_content" ]; then
-    override_file=$(mktemp)
-    trap 'rm -f "$override_file"' EXIT
-    printf '%s\n' "$compose_override_content" > "$override_file"
-    COMPOSE_FILE=$COMPOSE_FILE:$override_file
-  fi
   export COMPOSE_PROJECT_NAME="$project_name" COMPOSE_FILE
 }
 

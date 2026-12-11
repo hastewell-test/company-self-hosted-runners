@@ -6,14 +6,6 @@ description: >-
   sandbox's Docker and copy the working directory into the sandbox.
 
 inputs:
-  name:
-    description: The name of the sandbox. Two sandboxes in one job need different names.
-    default: sandbox
-  compose-override-content:
-    description: >-
-      The content of a Compose file that is merged over the sandbox's own Compose files. The sandbox is the service
-      named sandbox in them. The default changes nothing.
-    default: "services: {}"
   keep-images:
     description: >-
       Whether the images in the sandbox's Docker outlive the sandbox, which is true or false. Its containers, volumes

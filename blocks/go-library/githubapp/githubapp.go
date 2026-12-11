@@ -96,17 +96,17 @@ func (a App) InstallationID(ctx context.Context, configURL string) (int64, error
 	if err != nil {
 		return 0, err
 	}
-	return installationID(ctx, configURL, appJWT)
+	return askGitHubForInstallationID(ctx, configURL, appJWT)
 }
 
-func installationID(ctx context.Context, configURL, appJWT string) (int64, error) {
+func askGitHubForInstallationID(ctx context.Context, configURL, appJWT string) (int64, error) {
 	placePath, err := PlaceAPIPath(configURL)
 	if err != nil {
 		return 0, err
 	}
 	apiPath := placePath + "/installation"
 	var installation struct{ ID int64 }
-	status, err := CallAPI(ctx, http.MethodGet, apiPath, appJWT, &installation)
+	status, err := callAPI(ctx, apiPath, appJWT, &installation)
 	if err != nil {
 		return 0, fmt.Errorf("could not ask GitHub for the app's installation: %w", err)
 	}
@@ -122,36 +122,8 @@ func installationID(ctx context.Context, configURL, appJWT string) (int64, error
 	return installation.ID, nil
 }
 
-func (a App) AccessToken(ctx context.Context, configURL string) (string, error) {
-	appJWT, err := a.JWT(ctx)
-	if err != nil {
-		return "", err
-	}
-	installationID, err := installationID(ctx, configURL, appJWT)
-	if err != nil {
-		return "", err
-	}
-	var accessToken struct{ Token string }
-	status, err := CallAPI(
-		ctx, http.MethodPost, fmt.Sprintf("app/installations/%d/access_tokens", installationID), appJWT, &accessToken,
-	)
-	if err != nil {
-		return "", fmt.Errorf("could not ask GitHub for an access token of the app: %w", err)
-	}
-	if status != http.StatusCreated || accessToken.Token == "" {
-		return "", fmt.Errorf(
-			"could not get an access token of the app (GitHub answered %d %s)", status, http.StatusText(status),
-		)
-	}
-	return accessToken.Token, nil
-}
-
-func RevokeAccessToken(ctx context.Context, accessToken string) {
-	CallAPI(context.WithoutCancel(ctx), http.MethodDelete, "installation/token", accessToken, nil)
-}
-
-func CallAPI(ctx context.Context, method, apiPath, token string, answer any) (int, error) {
-	request, err := http.NewRequestWithContext(ctx, method, apiAddress+apiPath, nil)
+func callAPI(ctx context.Context, apiPath, token string, answer any) (int, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, apiAddress+apiPath, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -162,7 +134,7 @@ func CallAPI(ctx context.Context, method, apiPath, token string, answer any) (in
 		return 0, err
 	}
 	defer response.Body.Close()
-	if answer != nil && response.StatusCode >= 200 && response.StatusCode < 300 {
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		json.NewDecoder(response.Body).Decode(answer)
 	}
 	return response.StatusCode, nil

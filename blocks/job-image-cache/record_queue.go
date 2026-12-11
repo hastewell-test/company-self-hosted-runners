@@ -71,28 +71,27 @@ func entrySource(entry string) string {
 	return kindAndSource
 }
 
-func (q recordQueue) add(kind, source, runnerFolder string, records recordsInStorage) (string, error) {
+func (q recordQueue) add(kind, source, runnerFolder string, records recordsInStorage) error {
 	if err := os.MkdirAll(q.folder, 0o755); err != nil {
-		return "", err
+		return err
 	}
-	name := entryName(kind, source)
-	entry := filepath.Join(q.folder, name)
+	entry := filepath.Join(q.folder, entryName(kind, source))
 	partial := entry + ".new"
 	defer os.RemoveAll(partial)
 	for docker, files := range records.dockers() {
 		if err := os.MkdirAll(filepath.Join(partial, docker), 0o755); err != nil {
-			return "", err
+			return err
 		}
 		for record, inStorage := range files.byName() {
 			if err := copyRecord(runnerFolder, inStorage, filepath.Join(partial, docker, record)); err != nil {
-				return "", err
+				return err
 			}
 		}
 	}
 	if kind == slotEntryKind {
 		q.removeEntriesOf(kind, source)
 	}
-	return name, os.Rename(partial, entry)
+	return os.Rename(partial, entry)
 }
 
 func copyRecord(runnerFolder, inStorage, destination string) error {
