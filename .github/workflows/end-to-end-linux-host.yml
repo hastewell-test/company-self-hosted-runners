@@ -176,9 +176,9 @@ jobs:
                 ;;
               freeze-pool-docker)
                 docker compose exec --no-TTY host sh <<'FREEZE' || return 1
-          ps -o pid,ppid,user,args | grep -E 'dockerd|rootlesskit|local/bin/control[l]er'
+          ps -o pid,ppid,user,args | grep -E 'dockerd|rootlesskit|control[l]er'
           dockerd=$(pgrep -o -x dockerd)
-          controller=$(pgrep -f 'local/bin/control[l]er')
+          controller=$(pgrep -x controller)
           echo "host dockerd $dockerd, controller $controller"
           if [ -z "$dockerd" ] || [ "$(echo "$controller" | wc -w)" != 1 ]; then echo "not found"; exit 1; fi
           echo "freezing dockerd at $(date -u +%H:%M:%S)"; kill -STOP "$dockerd"
