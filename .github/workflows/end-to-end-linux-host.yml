@@ -10,7 +10,9 @@ on:
           rejecting IPv6 (btrfs:NAME=VALUE,NAME=VALUE and the like apply the given settings first); restart starts the host again with its storage and every module allowed; hard-stop kills the
           host's processes at once, as a crash or power loss does, and starts it again; settings-change applies the
           restart settings and lets docker compose up recreate the host (settings-change:NAME=VALUE,NAME=VALUE applies
-          the given settings instead); stop runs docker compose stop and starts the host again (both with no time limit,
+          the given settings instead; settings-change:from-signal-issue applies the settings, separated by commas, of the
+          newest comment on the signal issue that starts with "settings "); restore-key writes the app key from the
+          secret into host/.env again and lets docker compose up recreate the host; stop runs docker compose stop and starts the host again (both with no time limit,
           timed); code:REF stops the host with a planned stop, checks out the commit REF of this repository and starts
           the host again with its storage and every module allowed. Test commands on the running host:
           kill-runners-controller kills the runners' controller and starts
@@ -555,6 +557,7 @@ jobs:
               > "../phase-$1-inner.log" 2>&1 || true
           }
 
+          run_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           python3 -m http.server 8080 --bind 0.0.0.0 > /dev/null 2>&1 &
           address=$(hostname -I | awk '{print $1}')
           gh api "repos/$GITHUB_REPOSITORY/issues/$SIGNAL_ISSUE/comments" -f body="host address $address" > /dev/null
@@ -602,6 +605,14 @@ jobs:
               remove_setting GITHUB_APP_PRIVATE_KEY
               printf 'GITHUB_APP_PRIVATE_KEY="%s"\n' "$APP_PRIVATE_KEY" >> .env
               echo "app key restored from the secret, recreate starts at $(date -u +%H:%M:%SZ)"
+            elif [ "$phase" = settings-change:from-signal-issue ]; then
+              settings=$(gh api "repos/$GITHUB_REPOSITORY/issues/$SIGNAL_ISSUE/comments?since=$run_started&per_page=100" \
+                --jq '[.[] | select(.body | startswith("settings "))] | last | .body // ""')
+              settings=${settings#settings }
+              if [ -z "$settings" ]; then echo "no settings comment on the signal issue"; exit 1; fi
+              echo "settings from the signal issue: $settings"
+              apply_restart_settings "$(tr , '\n' <<< "$settings")"
+              echo "settings changed, recreate starts at $(date -u +%H:%M:%SZ)"
             elif [ "${phase%%:*}" = settings-change ]; then
               if [ "$phase" = settings-change ]; then apply_restart_settings; else apply_restart_settings "$(tr , '\n' <<< "${phase#*:}")"; fi
               echo "settings changed, recreate starts at $(date -u +%H:%M:%SZ)"
