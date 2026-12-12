@@ -1,9 +1,10 @@
 services:
-  runner-image-fetcher:
+  fetch:
     extends:
       file: ../../../blocks/runner-image-fetcher/compose.yaml
       service: runner-image-fetcher
     image: pool-runner-image-fetcher
+    command: ["fetch"]
     environment:
       RUNNER_IMAGES_PROJECT_FILE: /inner-docker-services/runner-image-fetcher/runner-images.compose.yaml
       SAVED_IMAGES_FOLDER: /storage/saved-runner-images/saved
@@ -11,3 +12,9 @@ services:
       LOCAL_NETWORK_ADDRESS_RANGES_FILE: /blocks/sandbox/local-network-address-ranges.txt
     volumes:
       - .:/inner-docker-services/runner-image-fetcher:ro
+      - /storage/saved-runner-images:/storage/saved-runner-images
+
+  keep-fetching:
+    extends:
+      service: fetch
+    command: ["keep-fetching"]

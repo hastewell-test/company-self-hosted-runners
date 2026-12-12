@@ -88,6 +88,7 @@ func readTarget(name, settingsPrefix string, sources []*runnerSource) (*target, 
 	}
 	t.settings = nameAndPlace
 	t.settings.Labels = labels
+	t.settings.RunnerSelfUpdateIsOff = true
 	if t.runnerNames, err = newRunnerNamer(t.settings.Name); err != nil {
 		return nil, err
 	}
@@ -99,7 +100,7 @@ func readScaleSetNameAndPlace(settingsPrefix string) (scaleSetSettings, error) {
 	if err != nil {
 		return scaleSetSettings{}, err
 	}
-	if _, err := githubapp.PlaceAPIPath(settings[settingsPrefix+"URL"]); err != nil {
+	if _, err := githubapp.ReadPlace(settings[settingsPrefix+"URL"]); err != nil {
 		return scaleSetSettings{}, err
 	}
 	return scaleSetSettings{
@@ -149,14 +150,12 @@ func checkLabelsAreNotShared(targets []*target) error {
 			if !first.isWanted || !second.isWanted {
 				continue
 			}
-			for _, label := range first.settings.Labels {
-				if slices.ContainsFunc(second.settings.Labels, func(other string) bool { return strings.EqualFold(other, label) }) {
-					return fmt.Errorf(
-						"the %s and %s scale sets both have the label %q, so GitHub would choose between them "+
-							"at random for a job that asks for it; give each scale set labels of its own",
-						first.name, second.name, label,
-					)
-				}
+			if label := first.settings.labelSharedWith(second.settings); label != "" {
+				return fmt.Errorf(
+					"the %s and %s scale sets both have the label %q, so GitHub would choose between them "+
+						"at random for a job that asks for it; give each scale set labels of its own",
+					first.name, second.name, label,
+				)
 			}
 		}
 	}

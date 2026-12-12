@@ -13,6 +13,23 @@ random_id() {
   od --address-radix=n --read-bytes=8 --format=x8 /dev/urandom | tr --delete ' '
 }
 
+read_keep_images_input() {
+  local value=${KEEP_IMAGES-}
+  local trimmed=${value#"${value%%[![:space:]]*}"}
+  trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
+  case $trimmed in
+    true | True | TRUE) keep_images=true ;;
+    false | False | FALSE) keep_images=false ;;
+    *)
+      value=${value//'%'/%25}
+      value=${value//$'\r'/%0D}
+      value=${value//$'\n'/%0A}
+      echo "::error::The input keep-images is neither true nor false (true, True, TRUE, false, False or FALSE): $value"
+      exit 1
+      ;;
+  esac
+}
+
 name_job_of_sandbox_once_per_job() {
   if [[ ! -s $job_of_sandbox_file ]]; then
     random_id > "$job_of_sandbox_file"
@@ -56,7 +73,7 @@ remove_sandboxes_that_earlier_jobs_left_on_the_runner() {
 
 choose_docker_data_volume() {
   DOCKER_DATA_VOLUME=""
-  if [[ $KEEP_IMAGES == true ]]; then
+  if [[ $keep_images == true ]]; then
     DOCKER_DATA_VOLUME=${SANDBOX_DOCKER_DATA_VOLUME:-}
     if [[ -z $DOCKER_DATA_VOLUME ]]; then
       echo "The runner offers no place to keep images, so the sandbox's images end with it"
@@ -130,6 +147,7 @@ write_command_outputs() {
   echo "git-config-without-credentials-path=$commands_folder/git-config-without-credentials" >> "$GITHUB_OUTPUT"
 }
 
+read_keep_images_input
 name_job_of_sandbox_once_per_job
 name_project_of_this_start
 lift_user_namespace_limit_on_github_hosted_runner

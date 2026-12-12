@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -26,6 +27,17 @@ func Required(names ...string) (map[string]string, error) {
 		}
 	}
 	return values, nil
+}
+
+func PathInsideStorage(name string) (string, error) {
+	path := Text(name)
+	if path == "" {
+		return "", fmt.Errorf("the setting %s is missing", name)
+	}
+	if !filepath.IsLocal(path) {
+		return "", fmt.Errorf("the setting %s is not a path inside a storage: %q", name, path)
+	}
+	return path, nil
 }
 
 func YesOrNo(name string) (bool, error) {

@@ -8,6 +8,7 @@ runner_program_folder=/home/runner
 runners_folder=/storage/runners
 just_in_time_runner_folder=$runners_folder/just-in-time
 installed_marker=.runner-program-installed
+claim_hook=/blocks/runner/claim-runner-for-job.sh
 leftovers_label_key=removed-at-start-of-runner
 
 group_ids=$(id --groups runner | tr ' ' ,),$(stat --format %g /var/run/docker.sock)
@@ -42,7 +43,7 @@ install_runner_program() {
     mv "$folder.new" "$folder"
   elif ! runner_program_is_installed_in "$folder"; then
     rm --force "$folder/$installed_marker"
-    rm --recursive --force "$folder/bin" "$folder"/bin.* "$folder/externals" "$folder"/externals.* "$folder/_work/_update"
+    rm --recursive --force "$folder/bin" "$folder/externals"
     copy_runner_program_into "$folder"
   fi
 }
@@ -63,18 +64,40 @@ remove_leftovers_of_earlier_jobs() {
   done
 }
 
+prepare_claims_folder() {
+  if [ -L "$CLAIMS_FOLDER" ] || { [ -e "$CLAIMS_FOLDER" ] && [ ! -d "$CLAIMS_FOLDER" ]; }; then
+    rm --force "$CLAIMS_FOLDER"
+  fi
+  install --directory --owner=runner --group=runner "$CLAIMS_FOLDER"
+  if ! find "$CLAIMS_FOLDER" -mindepth 1 -maxdepth 1 ! -name "$REGISTRATION" -exec rm --recursive --force {} +; then
+    log "could not remove all claims of earlier runners, so the rest stays until the runner program starts again."
+  fi
+}
+
+runner_is_claimed_for_its_ending() {
+  [ -L "$CLAIM_FILE_OF_THIS_RUNNER" ] || [ -e "$CLAIM_FILE_OF_THIS_RUNNER" ]
+}
+
 prepare_just_in_time_runner() {
   install_runner_program "$just_in_time_runner_folder"
 }
 
 run_just_in_time_runner() {
+  : "${CLAIMS_FOLDER:?}" "${REGISTRATION:?}"
+  export CLAIM_FILE_OF_THIS_RUNNER=$CLAIMS_FOLDER/$REGISTRATION
   install_runner_program "$just_in_time_runner_folder"
   cd "$just_in_time_runner_folder"
+  prepare_claims_folder
   offer_label_for_leftovers_of_jobs "$just_in_time_runner_folder"
   remove_leftovers_of_earlier_jobs
   touch "$STARTED_MARKER"
+  if runner_is_claimed_for_its_ending; then
+    log "the runner is being ended, so the runner program does not start."
+    exit 0
+  fi
   export ACTIONS_RUNNER_INPUT_JITCONFIG="$JITCONFIG"
-  exec env --unset JITCONFIG --unset STARTED_MARKER $as_runner ./run.sh
+  export ACTIONS_RUNNER_HOOK_JOB_STARTED=$claim_hook
+  exec env --unset JITCONFIG --unset STARTED_MARKER --unset CLAIMS_FOLDER --unset REGISTRATION $as_runner ./run.sh
 }
 
 case ${1:-} in

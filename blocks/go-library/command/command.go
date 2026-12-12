@@ -31,6 +31,12 @@ func RunQuietly(ctx context.Context, progressed func(), name string, arguments .
 	return command.Wait()
 }
 
+func New(ctx context.Context, name string, arguments ...string) *exec.Cmd {
+	command := exec.CommandContext(ctx, name, arguments...)
+	command.WaitDelay = waitForOutputAfterStop
+	return command
+}
+
 func AsUser(ctx context.Context, userName, name string, arguments ...string) (*exec.Cmd, error) {
 	account, err := user.Lookup(userName)
 	if err != nil {
@@ -40,10 +46,9 @@ func AsUser(ctx context.Context, userName, name string, arguments ...string) (*e
 	if err != nil {
 		return nil, fmt.Errorf("could not read the ids of the user %s: %w", userName, err)
 	}
-	command := exec.CommandContext(ctx, name, arguments...)
+	command := New(ctx, name, arguments...)
 	command.SysProcAttr = &syscall.SysProcAttr{Credential: credential}
 	command.Env = environmentOf(account)
-	command.WaitDelay = waitForOutputAfterStop
 	return command, nil
 }
 

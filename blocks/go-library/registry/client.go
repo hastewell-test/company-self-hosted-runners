@@ -44,9 +44,9 @@ var (
 		http.StatusServiceUnavailable,
 		http.StatusGatewayTimeout,
 	}
-	errRegistrySkipped = errors.New("the registry timed out or asked to wait earlier in this pass")
 	errDownloadStalled = errors.New("the download stopped making progress")
 	errDownloadTooSlow = errors.New("the download is slower than the lowest download speed taken")
+	ErrSavingDownload  = errors.New("could not save the download")
 )
 
 type DownloadLimits struct {
@@ -56,21 +56,28 @@ type DownloadLimits struct {
 }
 
 type Client struct {
-	transport         http.RoundTripper
-	limits            *DownloadLimits
-	skippedRegistries map[string]bool
+	transport http.RoundTripper
+	limits    *DownloadLimits
 }
 
 func NewClient(localNetwork []netip.Prefix, limits *DownloadLimits) *Client {
-	return &Client{transport: newTransport(localNetwork), limits: limits, skippedRegistries: map[string]bool{}}
+	return &Client{transport: newTransport(localNetwork), limits: limits}
 }
 
-func (r *Client) StartPass() {
-	r.skippedRegistries = map[string]bool{}
+type registryProblem struct {
+	err error
 }
 
-func (r *Client) Skips(named reference.Named) bool {
-	return r.skippedRegistries[reference.Domain(named)]
+func (p registryProblem) Error() string {
+	return p.err.Error()
+}
+
+func (p registryProblem) Unwrap() error {
+	return p.err
+}
+
+func IsRegistryProblem(err error) bool {
+	return errors.As(err, new(registryProblem))
 }
 
 type Document struct {
@@ -122,11 +129,8 @@ func repositoryOf(named reference.Named) (name.Repository, error) {
 }
 
 func (r *Client) call(
-	ctx context.Context, named reference.Named, deadline time.Duration, ask func(context.Context) error,
+	ctx context.Context, deadline time.Duration, ask func(context.Context) error,
 ) error {
-	if r.Skips(named) {
-		return errRegistrySkipped
-	}
 	callCtx, cancel := context.WithCancel(ctx)
 	if deadline > 0 {
 		callCtx, cancel = context.WithTimeout(ctx, deadline)
@@ -136,17 +140,53 @@ func (r *Client) call(
 	if err == nil || ctx.Err() != nil {
 		return err
 	}
-	var answer *transport.Error
-	switch {
-	case errors.As(err, &answer) && answer.StatusCode == http.StatusTooManyRequests:
-		r.skippedRegistries[reference.Domain(named)] = true
-		return fmt.Errorf("the registry asks to wait (too many requests), so it is not asked again in this pass: %w", err)
-	case errors.Is(callCtx.Err(), context.DeadlineExceeded) || errors.Is(err, errDownloadStalled) ||
-		errors.Is(err, errDownloadTooSlow):
-		r.skippedRegistries[reference.Domain(named)] = true
-		return fmt.Errorf("the registry did not answer in time, so it is not asked again in this pass: %w", err)
+	if problem := registryProblemOf(err, errors.Is(callCtx.Err(), context.DeadlineExceeded)); problem != "" {
+		return registryProblem{fmt.Errorf("%s: %w", problem, err)}
 	}
 	return err
+}
+
+func registryProblemOf(err error, deadlinePassed bool) string {
+	var answer *transport.Error
+	var timeout net.Error
+	var lookup *net.DNSError
+	var connection *net.OpError
+	switch {
+	case errors.Is(err, ErrSavingDownload) || errors.As(err, new(notPublicAddress)):
+		return ""
+	case errors.As(err, &answer):
+		switch {
+		case !answer.Temporary():
+			return ""
+		case asksToWait(answer):
+			return "the registry asks to wait (too many requests)"
+		}
+		return "the registry failed to answer"
+	case deadlinePassed || errors.Is(err, errDownloadStalled) ||
+		errors.Is(err, errDownloadTooSlow) || (errors.As(err, &timeout) && timeout.Timeout()):
+		return "the registry did not answer in time"
+	case errors.As(err, &lookup):
+		if lookup.IsNotFound {
+			return ""
+		}
+		return "the registry could not be reached"
+	case (errors.As(err, &connection) && slices.Contains([]string{"dial", "read", "write"}, connection.Op)) ||
+		isRetriedRegistryFailure(err):
+		return "the registry could not be reached"
+	}
+	return ""
+}
+
+func asksToWait(answer *transport.Error) bool {
+	if answer.StatusCode == http.StatusTooManyRequests {
+		return true
+	}
+	for _, diagnostic := range answer.Errors {
+		if diagnostic.Code == transport.TooManyRequestsErrorCode {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Client) ServesUnderName(
@@ -160,7 +200,7 @@ func (r *Client) ServesUnderName(
 	if tagged, isTagged := named.(reference.Tagged); isTagged {
 		asked = repository.Tag(tagged.Tag())
 	}
-	served, err := r.head(ctx, named, asked)
+	served, err := r.head(ctx, asked)
 	if err != nil {
 		return v1.Descriptor{}, err
 	}
@@ -184,7 +224,7 @@ func (r *Client) Find(ctx context.Context, named reference.Named) (v1.Descriptor
 	default:
 		return v1.Descriptor{}, errors.New("the image name has neither a tag nor a digest")
 	}
-	found, err := r.head(ctx, named, asked)
+	found, err := r.head(ctx, asked)
 	if err != nil {
 		return v1.Descriptor{}, err
 	}
@@ -194,9 +234,9 @@ func (r *Client) Find(ctx context.Context, named reference.Named) (v1.Descriptor
 	return found, nil
 }
 
-func (r *Client) head(ctx context.Context, named reference.Named, asked name.Reference) (v1.Descriptor, error) {
+func (r *Client) head(ctx context.Context, asked name.Reference) (v1.Descriptor, error) {
 	var served *v1.Descriptor
-	err := r.call(ctx, named, documentDeadline, func(ctx context.Context) error {
+	err := r.call(ctx, documentDeadline, func(ctx context.Context) error {
 		var err error
 		served, err = remote.Head(asked, r.options(ctx)...)
 		return err
@@ -213,7 +253,7 @@ func (r *Client) Describe(ctx context.Context, named reference.Named, root v1.De
 	if err != nil {
 		return image, err
 	}
-	if image.Root, err = r.document(ctx, named, repository, root); err != nil {
+	if image.Root, err = r.document(ctx, repository, root); err != nil {
 		return image, err
 	}
 	manifest := image.Root
@@ -222,7 +262,7 @@ func (r *Client) Describe(ctx context.Context, named reference.Named, root v1.De
 		if err != nil {
 			return image, err
 		}
-		if manifest, err = r.document(ctx, named, repository, chosen); err != nil {
+		if manifest, err = r.document(ctx, repository, chosen); err != nil {
 			return image, err
 		}
 		if manifest.MediaType != chosen.MediaType {
@@ -233,11 +273,11 @@ func (r *Client) Describe(ctx context.Context, named reference.Named, root v1.De
 	if !slices.Contains(imagelayout.ManifestMediaTypes, manifest.MediaType) {
 		return image, fmt.Errorf("the image is of a kind that is not taken: %s", manifest.MediaType)
 	}
-	return image, r.describeParts(ctx, named, repository, manifest.Data, &image)
+	return image, r.describeParts(ctx, repository, manifest.Data, &image)
 }
 
 func (r *Client) document(
-	ctx context.Context, named reference.Named, repository name.Repository, declared v1.Descriptor,
+	ctx context.Context, repository name.Repository, declared v1.Descriptor,
 ) (Document, error) {
 	digest := declared.Digest.String()
 	if !imagelayout.IsDigest(digest) {
@@ -248,7 +288,7 @@ func (r *Client) document(
 	}
 	var data []byte
 	var contentType string
-	err := r.call(ctx, named, documentDeadline, func(ctx context.Context) error {
+	err := r.call(ctx, documentDeadline, func(ctx context.Context) error {
 		var err error
 		data, contentType, err = r.manifestOrIndex(ctx, repository, declared)
 		return err
@@ -333,7 +373,7 @@ func mediaTypeOf(data []byte) (types.MediaType, error) {
 }
 
 func (r *Client) describeParts(
-	ctx context.Context, named reference.Named, repository name.Repository, manifestData []byte, image *Image,
+	ctx context.Context, repository name.Repository, manifestData []byte, image *Image,
 ) error {
 	manifest, err := v1.ParseManifest(bytes.NewReader(manifestData))
 	if err != nil {
@@ -356,7 +396,7 @@ func (r *Client) describeParts(
 		}
 	}
 	image.Layers = manifest.Layers
-	if image.Config, err = r.smallBlob(ctx, named, repository, manifest.Config); err != nil {
+	if image.Config, err = r.smallBlob(ctx, repository, manifest.Config); err != nil {
 		return err
 	}
 	config, err := v1.ParseConfigFile(bytes.NewReader(image.Config.Data))
@@ -373,13 +413,13 @@ func (r *Client) describeParts(
 }
 
 func (r *Client) smallBlob(
-	ctx context.Context, named reference.Named, repository name.Repository, part v1.Descriptor,
+	ctx context.Context, repository name.Repository, part v1.Descriptor,
 ) (Document, error) {
 	if part.Size > imagelayout.LargestDescription {
 		return Document{}, fmt.Errorf("the part %s is larger than descriptions taken", part.Digest)
 	}
 	var data []byte
-	err := r.call(ctx, named, documentDeadline, func(ctx context.Context) error {
+	err := r.call(ctx, documentDeadline, func(ctx context.Context) error {
 		body, err := r.blobBody(ctx, repository, part)
 		if err != nil {
 			return err
@@ -439,7 +479,7 @@ func (r *Client) DownloadLayers(
 	if err != nil {
 		return err
 	}
-	return r.call(ctx, named, r.limits.deadline(totalSizeOf(layers)), func(ctx context.Context) error {
+	return r.call(ctx, r.limits.deadline(totalSizeOf(layers)), func(ctx context.Context) error {
 		ctx, stop := context.WithCancel(ctx)
 		defer stop()
 		pace := watchDownloadPace(ctx, stop, r.limits)
@@ -462,18 +502,33 @@ func (r *Client) downloadLayer(
 	defer body.Close()
 	output, err := os.OpenFile(file, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrSavingDownload, err)
 	}
 	defer output.Close()
 	watched := progressReader{reader: body, progressed: pace.progressed}
-	written, err := io.Copy(output, io.LimitReader(watched, layer.Size+1))
+	written, err := io.Copy(savingWriter{output}, io.LimitReader(watched, layer.Size+1))
 	if err != nil {
 		return err
 	}
 	if written != layer.Size {
 		return errors.New("the download does not match its size")
 	}
-	return output.Sync()
+	if err := output.Sync(); err != nil {
+		return fmt.Errorf("%w: %w", ErrSavingDownload, err)
+	}
+	return nil
+}
+
+type savingWriter struct {
+	file *os.File
+}
+
+func (s savingWriter) Write(data []byte) (int, error) {
+	count, err := s.file.Write(data)
+	if err != nil {
+		return count, fmt.Errorf("%w: %w", ErrSavingDownload, err)
+	}
+	return count, nil
 }
 
 type downloadPace struct {

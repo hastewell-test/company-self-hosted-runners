@@ -8,6 +8,8 @@ services:
       PERSISTED_RUNNER_COMPOSE_FILE: /inner-docker-services/runners-controller/persisted-runner/compose.yaml
       EPHEMERAL_RUNNER_COMPOSE_FILE: /inner-docker-services/runners-controller/ephemeral-runner/compose.yaml
       PERSISTED_SCALE_SET_ADD_DEFAULT_RUNNER_LABELS: "yes"
+      STOP_WAIT_FOR_RUNNING_JOBS: ${STOP_WAIT_FOR_RUNNING_JOBS:?}
+      RUNNER_CLAIMS_IN_STORAGE: runners/claims
       JOB_DOCKER_DATA_VOLUME: ${JOB_DOCKER_DATA_VOLUME:?}
       JOB_DOCKER_DATA_VOLUME_IN_STORAGE: ${JOB_DOCKER_DATA_VOLUME_IN_STORAGE:?}
     volumes:

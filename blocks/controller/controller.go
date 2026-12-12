@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"company-self-hosted-runners/blocks/go-library/githubapp"
 	"company-self-hosted-runners/blocks/go-library/health"
+	"company-self-hosted-runners/blocks/go-library/imagecache"
 )
 
 const startedNoRunnersMessage = "started no runners, because no scale set has labels and places for runners"
@@ -20,6 +22,8 @@ type controller struct {
 	registrations                  recordFolder[registration]
 	scaleSetRecords                recordFolder[scaleSetRecord]
 	endedRunnerFoldersParentFolder string
+	recordsInStorage               imagecache.RecordsInStorage
+	runnerClaimsInStorage          string
 	runnerFolderTemplate           runnerFolderTemplate
 	start                          controllerStart
 	startedAnewAt                  time.Time
@@ -42,18 +46,9 @@ type controller struct {
 }
 
 type controllerParts struct {
-	targets                        []*target
-	sources                        runnerSources
-	registrations                  recordFolder[registration]
-	scaleSetRecords                recordFolder[scaleSetRecord]
-	startedAnew                    runnersStartedAnewRecord
-	endedRunnerFoldersParentFolder string
-	runnerFolderTemplate           runnerFolderTemplate
-	templateMaker                  *templateMaker
-	app                            githubapp.App
-	appUnusable                    error
-	host                           string
-	problems                       *health.Problems
+	settings
+	host     string
+	problems *health.Problems
 }
 
 type event interface {
@@ -66,20 +61,25 @@ func newController(parts controllerParts) (*controller, error) {
 		sources:                        parts.sources,
 		scaleSets:                      map[string]*scaleSet{},
 		runners:                        map[string]*runner{},
-		registrations:                  parts.registrations,
-		scaleSetRecords:                parts.scaleSetRecords,
+		registrations:                  registrationRecordsIn(filepath.Join(parts.stateFolder, "registrations")),
+		scaleSetRecords:                scaleSetRecordsIn(filepath.Join(parts.stateFolder, "scale-sets")),
 		endedRunnerFoldersParentFolder: parts.endedRunnerFoldersParentFolder,
+		recordsInStorage:               parts.recordsInStorage,
+		runnerClaimsInStorage:          parts.runnerClaimsInStorage,
 		runnerFolderTemplate:           parts.runnerFolderTemplate,
-		start:                          controllerStart{startedAnew: parts.startedAnew, templateMaker: parts.templateMaker},
-		app:                            parts.app,
-		appUnusable:                    parts.appUnusable,
-		host:                           parts.host,
-		strayProjects:                  strayProjects{},
-		runnerFolderTidying:            map[string]*step{},
-		projectsChangedSinceListing:    map[string]bool{},
-		listingIsDue:                   true,
-		health:                         newHealthReport(parts.problems),
-		wake:                           make(chan struct{}, 1),
+		start: controllerStart{
+			startedAnew:   runnersStartedAnewRecord{file: filepath.Join(parts.stateFolder, "runners-started-anew.json")},
+			templateMaker: parts.templateMaker,
+		},
+		app:                         parts.app,
+		appUnusable:                 parts.appUnusable,
+		host:                        parts.host,
+		strayProjects:               strayProjects{},
+		runnerFolderTidying:         map[string]*step{},
+		projectsChangedSinceListing: map[string]bool{},
+		listingIsDue:                true,
+		health:                      newHealthReport(parts.problems),
+		wake:                        make(chan struct{}, 1),
 	}
 	for range parts.sources.persisted.places {
 		c.slots = append(c.slots, &slot{})
@@ -106,6 +106,7 @@ func (c *controller) startOnceProjectsAreKnown(ctx context.Context) error {
 	if err := c.loadRunners(observed); err != nil {
 		return err
 	}
+	c.endRunnersAlreadyClaimedForEnding()
 	c.followStrayProjects(observed)
 	c.knowScaleSetsOfRecordedRunners()
 	c.knowLeftoverScaleSetsOfUnwantedTargets()

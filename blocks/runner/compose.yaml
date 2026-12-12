@@ -7,7 +7,6 @@ services:
       test: ["CMD-SHELL", "test -f \"$$STARTED_MARKER\""]
       start_period: 10m
       start_interval: 2s
-    stop_grace_period: -1s
     environment:
       STARTED_MARKER: /run/runner/started
     tmpfs:

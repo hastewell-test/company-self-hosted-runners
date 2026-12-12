@@ -4,59 +4,56 @@ import (
 	"context"
 	"log/slog"
 	"os"
-	"os/signal"
-	"syscall"
 
+	"company-self-hosted-runners/blocks/go-library/programcommand"
 	"company-self-hosted-runners/blocks/go-library/setting"
 )
 
 var log = slog.New(slog.NewTextHandler(os.Stdout, nil))
 
 type settings struct {
-	offersFolder        string
-	givenImagesListFile string
-	offerLoadedFile     string
-	pulledImagesRecord  string
-	madeImagesRecord    string
+	offersFolder                            string
+	givenImagesFolder                       string
+	runnerDockerPulledImagesRecord          string
+	runnerDockerMadeImagesRecord            string
+	runnerImagesFolder                      string
+	sandboxBlockFolder                      string
+	jobDockerDataVolume                     string
+	jobDockerPulledImagesRecordInDataVolume string
+	jobDockerMadeImagesRecordInDataVolume   string
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	commands := map[string]func(context.Context, settings) error{
-		"apply-offer": applyOffer,
-	}
-	if len(os.Args) != 2 || commands[os.Args[1]] == nil {
-		log.Error("stopped, because the command is not apply-offer", "arguments", os.Args[1:])
-		os.Exit(1)
-	}
-	s, err := readSettings()
-	if err != nil {
-		log.Error("stopped, because a setting is wrong", "error", err)
-		os.Exit(1)
-	}
-	if err := commands[os.Args[1]](ctx, s); err != nil {
-		log.Error("stopped with an error", "error", err)
-		os.Exit(1)
-	}
+	programcommand.RunTheOneNamedByTheArgument(log, "stopped with an error", map[string]programcommand.Command{
+		"check-settings": programcommand.RunOnce(readSettings, func(context.Context, settings) error { return nil }),
+		"apply-offer":    programcommand.RunOnce(readSettings, applyOffer),
+	})
 }
 
-func readSettings() (settings, error) {
+func readSettings(context.Context) (settings, error) {
 	required, err := setting.Required(
 		"OFFERS_OF_THE_IMAGE_CACHE_FOLDER",
-		"IMAGES_GIVEN_BY_THE_IMAGE_CACHE_LIST_FILE",
-		"OFFER_LOADED_FROM_THE_IMAGE_CACHE_FILE",
+		"IMAGES_GIVEN_BY_THE_IMAGE_CACHE_FOLDER",
 		"PULLED_IMAGES_RECORD_FILE",
 		"MADE_IMAGES_RECORD_FILE",
+		"RUNNER_IMAGES_FOLDER",
+		"SANDBOX_BLOCK_FOLDER",
+		"JOB_DOCKER_DATA_VOLUME",
+		"JOB_DOCKER_PULLED_IMAGES_RECORD_IN_DATA_VOLUME",
+		"JOB_DOCKER_MADE_IMAGES_RECORD_IN_DATA_VOLUME",
 	)
 	if err != nil {
 		return settings{}, err
 	}
 	return settings{
-		offersFolder:        required["OFFERS_OF_THE_IMAGE_CACHE_FOLDER"],
-		givenImagesListFile: required["IMAGES_GIVEN_BY_THE_IMAGE_CACHE_LIST_FILE"],
-		offerLoadedFile:     required["OFFER_LOADED_FROM_THE_IMAGE_CACHE_FILE"],
-		pulledImagesRecord:  required["PULLED_IMAGES_RECORD_FILE"],
-		madeImagesRecord:    required["MADE_IMAGES_RECORD_FILE"],
+		offersFolder:                            required["OFFERS_OF_THE_IMAGE_CACHE_FOLDER"],
+		givenImagesFolder:                       required["IMAGES_GIVEN_BY_THE_IMAGE_CACHE_FOLDER"],
+		runnerDockerPulledImagesRecord:          required["PULLED_IMAGES_RECORD_FILE"],
+		runnerDockerMadeImagesRecord:            required["MADE_IMAGES_RECORD_FILE"],
+		runnerImagesFolder:                      required["RUNNER_IMAGES_FOLDER"],
+		sandboxBlockFolder:                      required["SANDBOX_BLOCK_FOLDER"],
+		jobDockerDataVolume:                     required["JOB_DOCKER_DATA_VOLUME"],
+		jobDockerPulledImagesRecordInDataVolume: required["JOB_DOCKER_PULLED_IMAGES_RECORD_IN_DATA_VOLUME"],
+		jobDockerMadeImagesRecordInDataVolume:   required["JOB_DOCKER_MADE_IMAGES_RECORD_IN_DATA_VOLUME"],
 	}, nil
 }

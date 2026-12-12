@@ -46,8 +46,12 @@ func readSavedCopy(folder, digestsFile string) savedCopy {
 	return saved
 }
 
+func (s savedCopy) namesExactly(images []runnerImage) bool {
+	return s.digestsText == digestsText(images)
+}
+
 func (s savedCopy) holdsExactly(ctx context.Context, images []runnerImage) bool {
-	if s.digestsText != digestsText(images) {
+	if !s.namesExactly(images) {
 		return false
 	}
 	for _, image := range images {
@@ -144,34 +148,50 @@ func checkSavedSize(layout string, part v1.Descriptor) error {
 	return nil
 }
 
-func writeSavedCopy(ctx context.Context, client *registry.Client, saved savedCopy, images []runnerImage) error {
+func writeSavedCopy(ctx context.Context, check *registryCheck, saved savedCopy, images []runnerImage) error {
 	next := saved.folder + ".new"
 	if err := os.RemoveAll(next); err != nil {
 		return err
 	}
-	err := writeNextCopy(ctx, client, saved, images, next)
+	err := writeNextCopy(ctx, check, saved, images, next)
 	if err == nil {
 		err = ctx.Err()
 	}
-	if err == nil {
-		err = putInPlace(saved, next, images)
+	if err != nil {
+		removeUnusedCopy(next)
+		return err
 	}
-	if removeErr := os.RemoveAll(next); removeErr != nil {
+	return putInPlace(saved, next, images)
+}
+
+func keepReplacedCopyAsPrevious(saved savedCopy, replaced string) {
+	if _, err := os.Lstat(replaced); err != nil {
+		return
+	}
+	previous := saved.folder + ".previous"
+	removeUnusedCopy(previous)
+	if err := os.Rename(replaced, previous); err != nil {
+		log.Error("could not keep the replaced copy of the runner images for those still reading it, "+
+			"so it stays until the next save removes it", "folder", replaced, "error", err)
+	}
+}
+
+func removeUnusedCopy(folder string) {
+	if err := os.RemoveAll(folder); err != nil {
 		log.Error("could not remove a copy of the runner images that is no longer used, so the next save removes it",
-			"folder", next, "error", removeErr)
+			"folder", folder, "error", err)
 	}
-	return err
 }
 
 func writeNextCopy(
-	ctx context.Context, client *registry.Client, saved savedCopy, images []runnerImage, next string,
+	ctx context.Context, check *registryCheck, saved savedCopy, images []runnerImage, next string,
 ) error {
 	if err := os.MkdirAll(imagelayout.BlobsFolder(next), 0o755); err != nil {
 		return err
 	}
 	var entries []ocispec.Descriptor
 	for _, image := range images {
-		root, err := addImage(ctx, client, saved, next, image)
+		root, err := addImage(ctx, check, saved, next, image)
 		if err != nil {
 			return fmt.Errorf("could not save the runner image %s: %w", image.reference, err)
 		}
@@ -197,7 +217,7 @@ func writeNextCopy(
 }
 
 func addImage(
-	ctx context.Context, client *registry.Client, saved savedCopy, next string, image runnerImage,
+	ctx context.Context, check *registryCheck, saved savedCopy, next string, image runnerImage,
 ) (v1.Descriptor, error) {
 	if root, isSaved := saved.rootWithDigest(image.digest); isSaved {
 		err := linkSavedImage(ctx, saved.folder, next, root)
@@ -207,11 +227,11 @@ func addImage(
 		log.Info("could not take a runner image from its saved copy, so it is downloaded again",
 			"image", image.reference, "error", err)
 	}
-	root, err := rootToDownload(ctx, client, image)
+	root, err := rootToDownload(ctx, check, image)
 	if err != nil {
 		return root, err
 	}
-	described, err := client.Describe(ctx, image.named, root)
+	described, err := check.describe(ctx, image.named, root)
 	if err != nil {
 		return root, err
 	}
@@ -226,7 +246,7 @@ func addImage(
 			missingLayers = append(missingLayers, layer)
 		}
 	}
-	return root, client.DownloadLayers(ctx, image.named, missingLayers, func(layer v1.Descriptor) string {
+	return root, check.downloadLayers(ctx, image.named, missingLayers, func(layer v1.Descriptor) string {
 		return imagelayout.BlobFile(next, layer.Digest.String())
 	})
 }
@@ -239,7 +259,7 @@ func writeNewPart(next string, description registry.Document) error {
 	return os.WriteFile(file, description.Data, 0o644)
 }
 
-func rootToDownload(ctx context.Context, client *registry.Client, image runnerImage) (v1.Descriptor, error) {
+func rootToDownload(ctx context.Context, check *registryCheck, image runnerImage) (v1.Descriptor, error) {
 	if image.found != nil {
 		return *image.found, nil
 	}
@@ -251,7 +271,7 @@ func rootToDownload(ctx context.Context, client *registry.Client, image runnerIm
 	if err != nil {
 		return v1.Descriptor{}, err
 	}
-	return client.Find(ctx, byDigest)
+	return check.find(ctx, byDigest)
 }
 
 func linkSavedImage(ctx context.Context, savedFolder, next string, root v1.Descriptor) error {
@@ -307,9 +327,11 @@ func checkSavedPart(layout string, part v1.Descriptor) error {
 
 func putInPlace(saved savedCopy, next string, images []runnerImage) error {
 	if err := durablefile.Remove(saved.digestsFile); err != nil {
+		removeUnusedCopy(next)
 		return err
 	}
 	if err := durablefile.PutFolderInPlace(next, saved.folder); err != nil {
+		removeUnusedCopy(next)
 		if saved.digestsText != "" {
 			if restoreErr := durablefile.Write(saved.digestsFile, []byte(saved.digestsText)); restoreErr != nil {
 				log.Error("could not write back which runner images are saved", "error", restoreErr)
@@ -317,5 +339,6 @@ func putInPlace(saved savedCopy, next string, images []runnerImage) error {
 		}
 		return fmt.Errorf("could not put the new copy of the runner images in place: %w", err)
 	}
+	keepReplacedCopyAsPrevious(saved, next)
 	return durablefile.Write(saved.digestsFile, []byte(digestsText(images)))
 }

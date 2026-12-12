@@ -2,13 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 
-	"company-self-hosted-runners/blocks/go-library/registry"
+	"company-self-hosted-runners/blocks/go-library/command"
 
 	"github.com/distribution/reference"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -22,10 +23,18 @@ type runnerImage struct {
 }
 
 func readRunnerImageReferences(ctx context.Context, projectFile string) ([]string, error) {
-	config := exec.CommandContext(ctx, "docker", "compose", "--file", projectFile, "config", "--images")
-	config.Stderr = os.Stderr
+	config := command.New(ctx, "docker", "compose", "--file", projectFile, "config", "--images")
+	var reason strings.Builder
+	config.Stderr = io.MultiWriter(os.Stderr, &reason)
 	output, err := config.Output()
-	if err != nil {
+	switch {
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("stopped while reading which images the runner images project names: %w", ctx.Err())
+	case err != nil && strings.TrimSpace(reason.String()) != "":
+		return nil, fmt.Errorf(
+			"could not read which images the runner images project names: %w: %s", err, strings.TrimSpace(reason.String()),
+		)
+	case err != nil:
 		return nil, fmt.Errorf("could not read which images the runner images project names: %w", err)
 	}
 	references := slices.Compact(slices.Sorted(slices.Values(strings.Fields(string(output)))))
@@ -36,52 +45,48 @@ func readRunnerImageReferences(ctx context.Context, projectFile string) ([]strin
 }
 
 func chooseRunnerImages(
-	ctx context.Context, pullPolicy string, client *registry.Client, references []string, saved savedCopy,
-) ([]runnerImage, error) {
-	var images []runnerImage
+	ctx context.Context, check *registryCheck, references []string, saved savedCopy,
+) (images []runnerImage, savedVersionsStay error, err error) {
+	var notAsked []error
 	for _, text := range references {
-		image, err := chooseRunnerImage(ctx, pullPolicy, client, text, saved)
+		image, notAskedForImage, err := chooseRunnerImage(ctx, check, text, saved)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		images = append(images, image)
+		if notAskedForImage != nil {
+			notAsked = append(notAsked, notAskedForImage)
+		}
 	}
-	return images, nil
+	return images, errors.Join(notAsked...), nil
 }
 
 func chooseRunnerImage(
-	ctx context.Context, pullPolicy string, client *registry.Client, text string, saved savedCopy,
-) (runnerImage, error) {
+	ctx context.Context, check *registryCheck, text string, saved savedCopy,
+) (image runnerImage, savedVersionStays error, err error) {
 	named, err := reference.ParseDockerRef(text)
 	if err != nil {
-		return runnerImage{}, fmt.Errorf("could not read the runner image name %q: %w", text, err)
+		return runnerImage{}, nil, fmt.Errorf("could not read the runner image name %q: %w", text, err)
 	}
-	image := runnerImage{reference: text, named: named}
+	image = runnerImage{reference: text, named: named}
 	savedDigest, isSaved := saved.digests[text]
 	if digested, isDigested := named.(reference.Digested); isDigested {
 		image.digest = digested.Digest().String()
-		return image, nil
+		return image, nil, nil
 	}
-	if pullPolicy == pullMissing && isSaved {
-		image.digest = savedDigest
-		return image, nil
-	}
-	found, err := client.Find(ctx, named)
+	found, err := check.find(ctx, named)
 	switch {
 	case ctx.Err() != nil:
-		return image, ctx.Err()
+		return image, nil, ctx.Err()
 	case err == nil:
 		image.digest, image.found = found.Digest.String(), &found
 	case isSaved:
-		log.Info(
-			"could not ask the registry for the newest version of a runner image, so its saved version stays",
-			"image", text, "error", err,
-		)
 		image.digest = savedDigest
+		return image, fmt.Errorf("could not ask the registry for the newest version of %s: %w", text, err), nil
 	default:
-		return image, fmt.Errorf("could not find the runner image %s, and it has no saved copy: %w", text, err)
+		return image, nil, fmt.Errorf("could not find the runner image %s, and it has no saved copy: %w", text, err)
 	}
-	return image, nil
+	return image, nil, nil
 }
 
 func digestsText(images []runnerImage) string {

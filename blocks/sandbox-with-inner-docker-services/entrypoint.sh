@@ -44,17 +44,14 @@ fail_unless_settings_are_valid() {
       exit 1
       ;;
   esac
-  if [ -n "$offers_of_the_image_cache_folder" ] && {
-    [ -z "${IMAGES_GIVEN_BY_THE_IMAGE_CACHE_LIST_FILE:-}" ] || [ -z "${OFFER_LOADED_FROM_THE_IMAGE_CACHE_FILE:-}" ] ||
-      [ -z "${PULLED_IMAGES_RECORD_FILE:-}" ] || [ -z "${MADE_IMAGES_RECORD_FILE:-}" ]
-  }; then
-    log "the settings IMAGES_GIVEN_BY_THE_IMAGE_CACHE_LIST_FILE, OFFER_LOADED_FROM_THE_IMAGE_CACHE_FILE," \
-      "PULLED_IMAGES_RECORD_FILE and MADE_IMAGES_RECORD_FILE are not all set, but OFFERS_OF_THE_IMAGE_CACHE_FOLDER is."
-    exit 1
-  fi
   if [ -n "$offers_of_the_image_cache_folder" ] && ! command -v persisted-runner-images > /dev/null; then
     log "the setting OFFERS_OF_THE_IMAGE_CACHE_FOLDER is set, but the sandbox's image has no persisted-runner-images" \
       "program to apply the offers."
+    exit 1
+  fi
+  if [ -n "$offers_of_the_image_cache_folder" ] && ! persisted-runner-images check-settings; then
+    log "the setting OFFERS_OF_THE_IMAGE_CACHE_FOLDER is set, but the persisted-runner-images program refused its" \
+      "settings."
     exit 1
   fi
   if [ "${volume_kept_in_storage:+set}" != "${folder_of_volume_kept_in_storage:+set}" ]; then
@@ -88,9 +85,13 @@ stop_services_started_by_docker_itself() {
 }
 
 bring_volume_kept_in_storage_to_its_definition() {
-  sh "$script_folder/bring-volume-kept-in-storage-to-its-definition.sh" &
-  wait $! || log "could not bring the volume $volume_kept_in_storage to its definition, so the sandbox goes on" \
-    "without that and tries again at its next start."
+  su rootless -c 'exec sh "$1/bring-volume-kept-in-storage-to-its-definition.sh"' sh "$script_folder" &
+  if wait $!; then
+    volume_kept_in_storage_is_at_its_definition=yes
+  else
+    log "could not bring the volume $volume_kept_in_storage to its definition, so the sandbox goes on" \
+      "without that and tries again at its next start."
+  fi
 }
 
 stop_inner_docker_services() {
@@ -136,8 +137,9 @@ note_failed_image_preparation() {
 }
 
 apply_offer_of_the_image_cache() {
-  persisted-runner-images apply-offer &
-  wait $! || log "could not give the images offered by the image cache, so the sandbox goes on without them."
+  JOB_DOCKER_DATA_VOLUME_AT_ITS_DEFINITION=$volume_kept_in_storage_is_at_its_definition \
+    persisted-runner-images apply-offer &
+  wait $! || log "could not apply the offer of the image cache, so the sandbox goes on with the images it has."
 }
 
 prepare_images() {
@@ -250,6 +252,7 @@ set_up_inner_docker_services() {
 
 fail_unless_settings_are_valid
 work_has_ended=no
+volume_kept_in_storage_is_at_its_definition=no
 trap 'stop_sandbox 143' TERM
 trap 'stop_sandbox 130' INT
 prepare_storage

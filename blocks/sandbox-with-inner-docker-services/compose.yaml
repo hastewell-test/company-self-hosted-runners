@@ -5,20 +5,20 @@ services:
       service: sandbox
     entrypoint: ["sh", "/blocks/sandbox-with-inner-docker-services/entrypoint.sh", "sh", "/sandbox/entrypoint.sh"]
     healthcheck: !reset null
-    stop_grace_period: -1s
+    stop_grace_period: 30s
     environment:
       SUBUID_AND_SUBGID_COUNT: "200000"
       DOCKER_DATA_FOLDER: /storage/docker
       INNER_DOCKER_SERVICES_MODE: keep-running
       IMAGE_PULL_POLICY: missing
       OFFERS_OF_THE_IMAGE_CACHE_FOLDER: ""
-      IMAGES_GIVEN_BY_THE_IMAGE_CACHE_LIST_FILE: ""
-      OFFER_LOADED_FROM_THE_IMAGE_CACHE_FILE: ""
       USES_COPY_ON_WRITE_STORAGE: "no"
       COMMAND_BEFORE_INNER_DOCKER_SERVICES: ""
       VOLUME_KEPT_IN_STORAGE: ""
       FOLDER_OF_VOLUME_KEPT_IN_STORAGE: ""
       INNER_DOCKER_SERVICES_FOLDER: /inner-docker-services
+      RUNNER_IMAGES_FOLDER: /images/saved
+      RUNNER_IMAGE_DIGESTS_FILE: /images/saved-image-digests
       STARTED_MARKER: /run/sandbox-with-inner-docker-services/started
       IMAGE_PREPARATION_FAILED_MARKER: /run/sandbox-with-inner-docker-services/image-preparation-failed
       HEALTH_CHECK_STATE_FILE: /run/sandbox-with-inner-docker-services/health-check-state

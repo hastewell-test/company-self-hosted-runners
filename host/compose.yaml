@@ -1,5 +1,7 @@
 name: host
 
+x-stop-wait-for-running-jobs: &stop-wait-for-running-jobs 121h
+
 services:
   host:
     extends:
@@ -13,9 +15,11 @@ services:
       args:
         PROGRAM: inner-docker-services-health-check
     pull_policy: build
+    stop_grace_period: *stop-wait-for-running-jobs
     environment:
       SUBUID_AND_SUBGID_COUNT: "1000000"
       USES_COPY_ON_WRITE_STORAGE: "yes"
+      STOP_WAIT_FOR_RUNNING_JOBS: *stop-wait-for-running-jobs
       JOB_DOCKER_DATA_VOLUME: job-docker-data
       JOB_DOCKER_DATA_VOLUME_IN_STORAGE: job-docker-data
       RUNNER_DOCKER_CONTAINER_CREATIONS_RECORD: container-creations

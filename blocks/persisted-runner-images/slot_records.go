@@ -13,12 +13,12 @@ const (
 	endOfRecordUnlessNotAFileScript = `[ ! -f "$1" ] || exec tail -c "$2" "$1"`
 )
 
-func readSlotRecords(ctx context.Context, s settings) (imagecache.Records, error) {
-	pulled, err := readEndOfRecordAsRootless(ctx, s.pulledImagesRecord)
+func (d slotDocker) readRecords(ctx context.Context) (imagecache.Records, error) {
+	pulled, err := d.readEndOfRecord(ctx, d.pulledRecord)
 	if err != nil {
 		return imagecache.Records{}, err
 	}
-	made, err := readEndOfRecordAsRootless(ctx, s.madeImagesRecord)
+	made, err := d.readEndOfRecord(ctx, d.madeRecord)
 	if err != nil {
 		return imagecache.Records{}, err
 	}
@@ -27,18 +27,19 @@ func readSlotRecords(ctx context.Context, s settings) (imagecache.Records, error
 	var badLines [2]int
 	records.Pulled, badLines[0] = imagecache.ParsePulledImages(pulled, readAt)
 	records.Made, badLines[1] = imagecache.ParseMadeImages(made, readAt)
-	for index, record := range []string{s.pulledImagesRecord, s.madeImagesRecord} {
+	for index, record := range []string{d.pulledRecord, d.madeRecord} {
 		if badLines[index] > 0 {
-			log.Warn("skipped lines that are not well-formed records", "record", record, "lines", badLines[index])
+			log.Warn("skipped lines that are not well-formed records", "docker", d.name, "record", record,
+				"lines", badLines[index])
 		}
 	}
 	return records, nil
 }
 
-func readEndOfRecordAsRootless(ctx context.Context, record string) ([]byte, error) {
+func (d slotDocker) readEndOfRecord(ctx context.Context, record string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, longestRecordRead)
 	defer cancel()
-	read, err := asRootless(
+	read, err := d.run(
 		ctx, "sh", "-c", endOfRecordUnlessNotAFileScript, "sh", record, strconv.Itoa(imagecache.EndOfRecordBytes),
 	)
 	if err != nil {

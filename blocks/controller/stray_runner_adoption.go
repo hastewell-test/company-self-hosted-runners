@@ -164,6 +164,7 @@ func (c *controller) takeOverStrayRunner(e strayRunnerLookedUp, stray *strayProj
 			"so the controller records it again and looks after the runner",
 		"project", registered.Project, "registration", registered.Name,
 	)
+	c.endIfAlreadyClaimedForEnding(r)
 }
 
 func logStrayRunnerLeftAlone(project string) {

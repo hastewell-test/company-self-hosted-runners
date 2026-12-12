@@ -65,9 +65,9 @@ func EndOfRecord(lastBytes []byte) []byte {
 func ParsePulledImages(data []byte, readAt time.Time) (pulled []RecordedImage, badLines int) {
 	for _, fields := range wholeLines(data, 4, &badLines) {
 		at, digest, ok := timeAndDigest(fields, readAt)
-		name, err := ParseImageName(fields[2])
+		name, err := parseImageNameOfDigest(fields[2], digest)
 		layers, layersOK := parseLayers(fields[3])
-		if !ok || err != nil || !layersOK || !namesDigest(name, digest) {
+		if !ok || err != nil || !layersOK {
 			badLines++
 			continue
 		}
@@ -139,8 +139,8 @@ func parseOptionalImageName(field, digest string) (reference.Named, bool) {
 	if field == "-" {
 		return nil, true
 	}
-	name, err := ParseImageName(field)
-	return name, err == nil && namesDigest(name, digest)
+	name, err := parseImageNameOfDigest(field, digest)
+	return name, err == nil
 }
 
 func parseLayers(field string) ([]string, bool) {
@@ -157,9 +157,4 @@ func parseLayers(field string) ([]string, bool) {
 		}
 	}
 	return layers, true
-}
-
-func namesDigest(name reference.Named, digest string) bool {
-	digested, ok := name.(reference.Digested)
-	return !ok || digested.Digest().String() == digest
 }

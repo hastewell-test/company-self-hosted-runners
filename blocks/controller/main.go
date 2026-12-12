@@ -5,13 +5,12 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/signal"
-	"path/filepath"
-	"syscall"
 	"time"
 
 	"company-self-hosted-runners/blocks/go-library/githubapp"
 	"company-self-hosted-runners/blocks/go-library/health"
+	"company-self-hosted-runners/blocks/go-library/imagecache"
+	"company-self-hosted-runners/blocks/go-library/programcommand"
 	"company-self-hosted-runners/blocks/go-library/setting"
 
 	"github.com/actions/scaleset"
@@ -28,62 +27,62 @@ const (
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := run(ctx); err != nil && ctx.Err() == nil {
-		log.Error("stopped with an error", "error", err)
-		os.Exit(1)
-	}
+	programcommand.KeepRunning(readSettings, run).Run(log, "stopped with an error")
 }
 
-func run(ctx context.Context) error {
-	problems, err := health.NewProblems(log)
-	if err != nil {
-		return err
-	}
-	sources, err := readRunnerSources()
-	if err != nil {
-		return err
-	}
-	locations, err := setting.Required("ENDED_RUNNER_FOLDERS_PARENT_FOLDER", "STATE_FOLDER")
-	if err != nil {
-		return err
-	}
-	targets, err := readTargets(sources)
-	if err != nil {
-		return err
-	}
-	template, maker, err := readRunnerFolderTemplateSettings()
-	if err != nil {
-		return err
-	}
+func run(ctx context.Context, s settings, problems *health.Problems) error {
 	host, err := os.Hostname()
 	if err != nil {
 		return fmt.Errorf("could not read the controller's host name: %w", err)
 	}
-	app, appUnusable := githubapp.FromSettings(log)
-	if appUnusable != nil && anyTargetWanted(targets) {
-		return appUnusable
-	}
-	stateFolder := locations["STATE_FOLDER"]
-	c, err := newController(controllerParts{
-		problems:        problems,
-		targets:         targets,
-		sources:         sources,
-		registrations:   registrationRecordsIn(filepath.Join(stateFolder, "registrations")),
-		scaleSetRecords: scaleSetRecordsIn(filepath.Join(stateFolder, "scale-sets")),
-		startedAnew: runnersStartedAnewRecord{
-			file: filepath.Join(stateFolder, "runners-started-anew.json"),
-		},
-		endedRunnerFoldersParentFolder: locations["ENDED_RUNNER_FOLDERS_PARENT_FOLDER"],
-		runnerFolderTemplate:           template,
-		templateMaker:                  maker,
-		app:                            app,
-		appUnusable:                    appUnusable,
-		host:                           host,
-	})
+	removeUnfinishedHandOvers(s.endedRunnerFoldersParentFolder)
+	c, err := newController(controllerParts{settings: s, host: host, problems: problems})
 	if err != nil {
 		return err
 	}
 	return c.lookAfterEverythingUntilDone(ctx)
+}
+
+type settings struct {
+	sources                        runnerSources
+	targets                        []*target
+	endedRunnerFoldersParentFolder string
+	stateFolder                    string
+	runnerFolderTemplate           runnerFolderTemplate
+	templateMaker                  *templateMaker
+	recordsInStorage               imagecache.RecordsInStorage
+	runnerClaimsInStorage          string
+	app                            githubapp.App
+	appUnusable                    error
+}
+
+func readSettings(context.Context) (settings, error) {
+	var s settings
+	var err error
+	if s.sources, err = readRunnerSources(); err != nil {
+		return settings{}, err
+	}
+	locations, err := setting.Required("ENDED_RUNNER_FOLDERS_PARENT_FOLDER", "STATE_FOLDER")
+	if err != nil {
+		return settings{}, err
+	}
+	s.endedRunnerFoldersParentFolder = locations["ENDED_RUNNER_FOLDERS_PARENT_FOLDER"]
+	s.stateFolder = locations["STATE_FOLDER"]
+	if s.targets, err = readTargets(s.sources); err != nil {
+		return settings{}, err
+	}
+	if s.runnerFolderTemplate, s.templateMaker, err = readRunnerFolderTemplateSettings(); err != nil {
+		return settings{}, err
+	}
+	if s.recordsInStorage, err = imagecache.RecordsInStorageFromSettings(); err != nil {
+		return settings{}, err
+	}
+	if s.runnerClaimsInStorage, err = setting.PathInsideStorage("RUNNER_CLAIMS_IN_STORAGE"); err != nil {
+		return settings{}, err
+	}
+	s.app, s.appUnusable = githubapp.FromSettings(log)
+	if s.appUnusable != nil && anyTargetWanted(s.targets) {
+		return settings{}, s.appUnusable
+	}
+	return s, nil
 }

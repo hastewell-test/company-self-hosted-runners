@@ -14,7 +14,7 @@ import (
 
 const (
 	ImageLayoutsListFile = "images"
-	imageLayoutsFolder   = "layouts"
+	ImageLayoutsFolder   = "layouts"
 )
 
 type LaidOutImage struct {
@@ -26,7 +26,7 @@ func (c *Cache) WriteImageLayouts(folder string, images []Image) ([]LaidOutImage
 	var laidOut []LaidOutImage
 	for number, image := range images {
 		layout := strconv.Itoa(number + 1)
-		if err := c.writeImageLayout(filepath.Join(folder, imageLayoutsFolder, layout), image); err != nil {
+		if err := c.writeImageLayout(filepath.Join(folder, ImageLayoutsFolder, layout), image); err != nil {
 			return nil, fmt.Errorf("could not lay out the cached image %s: %w", image.Name, err)
 		}
 		laidOut = append(laidOut, LaidOutImage{Image: image, Layout: layout})

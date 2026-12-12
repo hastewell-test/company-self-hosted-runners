@@ -3,9 +3,8 @@ set -eu
 
 : "${IMAGE_PULL_POLICY:?}" "${INNER_DOCKER_SERVICES_FOLDER:?}"
 way_to_run=${1:?}
-images_folder=/images
-saved_images_folder=$images_folder/saved
-saved_image_digests_file=$images_folder/saved-image-digests
+saved_images_folder=${RUNNER_IMAGES_FOLDER:?}
+saved_image_digests_file=${RUNNER_IMAGE_DIGESTS_FILE:?}
 compose_command="docker compose --project-directory $INNER_DOCKER_SERVICES_FOLDER"
 
 load_images_from() {

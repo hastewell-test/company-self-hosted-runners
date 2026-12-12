@@ -25,8 +25,8 @@ type GivenImage struct {
 func ParseGivenImages(data []byte, readAt time.Time) (given []GivenImage, badLines int) {
 	for _, fields := range wholeLines(data, 3, &badLines) {
 		at, digest, ok := timeAndDigest(fields, readAt)
-		name, err := ParseImageName(fields[2])
-		if !ok || err != nil || !namesDigest(name, digest) {
+		name, err := parseImageNameOfDigest(fields[2], digest)
+		if !ok || err != nil {
 			badLines++
 			continue
 		}

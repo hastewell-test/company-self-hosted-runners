@@ -8,9 +8,16 @@ import (
 	"github.com/distribution/reference"
 )
 
+type HeldImage struct {
+	Name     reference.Named
+	Digest   string
+	Layers   []string
+	LastUsed time.Time
+}
+
 type KnownImages struct {
 	IsRunnerImage func(name reference.Named, digest string) bool
-	CachedLayers  func(digest string) (layers []string, isCached bool)
+	Held          []HeldImage
 }
 
 type LastUses struct {
@@ -24,6 +31,10 @@ func (r Records) LastUses(known KnownImages) LastUses {
 		directUses: r.directUses(latestCreations),
 		builtOn:    r.layerChainsOfBuiltImages(latestCreations, known),
 	}
+}
+
+func (k KnownImages) LastUsesFromHeldImages() LastUses {
+	return Records{}.LastUses(k)
 }
 
 func (u LastUses) Of(digest string, layers []string) time.Time {
@@ -60,24 +71,21 @@ func (r Records) directUses(latestCreations latestUsePerDigest) latestUsePerDige
 func (r Records) layerChainsOfBuiltImages(latestCreations latestUsePerDigest, known KnownImages) layerChains {
 	named := r.namedImages()
 	isRunnerImage := runnerImageTest(named, known)
-	firstLayers := firstRecordedLayers(named)
+	layersOf := knownLayers(named, known.Held)
 	chains := newLayerChains()
 	for digest, at := range latestCreations {
-		if isRunnerImage(digest) {
-			continue
+		if !isRunnerImage(digest) {
+			chains.addBuiltImage(layersOf[digest], digestUse{digest: digest, at: at})
 		}
-		layers, recorded := firstLayers[digest]
-		if !recorded {
-			layers = layersIfCached(digest, known)
-		}
-		chains.addBuiltImage(layers, digestUse{digest: digest, at: at})
 	}
 	for _, image := range named {
-		if isRunnerImage(image.Digest) {
-			continue
-		}
-		if _, isCached := known.CachedLayers(image.Digest); !isCached {
+		if !isRunnerImage(image.Digest) {
 			chains.addBuiltImage(image.Layers, digestUse{digest: image.Digest, at: image.Time})
+		}
+	}
+	for _, image := range known.Held {
+		if !isRunnerImage(image.Digest) {
+			chains.addBuiltImage(image.Layers, digestUse{digest: image.Digest, at: image.LastUsed})
 		}
 	}
 	return chains
@@ -90,26 +98,29 @@ func runnerImageTest(named []RecordedImage, known KnownImages) func(digest strin
 			namedAsRunnerImage[image.Digest] = true
 		}
 	}
+	for _, image := range known.Held {
+		if image.Name != nil && known.IsRunnerImage(image.Name, image.Digest) {
+			namedAsRunnerImage[image.Digest] = true
+		}
+	}
 	return func(digest string) bool {
 		return namedAsRunnerImage[digest] || known.IsRunnerImage(nil, digest)
 	}
 }
 
-func firstRecordedLayers(named []RecordedImage) map[string][]string {
-	first := map[string][]string{}
+func knownLayers(named []RecordedImage, held []HeldImage) map[string][]string {
+	layers := map[string][]string{}
 	for _, image := range named {
-		if _, found := first[image.Digest]; !found && len(image.Layers) > 0 {
-			first[image.Digest] = image.Layers
+		if _, found := layers[image.Digest]; !found && len(image.Layers) > 0 {
+			layers[image.Digest] = image.Layers
 		}
 	}
-	return first
-}
-
-func layersIfCached(digest string, known KnownImages) []string {
-	if layers, isCached := known.CachedLayers(digest); isCached {
-		return layers
+	for _, image := range held {
+		if _, found := layers[image.Digest]; !found && len(image.Layers) > 0 {
+			layers[image.Digest] = image.Layers
+		}
 	}
-	return nil
+	return layers
 }
 
 type latestUsePerDigest map[string]time.Time
@@ -138,7 +149,7 @@ func newLayerChains() layerChains {
 
 func (c *layerChains) addBuiltImage(layers []string, use digestUse) {
 	chain := emptyChain
-	for _, layer := range layers[:max(len(layers)-1, 0)] {
+	for _, layer := range layers {
 		chain = c.extendedOrAdded(chain, layer)
 		c.builtOnUses[chain].add(use)
 	}

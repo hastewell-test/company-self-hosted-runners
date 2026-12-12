@@ -192,13 +192,17 @@ func (c *controller) endRunners(ctx context.Context) {
 		}
 		attempt := r.ending.begin()
 		source, registered := c.sources.of(r), r.registration
-		endedRunnerFoldersParentFolder := c.endedRunnerFoldersParentFolder
+		endedRunnerFoldersParentFolder, recordsInStorage := c.endedRunnerFoldersParentFolder, c.recordsInStorage
 		c.inWorker(func() event {
 			if err := removeProject(ctx, registered.Project); err != nil {
 				return runnerEnded{name: registered.Name, err: err}
 			}
-			if !source.keepsRunnerFolder {
-				attempt.made()
+			attempt.made()
+			if source.keepsRunnerFolder {
+				handSlotRecordsToImageCache(
+					source, registered.runnerFolderName(), endedRunnerFoldersParentFolder, recordsInStorage, attempt.made,
+				)
+			} else {
 				handRunnerFolderToImageCache(
 					ctx, source, registered.runnerFolderName(), endedRunnerFoldersParentFolder, attempt.made,
 				)

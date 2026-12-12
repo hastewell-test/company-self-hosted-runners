@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"time"
 
 	"company-self-hosted-runners/blocks/go-library/copyonwrite"
 	"company-self-hosted-runners/blocks/go-library/runnerfolder"
@@ -13,15 +14,38 @@ func update(ctx context.Context, s settings) error {
 		return err
 	}
 	queueSlotRecords(s)
-	newTakingIn(s, (*imageCache).keepWithinLimitsBeforeNewOffer).takeWaiting(ctx)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
+	taking := newTakingIn(s)
 	return withChangedCache(ctx, s, func(cache *imageCache) error {
-		if err := cache.stopCachingRunnerImagesForTheRunnerDocker(); err != nil {
+		runner, err := cache.readRunnerImages()
+		if err != nil {
+			log.Error(
+				"could not read the runner images, so the cache takes no waiting records "+
+					"and checks no cached image for having become a runner image",
+				"error", err,
+			)
+			return cache.applyTheRules(true)
+		}
+		var taken []string
+		entries, err := taking.queue.entries()
+		if err == nil {
+			taken, _, err = taking.takeIn(ctx, cache, entries)
+		}
+		if err != nil {
+			log.Error("could not take the records that wait, so they are taken at a later round", "error", err)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		cache.stopCachingForTheRunnerDocker(runner)
+		if err := stopWantingForTheRunnerDocker(readWantedImages(s.cacheFolder), runner); err != nil {
 			return err
 		}
-		cache.offerAndRemoveUnusedBlobs(true)
+		if err := cache.applyTheRules(true); err != nil {
+			return err
+		}
+		if err := taking.queue.settle(taken...); err != nil {
+			log.Error("could not note the records that were taken, so they are taken again later", "error", err)
+		}
 		return nil
 	})
 }
@@ -46,7 +70,7 @@ func queueSlotRecords(s settings) {
 			)
 			continue
 		}
-		if err := queue.add(slotEntryKind, slot, slotFolder, s.records); err != nil {
+		if err := queue.add(entryName(time.Now(), slotEntryKind, slot), slotFolder, s.records); err != nil {
 			log.Error("could not take the records of the slot", "slot", slot, "error", err)
 		}
 	}

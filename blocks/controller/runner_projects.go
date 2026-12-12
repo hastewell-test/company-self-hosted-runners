@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"company-self-hosted-runners/blocks/go-library/runnerfolder"
 )
 
 const registrationLabel = "registration-of-runner"
@@ -179,8 +181,21 @@ func (c *controller) lookAfterStrayProjects(ctx context.Context) {
 		if !stray.removal.mayStart() {
 			continue
 		}
-		stray.removal.begin()
-		c.inWorker(func() event { return strayProjectRemoved{project: project, err: removeProject(ctx, project)} })
+		attempt := stray.removal.begin()
+		persisted, endedRunnerFoldersParentFolder, recordsInStorage :=
+			c.sources.persisted, c.endedRunnerFoldersParentFolder, c.recordsInStorage
+		c.inWorker(func() event {
+			if err := removeProject(ctx, project); err != nil {
+				return strayProjectRemoved{project: project, err: err}
+			}
+			if slot, isSlot := slotOfProject(project); isSlot {
+				attempt.made()
+				handSlotRecordsToImageCache(
+					persisted, runnerfolder.SlotName(slot), endedRunnerFoldersParentFolder, recordsInStorage, attempt.made,
+				)
+			}
+			return strayProjectRemoved{project: project}
+		})
 	}
 }
 

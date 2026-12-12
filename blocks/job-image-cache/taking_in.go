@@ -6,66 +6,101 @@ import (
 	"time"
 
 	"company-self-hosted-runners/blocks/go-library/imagecache"
+	"company-self-hosted-runners/blocks/go-library/retrywait"
 
 	"github.com/distribution/reference"
 )
 
 type takingIn struct {
-	settings     settings
-	queue        recordQueue
-	finishChange func(*imageCache) error
+	settings settings
+	queue    recordQueue
+	retry    *retrywait.Growing
 }
 
-func newTakingIn(s settings, finishChange func(*imageCache) error) *takingIn {
-	return &takingIn{settings: s, queue: newRecordQueue(s.cacheFolder), finishChange: finishChange}
+func newTakingIn(s settings) *takingIn {
+	return &takingIn{
+		settings: s,
+		queue:    newRecordQueue(s.cacheFolder),
+		retry:    retrywait.NewGrowing(firstRetryWait, longestRetryWait),
+	}
 }
 
-func (t *takingIn) takeWaiting(ctx context.Context) (tookAny bool) {
-	entries := t.queue.entries()
-	if len(entries) == 0 {
+func (t *takingIn) takeWaiting(ctx context.Context) (wroteWantedList bool) {
+	entries, err := t.queue.entries()
+	if err == nil && len(entries) == 0 {
+		t.retry.Reset()
 		return false
 	}
-	runner, err := imagecache.ReadRunnerImages(t.settings.runnerImagesFolder)
+	if t.retry.HoldsBack(time.Now()) {
+		return false
+	}
+	if err == nil {
+		err = withChangedCache(ctx, t.settings, func(cache *imageCache) error {
+			entries, err := t.queue.entries()
+			if err != nil || len(entries) == 0 {
+				return err
+			}
+			taken, wroteList, err := t.takeIn(ctx, cache, entries)
+			wroteWantedList = wroteList
+			if err != nil {
+				return err
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err := cache.applyTheRules(false); err != nil {
+				return err
+			}
+			return t.queue.settle(taken...)
+		})
+	}
 	if err != nil {
-		log.Error("could not take the waiting records", "error", err)
-		return false
+		t.tryAgainLater(ctx, err)
+		return wroteWantedList
 	}
+	t.retry.Reset()
+	return wroteWantedList
+}
+
+func (t *takingIn) tryAgainLater(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	t.retry.Grow(time.Now())
+	log.Error("could not take the records that wait, so they are tried again later",
+		"tried_again_in", t.retry.Wait(), "error", err)
+}
+
+func (t *takingIn) takeIn(
+	ctx context.Context, cache *imageCache, entries []string,
+) (taken []string, wroteWantedList bool, err error) {
+	if len(entries) == 0 {
+		return nil, false, nil
+	}
+	runner, err := cache.readRunnerImages()
+	if err != nil {
+		return nil, false, err
+	}
+	known := knownImages(runner, cache.Images)
+	wanted := readWantedImages(t.settings.cacheFolder)
 	for _, entry := range entries {
 		if ctx.Err() != nil {
-			return tookAny
+			return nil, false, nil
 		}
-		if err := t.takeIn(ctx, entry, runner); err != nil {
-			if ctx.Err() == nil {
-				log.Error(
-					"could not take the records that wait, so they wait for the next round",
-					"entry", entry, "error", err,
-				)
-			}
-			return tookAny
-		}
-		tookAny = true
-	}
-	return tookAny
-}
-
-func (t *takingIn) takeIn(ctx context.Context, entry string, runner imagecache.RunnerImages) error {
-	records := t.queue.read(entry)
-	err := withChangedCache(ctx, t.settings, func(cache *imageCache) error {
-		lastUses := lastUsesPerDocker(records, cache.knownImages(runner))
+		records := t.queue.read(entry)
+		lastUses := lastUsesPerDocker(records, known)
 		countUses(cache, lastUses)
-		wanted := readWantedImages(t.settings.cacheFolder)
 		wanted.addFromEntry(entry, findWantedImages(cache, records, lastUses, runner))
-		wanted.dropNoLongerWanted(cache, time.Now())
-		if err := wanted.write(); err != nil {
-			return err
-		}
-		return t.finishChange(cache)
-	})
-	if err != nil {
-		return err
+		taken = append(taken, entry)
 	}
-	t.queue.remove(entry)
-	return nil
+	if ctx.Err() != nil {
+		return nil, false, nil
+	}
+	wanted.dropNoLongerWanted(cache, time.Now())
+	if err := wanted.write(); err != nil {
+		return nil, false, err
+	}
+	return taken, true, nil
 }
 
 func lastUsesPerDocker(
@@ -155,10 +190,10 @@ func findWantedImages(
 		for _, docker := range dockers {
 			lastUse = latestTime(lastUse, lastUses[docker].Of(pull.Digest, pull.Layers))
 		}
-		if now.Sub(lastUse) <= cache.settings.limits.maxUnused {
+		if !cache.settings.limits.unusedTooLong(lastUse, now) {
 			wanted = append(wanted, wantedImage{
-				Name: name, Digest: pull.Digest, Dockers: dockers, PulledAt: pull.Time, LastUse: lastUse,
-				named: pull.Name,
+				Name: name, Digest: pull.Digest, Layers: pull.Layers, Dockers: dockers, PulledAt: pull.Time,
+				LastUse: lastUse, named: pull.Name,
 			})
 		}
 	}

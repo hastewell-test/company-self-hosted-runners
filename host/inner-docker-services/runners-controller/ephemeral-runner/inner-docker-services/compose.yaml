@@ -6,8 +6,11 @@ services:
       file: ../../../../../blocks/runner/compose.yaml
       service: runner
     command: ["run-just-in-time"]
+    stop_grace_period: ${STOP_WAIT_FOR_RUNNING_JOBS:?}
     environment:
       JITCONFIG: ${JITCONFIG:?}
+      CLAIMS_FOLDER: ${RUNNER_CLAIMS_FOLDER:?}
+      REGISTRATION: ${RUNNER_REGISTRATION:?}
       SANDBOX_DOCKER_DATA_VOLUME: ${JOB_DOCKER_DATA_VOLUME:?}
       SANDBOX_DOCKER_DATA_RECORDS_KEEPING_DAYS: ${JOB_DOCKER_RECORDS_KEEPING_DAYS:?}
       SANDBOX_DOCKER_DATA_CONTAINER_CREATIONS_RECORD: ${JOB_DOCKER_CONTAINER_CREATIONS_RECORD_IN_DATA_VOLUME:?}

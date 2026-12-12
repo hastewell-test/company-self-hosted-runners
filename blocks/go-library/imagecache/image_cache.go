@@ -17,6 +17,8 @@ import (
 	"company-self-hosted-runners/blocks/go-library/folderlock"
 	"company-self-hosted-runners/blocks/go-library/imagelayout"
 	"company-self-hosted-runners/blocks/go-library/jsonfile"
+
+	"github.com/distribution/reference"
 )
 
 const (
@@ -24,21 +26,24 @@ const (
 	JobDocker    = "job"
 )
 
+var Dockers = []string{RunnerDocker, JobDocker}
+
 type Blob struct {
 	Digest string
 	Size   int64
 }
 
 type Image struct {
-	Name      string
-	Digest    string
-	MediaType string
-	Size      int64
-	Layers    []string
-	Blobs     []Blob
-	PulledAt  time.Time
-	LastUsed  time.Time
-	Dockers   []string
+	Name       string
+	Digest     string
+	MediaType  string
+	Size       int64
+	Layers     []string
+	Blobs      []Blob
+	PulledAt   time.Time
+	LastUsed   time.Time
+	Dockers    []string
+	ParsedName reference.Named `json:"-"`
 }
 
 func (i Image) IsFor(docker string) bool {
@@ -113,8 +118,12 @@ func ImageListFile(folder string) string {
 	return filepath.Join(folder, "cached-images.json")
 }
 
+func BlobsFolder(folder string) string {
+	return filepath.Join(folder, "blobs", "sha256")
+}
+
 func (c *Cache) BlobsFolder() string {
-	return filepath.Join(c.Folder, "blobs", "sha256")
+	return BlobsFolder(c.Folder)
 }
 
 func (c *Cache) BlobFile(digest string) string {
@@ -133,18 +142,30 @@ func (c *Cache) readImageList() error {
 		c.log.Error("could not read the list of cached images, so the cache counts as empty", "error", err)
 		c.Images = nil
 	}
-	c.Images = slices.DeleteFunc(c.Images, func(image Image) bool {
-		if problem := c.problemWithFilesOf(image); problem != "" {
+	var cached []Image
+	for _, image := range c.Images {
+		named, problem := c.wellFormedNameOfListEntry(image)
+		if problem != "" {
 			c.log.Error("a cached image counts as not cached", "image", image.Name, "reason", problem)
-			return true
+			continue
 		}
-		return false
-	})
+		image.ParsedName = named
+		cached = append(cached, image)
+	}
+	c.Images = cached
 	return nil
 }
 
+func (c *Cache) wellFormedNameOfListEntry(image Image) (named reference.Named, problem string) {
+	named, err := image.Reference().WellFormedName()
+	if err != nil {
+		return nil, err.Error()
+	}
+	return named, c.problemWithFilesOf(image)
+}
+
 func (c *Cache) problemWithFilesOf(image Image) string {
-	if !imagelayout.IsDigest(image.Digest) || !image.HasBlob(image.Digest) {
+	if !image.HasBlob(image.Digest) || !AreDockers(image.Dockers) {
 		return "its list entry is not well-formed"
 	}
 	for _, blob := range image.Blobs {

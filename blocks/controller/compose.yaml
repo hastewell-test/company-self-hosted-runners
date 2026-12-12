@@ -8,7 +8,7 @@ services:
         PROGRAM: controller
     user: root
     entrypoint: ["controller"]
-    stop_grace_period: -1s
+    stop_grace_period: ${STOP_WAIT_FOR_RUNNING_JOBS:?}
     environment:
       PERSISTED_RUNNERS_COUNT: "0"
       EPHEMERAL_RUNNERS_MAX_COUNT: "0"

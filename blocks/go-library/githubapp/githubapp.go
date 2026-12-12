@@ -76,19 +76,39 @@ func (a App) askGitHubForTime(ctx context.Context) (time.Time, error) {
 	return now, nil
 }
 
-func PlaceAPIPath(configURL string) (string, error) {
+type Place struct {
+	Owner      string
+	Repository string
+}
+
+func ReadPlace(configURL string) (Place, error) {
 	parsedConfigURL, err := url.Parse(configURL)
 	if err != nil || parsedConfigURL.Host != "github.com" {
-		return "", fmt.Errorf("the setting URL is not an address on github.com: %q", configURL)
+		return Place{}, fmt.Errorf("the setting URL is not an address on github.com: %q", configURL)
 	}
 	switch pathParts := strings.Split(strings.Trim(parsedConfigURL.Path, "/"), "/"); {
 	case len(pathParts) == 1 && pathParts[0] != "":
-		return "orgs/" + pathParts[0], nil
+		return Place{Owner: pathParts[0]}, nil
 	case len(pathParts) == 2:
-		return "repos/" + pathParts[0] + "/" + pathParts[1], nil
+		return Place{Owner: pathParts[0], Repository: pathParts[1]}, nil
 	default:
-		return "", fmt.Errorf("the setting URL is not the address of an organization or a repository: %q", configURL)
+		return Place{}, fmt.Errorf("the setting URL is not the address of an organization or a repository: %q", configURL)
 	}
+}
+
+func (p Place) APIPath() string {
+	if p.Repository == "" {
+		return "orgs/" + p.Owner
+	}
+	return "repos/" + p.Owner + "/" + p.Repository
+}
+
+func (p Place) Is(other Place) bool {
+	return strings.EqualFold(p.Owner, other.Owner) && strings.EqualFold(p.Repository, other.Repository)
+}
+
+func (p Place) IsOrganizationOf(repository Place) bool {
+	return p.Repository == "" && repository.Repository != "" && strings.EqualFold(p.Owner, repository.Owner)
 }
 
 func (a App) InstallationID(ctx context.Context, configURL string) (int64, error) {
@@ -100,10 +120,11 @@ func (a App) InstallationID(ctx context.Context, configURL string) (int64, error
 }
 
 func askGitHubForInstallationID(ctx context.Context, configURL, appJWT string) (int64, error) {
-	placePath, err := PlaceAPIPath(configURL)
+	place, err := ReadPlace(configURL)
 	if err != nil {
 		return 0, err
 	}
+	placePath := place.APIPath()
 	apiPath := placePath + "/installation"
 	var installation struct{ ID int64 }
 	status, err := callAPI(ctx, apiPath, appJWT, &installation)

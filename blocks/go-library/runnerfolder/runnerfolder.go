@@ -6,11 +6,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
+	"time"
 )
 
 const (
 	StorageFolderName                    = "storage"
 	ImagesGivenByTheImageCacheFolderName = "images-given-by-the-image-cache"
+	slotRecordsFolderNamePrefix          = "records-of-slot-"
+	unfinishedHandOverSuffix             = ".new"
+	endedAtDigits                        = 20
 )
 
 func Storage(runnerFolder string) string {
@@ -61,4 +66,44 @@ func Slots(parentFolder string) ([]string, error) {
 		names = append(names, SlotName(slot))
 	}
 	return names, nil
+}
+
+func EndedRunnerFolderName(runnerFolderName string, endedAt time.Time) string {
+	return fmt.Sprintf("%0*d-%s", endedAtDigits, endedAt.UnixNano(), runnerFolderName)
+}
+
+func ParseHandOverName(folderName string) (endedAt time.Time, runnerFolderName string, isHandOver bool) {
+	digits, runnerFolderName, found := strings.Cut(folderName, "-")
+	if !found || len(digits) != endedAtDigits || runnerFolderName == "" || IsUnfinishedHandOver(folderName) {
+		return time.Time{}, "", false
+	}
+	for _, digit := range digits {
+		if digit < '0' || digit > '9' {
+			return time.Time{}, "", false
+		}
+	}
+	nanoseconds, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil {
+		return time.Time{}, "", false
+	}
+	return time.Unix(0, nanoseconds).UTC(), runnerFolderName, true
+}
+
+func SlotRecordsFolderName(slot string, endedAt time.Time) string {
+	return EndedRunnerFolderName(slotRecordsFolderNamePrefix+slot, endedAt)
+}
+
+func SlotOfRecordsFolder(folderName string) (slot string, isSlotRecords bool) {
+	_, runnerFolderName, isHandOver := ParseHandOverName(folderName)
+	slot, isSlotRecords = strings.CutPrefix(runnerFolderName, slotRecordsFolderNamePrefix)
+	_, isSlot := SlotOf(slot)
+	return slot, isHandOver && isSlotRecords && isSlot
+}
+
+func UnfinishedSlotRecordsFolderName(slot string) string {
+	return slotRecordsFolderNamePrefix + slot + unfinishedHandOverSuffix
+}
+
+func IsUnfinishedHandOver(folderName string) bool {
+	return strings.HasSuffix(folderName, unfinishedHandOverSuffix)
 }

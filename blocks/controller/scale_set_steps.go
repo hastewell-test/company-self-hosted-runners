@@ -43,11 +43,11 @@ func (c *controller) registerScaleSetOf(ctx context.Context, t *target) {
 	var recorded *scaleSet
 	for _, s := range c.scaleSets {
 		switch {
-		case s.knowledge() == knownOnlyByAddress && isSamePlace(s.record.URL, t.settings.URL):
+		case s.knowledge() == knownOnlyByAddress && someJobCanUseRunnersOfBoth(s.record.URL, t.settings.URL):
 			return
 		case s.record.matches(t.settings):
 			recorded = s
-		case s.record.hasSameNameAndGroupAs(t.settings) || s.record.sharesLabelWith(t.settings):
+		case s.record.hasSameNameAndGroupAs(t.settings) || s.record.labelSharedWith(t.settings) != "":
 			return
 		}
 	}
@@ -99,6 +99,7 @@ func registerScaleSet(
 		Name:          settings.Name,
 		RunnerGroupID: groupID,
 		Labels:        labelsOf(settings.Labels),
+		RunnerSetting: scaleset.RunnerSetting{DisableUpdate: settings.RunnerSelfUpdateIsOff},
 	})
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("could not register the scale set %q: %w", settings.Name, err)
@@ -135,7 +136,7 @@ func (e scaleSetRegistered) apply(c *controller) {
 }
 
 func (c *controller) noteScaleSetOnGitHub(t *target, s *scaleSet, e scaleSetRegistered) {
-	onGitHub, err := recordOfScaleSetOnGitHub(s.record, e.found)
+	onGitHub, err := recordOfScaleSetOnGitHub(s.record, e.found, e.created)
 	if err != nil {
 		failRecordingRegisteredScaleSet(t, err)
 		return
@@ -150,9 +151,11 @@ func (c *controller) noteScaleSetOnGitHub(t *target, s *scaleSet, e scaleSetRegi
 	c.forgetScaleSets(others)
 	if !onGitHub.matches(t.settings) {
 		log.Info(
-			"the scale set on GitHub has other labels or another name, so the controller removes it "+
-				"before it registers the scale set again, because GitHub keeps the labels of a registered scale set",
+			"the scale set on GitHub has other labels, another name or runners that update themselves, so the "+
+				"controller removes it before it registers the scale set again, because GitHub keeps the labels of a "+
+				"registered scale set",
 			"scale_set", onGitHub.Name, "group", onGitHub.RunnerGroup, "labels", strings.Join(onGitHub.Labels, ","),
+			"runner_self_update_is_off", onGitHub.RunnerSelfUpdateIsOff,
 		)
 		return
 	}
@@ -202,16 +205,19 @@ func findScaleSetInGroup(ctx context.Context, client *scaleset.Client, groupID i
 	return found, nil
 }
 
-func recordOfScaleSetOnGitHub(known scaleSetRecord, found *scaleset.RunnerScaleSet) (scaleSetRecord, error) {
+func recordOfScaleSetOnGitHub(
+	known scaleSetRecord, found *scaleset.RunnerScaleSet, createdNow bool,
+) (scaleSetRecord, error) {
 	if found.ID <= 0 {
 		return scaleSetRecord{}, fmt.Errorf("GitHub answered the scale set %q without its id", found.Name)
 	}
 	onGitHub := scaleSetRecord{
 		scaleSetSettings: scaleSetSettings{
-			URL:         known.URL,
-			Name:        found.Name,
-			RunnerGroup: known.RunnerGroup,
-			Labels:      labelNames(found.Labels),
+			URL:                   known.URL,
+			Name:                  found.Name,
+			RunnerGroup:           known.RunnerGroup,
+			Labels:                labelNames(found.Labels),
+			RunnerSelfUpdateIsOff: runnerSelfUpdateIsKnownOff(known, found, createdNow),
 		},
 		ID: found.ID,
 	}
@@ -219,6 +225,11 @@ func recordOfScaleSetOnGitHub(known scaleSetRecord, found *scaleset.RunnerScaleS
 		onGitHub.RunnerGroup = found.RunnerGroupName
 	}
 	return onGitHub, nil
+}
+
+func runnerSelfUpdateIsKnownOff(known scaleSetRecord, found *scaleset.RunnerScaleSet, createdNow bool) bool {
+	recordedBefore := known.ID > 0 && known.ID == found.ID
+	return found.RunnerSetting.DisableUpdate || ((createdNow || recordedBefore) && known.RunnerSelfUpdateIsOff)
 }
 
 func (c *controller) connectToScaleSet(ctx context.Context, s *scaleSet) {

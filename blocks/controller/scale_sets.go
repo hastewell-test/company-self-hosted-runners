@@ -10,10 +10,11 @@ import (
 )
 
 type scaleSetSettings struct {
-	URL         string
-	Name        string
-	RunnerGroup string
-	Labels      []string
+	URL                   string
+	Name                  string
+	RunnerGroup           string
+	Labels                []string
+	RunnerSelfUpdateIsOff bool
 }
 
 type scaleSetRecord struct {
@@ -31,9 +32,24 @@ func (a scaleSetAddress) is(other scaleSetAddress) bool {
 }
 
 func isSamePlace(firstURL, secondURL string) bool {
-	firstPlace, _ := githubapp.PlaceAPIPath(firstURL)
-	secondPlace, _ := githubapp.PlaceAPIPath(secondURL)
-	return strings.EqualFold(firstPlace, secondPlace)
+	first, second, bothRead := readPlaces(firstURL, secondURL)
+	return bothRead && first.Is(second)
+}
+
+func someJobCanUseRunnersOfBoth(firstURL, secondURL string) bool {
+	first, second, bothRead := readPlaces(firstURL, secondURL)
+	return bothRead && (first.Is(second) || first.IsOrganizationOf(second) || second.IsOrganizationOf(first))
+}
+
+func isPlace(url string) bool {
+	_, err := githubapp.ReadPlace(url)
+	return err == nil
+}
+
+func readPlaces(firstURL, secondURL string) (first, second githubapp.Place, bothRead bool) {
+	first, firstErr := githubapp.ReadPlace(firstURL)
+	second, secondErr := githubapp.ReadPlace(secondURL)
+	return first, second, firstErr == nil && secondErr == nil
 }
 
 func (r scaleSetRecord) address() scaleSetAddress {
@@ -46,19 +62,20 @@ func (s scaleSetSettings) hasSameNameAndGroupAs(other scaleSetSettings) bool {
 }
 
 func (s scaleSetSettings) matches(other scaleSetSettings) bool {
-	return s.hasSameNameAndGroupAs(other) && slices.Equal(sortedLowerCase(s.Labels), sortedLowerCase(other.Labels))
+	return s.hasSameNameAndGroupAs(other) && slices.Equal(sortedLowerCase(s.Labels), sortedLowerCase(other.Labels)) &&
+		s.RunnerSelfUpdateIsOff == other.RunnerSelfUpdateIsOff
 }
 
-func (s scaleSetSettings) sharesLabelWith(other scaleSetSettings) bool {
-	if !isSamePlace(s.URL, other.URL) {
-		return false
+func (s scaleSetSettings) labelSharedWith(other scaleSetSettings) string {
+	if !someJobCanUseRunnersOfBoth(s.URL, other.URL) {
+		return ""
 	}
 	for _, label := range s.Labels {
 		if slices.ContainsFunc(other.Labels, func(otherLabel string) bool { return strings.EqualFold(label, otherLabel) }) {
-			return true
+			return label
 		}
 	}
-	return false
+	return ""
 }
 
 func sortedLowerCase(labels []string) []string {
@@ -75,7 +92,7 @@ func scaleSetRecordsIn(folder string) recordFolder[scaleSetRecord] {
 		folder: folder,
 		kind:   "scale set record",
 		isUsable: func(record scaleSetRecord) bool {
-			return record.URL != "" && record.Name != "" && record.RunnerGroup != "" && record.ID >= 0
+			return isPlace(record.URL) && record.Name != "" && record.RunnerGroup != "" && record.ID >= 0
 		},
 	}
 }

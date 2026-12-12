@@ -78,7 +78,15 @@ func refuseAddressThatIsNotPublic(address string, localNetwork []netip.Prefix) e
 		return fmt.Errorf("could not read the address %s: %w", address, err)
 	}
 	if !isPublicAddress(addressAndPort.Addr(), localNetwork) {
-		return fmt.Errorf("%s is not a public address", addressAndPort.Addr())
+		return notPublicAddress{addressAndPort.Addr()}
 	}
 	return nil
+}
+
+type notPublicAddress struct {
+	address netip.Addr
+}
+
+func (n notPublicAddress) Error() string {
+	return fmt.Sprintf("%s is not a public address", n.address)
 }

@@ -86,6 +86,7 @@ jobs:
       - name: Run the phases
         working-directory: host
         env:
+          APP_PRIVATE_KEY: ${{ secrets.TEST_RUNNERS_APP_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
           PHASES: ${{ inputs.phases }}
           SIGNAL_ISSUE: ${{ inputs.signal-issue }}
@@ -118,11 +119,19 @@ jobs:
             lsmod | grep -E '^(btrfs|xfs|ip6t_REJECT|nft_reject_inet|nft_reject_ipv6|nf_reject_ipv6) ' || echo "none of the watched modules is loaded"
           }
 
+          remove_setting() {
+            awk -v name="$1" '
+              skipping { if (/"$/) skipping = 0; next }
+              index($0, name "=") == 1 { if (index($0, name "=\"") == 1 && !/"$/) skipping = 1; next }
+              { print }' .env > .env.new
+            mv .env.new .env
+          }
+
           apply_restart_settings() {
             local line
             while IFS= read -r line; do
               if [ -n "$line" ]; then
-                sed -i "/^${line%%=*}=/d" .env
+                remove_setting "${line%%=*}"
                 printf '%s\n' "$line" >> .env
               fi
             done <<< "${1:-$RESTART_SETTINGS}"
@@ -130,6 +139,14 @@ jobs:
 
           in_host_docker() {
             docker compose exec --no-TTY host su rootless -c "$1"
+          }
+
+          show_stop_timeouts() {
+            docker inspect --format '{{.Name}} {{.Config.StopTimeout}}' "$(docker compose ps --quiet host)"
+            in_host_docker "docker inspect --format '{{.Name}} {{.Config.StopTimeout}}' \$(docker ps --quiet)"
+            for sandbox in $(in_host_docker "docker ps --filter label=com.docker.compose.service=sandbox --format {{.Names}}"); do
+              in_host_docker "docker exec $sandbox su rootless -c 'docker inspect --format \"in $sandbox: {{.Name}} {{.Config.StopTimeout}}\" \$(docker ps --quiet)'" || true
+            done
           }
 
           persisted_slot_container() {
@@ -297,6 +314,122 @@ jobs:
                 in_host_docker 'timeout 300 docker wait pool-runners-controller-1; echo "controller state: $(docker inspect --format "{{.State.Status}} exit {{.State.ExitCode}} finished {{.State.FinishedAt}}" pool-runners-controller-1)";
                   [ "$(docker inspect --format "{{.State.Running}}" pool-runners-controller-1)" = true ] || docker start pool-runners-controller-1'
                 ;;
+              show-stop-timeouts)
+                show_stop_timeouts
+                ;;
+              show-runner-update-setting)
+                sandboxes=$(in_host_docker "docker ps --filter label=registration-of-runner --format {{.Names}}" | sort)
+                for sandbox in $(grep '^persisted-runner-' <<< "$sandboxes" | head -n 1) $(grep -v '^persisted-runner-' <<< "$sandboxes" | head -n 1); do
+                  echo "runner sandbox $sandbox: $(in_host_docker "docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' $sandbox" < /dev/null |
+                    sed -n 's/^JITCONFIG=//p' | base64 -d 2>/dev/null | jq -r '.[".runner"]' 2>/dev/null | base64 -d 2>/dev/null |
+                    jq -r '[to_entries[] | select(.key | ascii_downcase == "disableupdate") | "\(.key)=\(.value)"] | if length == 0 then "no disableUpdate entry" else join(" ") end' 2>/dev/null ||
+                    echo "could not read the runner entry")"
+                done
+                ;;
+              show-claims)
+                docker compose exec --no-TTY host sh <<'CLAIMS'
+          for claims in /storage/sandboxes/persisted-runners/*/storage/runners/claims /storage/sandboxes/ephemeral-runners/*/storage/runners/claims; do
+            [ -d "$claims" ] || continue
+            echo "claims in $claims:"; ls -ln "$claims"
+          done
+          CLAIMS
+                ;;
+              show-cache-queue)
+                docker compose exec --no-TTY host sh <<'QUEUE'
+          cd /storage/job-image-cache || exit 1
+          for folder in records-waiting records-settled; do
+            echo "$folder:"; ls -lnA "$folder" 2>&1
+            for entry in "$folder"/*; do
+              if [ -f "$entry" ]; then echo "  $entry: $(head -c 2000 "$entry")"; elif [ -d "$entry" ]; then echo "  $entry: $(ls -A "$entry" | tr '\n' ' ')"; fi
+            done
+          done
+          echo "ended runners folder:"; ls -lnA /storage/sandboxes/ended-runners 2>&1
+          QUEUE
+                in_host_docker "docker inspect --format '{{range .Mounts}}{{.Source}}:{{.Destination}}:{{.RW}} {{end}}' pool-job-image-cache-take-from-ended-runners-1"
+                ;;
+              age-cached-image:*)
+                name=${1#age-cached-image:}
+                docker compose exec --no-TTY host cat /storage/job-image-cache/cached-images.json > ../cached-images.json
+                jq --arg name "$name" --arg used "$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)" \
+                  '(.. | objects | select(has("LastUsed") and (.Name | test("(^|/)" + $name + "(:|@|$)"))) | .LastUsed) = $used' \
+                  ../cached-images.json > ../cached-images-aged.json
+                echo "last uses before: $(jq --compact-output '[.. | objects | select(has("LastUsed")) | [.Name, .LastUsed]]' ../cached-images.json)"
+                echo "last uses after: $(jq --compact-output '[.. | objects | select(has("LastUsed")) | [.Name, .LastUsed]]' ../cached-images-aged.json)"
+                docker compose exec --no-TTY host sh -c 'cd /storage/job-image-cache &&
+                  cat > cached-images.json.e2e-aged &&
+                  chown --reference=cached-images.json cached-images.json.e2e-aged &&
+                  chmod --reference=cached-images.json cached-images.json.e2e-aged &&
+                  mv cached-images.json.e2e-aged cached-images.json && ls -ln cached-images.json' < ../cached-images-aged.json
+                echo "aged $name at $(date -u +%H:%M:%S)"
+                rm -f ../cached-images.json ../cached-images-aged.json
+                ;;
+              forge-large-record:*)
+                docker compose exec --no-TTY --env SLOT="${1#forge-large-record:}" host sh <<'FORGE'
+          record=/storage/sandboxes/persisted-runners/$SLOT/storage/pulled-images
+          if [ ! -s "$record" ]; then echo "$record is empty or missing"; exit 1; fi
+          echo "before: $(ls -ln "$record")"; cat "$record"
+          if [ -n "$(tail -c 1 "$record")" ]; then echo "the record does not end with a line break"; exit 1; fi
+          copies=/tmp/e2e-forged-lines
+          cat "$record" > "$copies"
+          while [ "$(stat -c %s "$copies")" -lt 5242880 ]; do cat "$copies" "$copies" > "$copies.next"; mv "$copies.next" "$copies"; done
+          cat "$copies" >> "$record"
+          rm -f "$copies"
+          echo "after: $(ls -ln "$record"), $(wc -l < "$record") lines, at $(date -u +%H:%M:%S)"
+          FORGE
+                ;;
+              leave-handover-new:*)
+                docker compose exec --no-TTY --env SLOT="${1#leave-handover-new:}" host sh <<'LEAVE'
+          ended=/storage/sandboxes/ended-runners
+          leftover=$ended/records-of-slot-$SLOT.new
+          echo "ended runners before: $(ls -lnA "$ended" | tr '\n' ' ')"
+          mkdir "$leftover" && echo "a leftover of a cut hand-over" > "$leftover/pulled-images" &&
+            chown -R --reference="/storage/sandboxes/persisted-runners/$SLOT" "$leftover"
+          echo "ended runners after: $(ls -lnA "$ended" | tr '\n' ' '); leftover: $(ls -lnA "$leftover" | tr '\n' ' ')"
+          LEAVE
+                ;;
+              stop-cache-service)
+                in_host_docker "docker stop pool-job-image-cache-take-from-ended-runners-1"
+                ;;
+              start-cache-service)
+                in_host_docker "docker start pool-job-image-cache-take-from-ended-runners-1"
+                ;;
+              block-registry)
+                getent ahostsv4 ghcr.io | awk '{print $1}' | sort -u > ../blocked-registry-addresses
+                echo "ghcr.io addresses: $(tr '\n' ' ' < ../blocked-registry-addresses)"
+                while read -r address; do
+                  sudo iptables -I DOCKER-USER -d "$address" -j REJECT < /dev/null
+                done < ../blocked-registry-addresses
+                sudo iptables -S DOCKER-USER
+                docker compose exec --no-TTY host sh -c 'wget -S --spider -T 5 https://ghcr.io/v2/ 2>&1 | head -n 3' || true
+                in_host_docker "docker restart pool-runner-image-fetcher-keep-fetching-1"
+                for _ in $(seq 10); do sleep 15; show_health; done
+                ;;
+              unblock-registry)
+                while read -r address; do
+                  sudo iptables -D DOCKER-USER -d "$address" -j REJECT < /dev/null
+                done < ../blocked-registry-addresses
+                sudo iptables -S DOCKER-USER
+                docker compose exec --no-TTY host sh -c 'wget -S --spider -T 5 https://ghcr.io/v2/ 2>&1 | head -n 3' || true
+                for _ in $(seq 16); do sleep 15; show_health; done
+                ;;
+              stop-while-template-refreshes)
+                echo "waiting for the template image loader from $(date -u +%H:%M:%S)"
+                end=$(( $(date +%s) + 900 ))
+                until [ -n "$(in_host_docker "docker ps --quiet --filter name=template-image-loader")" ]; do
+                  if (( $(date +%s) >= end )); then echo "no template image loader within 15 minutes"; return 1; fi
+                  sleep 0.5
+                done
+                echo "template image loader running at $(date -u +%H:%M:%S)"
+                show_stop_timeouts
+                echo "stop starts at $(date -u +%H:%M:%S.%N)"
+                docker compose stop host
+                echo "stop ended at $(date -u +%H:%M:%S.%N)"
+                docker compose logs --timestamps --since 10m host 2>&1 | tail -n 40
+                docker compose up --detach --wait --wait-timeout 1200
+                echo "host is up again at $(date -u +%H:%M:%S)"
+                docker compose exec --no-TTY host sh -c 'echo "runner template contents: $(head -c 8000 /storage/runner-template-state/template-contents.json 2>&1)"; ls -lnA /storage/sandboxes/runner-template /storage/runner-template-state'
+                follow_containers "$number-after-stop"
+                ;;
             esac
             echo "test command $1 done at $(date -u +%H:%M:%SZ)"
           }
@@ -369,6 +502,7 @@ jobs:
           done
           echo "image cache blobs: $(du -sh /storage/job-image-cache/blobs 2>&1)"
           echo "image cache records waiting: $(ls -A /storage/job-image-cache/records-waiting 2>&1 | tr '\n' ' ')"
+          echo "image cache records settled: $(ls -A /storage/job-image-cache/records-settled 2>&1 | tr '\n' ' ')"
           echo "image cache incoming: $(ls -A /storage/job-image-cache/incoming 2>&1 | tr '\n' ' ')"
           echo "offers to persisted runners:"
           find /storage/job-image-cache/offers-to-persisted-runners -maxdepth 3 2>&1 | head -n 60
@@ -438,7 +572,10 @@ jobs:
             case $phase in
               kill-runners-controller | block-slot-* | unblock-slot-* | damage-records | disconnect-controller | \
                 connect-controller | freeze-pool-docker | freeze-pool-docker-150s | check-xfs-tools | stop-inner-service | \
-                crash-loop | throttle-storage:* | throttle-storage-reads:* | unthrottle-storage | stall-copy | stall-compose-up | show-markers)
+                crash-loop | throttle-storage:* | throttle-storage-reads:* | unthrottle-storage | stall-copy | stall-compose-up | show-markers | \
+                show-stop-timeouts | show-runner-update-setting | show-claims | show-cache-queue | age-cached-image:* | \
+                forge-large-record:* | leave-handover-new:* | stop-cache-service | start-cache-service | block-registry | \
+                unblock-registry | stop-while-template-refreshes)
                 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
                 run_test_command "$phase" || echo "test command $phase failed"
                 gh api "repos/$GITHUB_REPOSITORY/issues/$SIGNAL_ISSUE/comments" \
@@ -461,6 +598,10 @@ jobs:
               apply_restart_settings
             elif [ "$phase" = hard-stop ]; then
               docker compose kill --signal KILL host
+            elif [ "$phase" = restore-key ]; then
+              remove_setting GITHUB_APP_PRIVATE_KEY
+              printf 'GITHUB_APP_PRIVATE_KEY="%s"\n' "$APP_PRIVATE_KEY" >> .env
+              echo "app key restored from the secret, recreate starts at $(date -u +%H:%M:%SZ)"
             elif [ "${phase%%:*}" = settings-change ]; then
               if [ "$phase" = settings-change ]; then apply_restart_settings; else apply_restart_settings "$(tr , '\n' <<< "${phase#*:}")"; fi
               echo "settings changed, recreate starts at $(date -u +%H:%M:%SZ)"

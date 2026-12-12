@@ -162,7 +162,7 @@ func (c *controller) noteScaleSetNotFound(s *scaleSet) {
 }
 
 func (c *controller) recordScaleSetFound(s *scaleSet, e scaleSetLookedUp) {
-	onGitHub, err := recordOfScaleSetOnGitHub(s.record, e.found)
+	onGitHub, err := recordOfScaleSetOnGitHub(s.record, e.found, false)
 	if err != nil {
 		failRecordingScaleSetFound(s, err)
 		return

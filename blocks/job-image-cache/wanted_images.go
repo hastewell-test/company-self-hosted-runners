@@ -22,14 +22,16 @@ const (
 )
 
 type wantedImage struct {
-	Name         string
-	Digest       string
-	Dockers      []string
-	PulledAt     time.Time
-	LastUse      time.Time
-	Sources      []string
-	TimesStopped int
-	named        reference.Named
+	Name              string
+	Digest            string
+	Layers            []string
+	Dockers           []string
+	PulledAt          time.Time
+	LastUse           time.Time
+	Sources           []string
+	TimesStopped      int
+	RegistryProblemAt time.Time
+	named             reference.Named
 }
 
 func (w wantedImage) reference() imagecache.Reference {
@@ -54,24 +56,30 @@ func readWantedImages(cacheFolder string) *wantedImages {
 		log.Error("could not read the list of wanted images, so no image counts as wanted", "error", err)
 		wanted.Images = nil
 	}
-	var parsed []wantedImage
+	var wellFormed []wantedImage
 	for _, image := range wanted.Images {
-		if image.parseName() == nil {
-			parsed = append(parsed, image)
+		named, problem := image.wellFormedName()
+		if problem != "" {
+			log.Error("no longer wants an image whose list entry is not well-formed", "image", image.Name,
+				"digest", image.Digest, "dockers", image.Dockers, "reason", problem)
+			continue
 		}
+		image.named = named
+		wellFormed = append(wellFormed, image)
 	}
-	wanted.Images = parsed
+	wanted.Images = wellFormed
 	return wanted
 }
 
-func (w *wantedImage) parseName() error {
-	named, err := imagecache.ParseImageName(w.Name)
-	if err != nil {
-		log.Error("no longer wants an image whose name is not well-formed", "image", w.Name, "error", err)
-		return err
+func (w wantedImage) wellFormedName() (named reference.Named, problem string) {
+	if !imagecache.AreDockers(w.Dockers) {
+		return nil, "its Dockers are not one or more of the known Dockers, each once"
 	}
-	w.named = named
-	return nil
+	named, err := w.reference().WellFormedName()
+	if err != nil {
+		return nil, err.Error()
+	}
+	return named, ""
 }
 
 func (w *wantedImages) write() error {
@@ -89,7 +97,7 @@ func (w *wantedImages) addFromEntry(entry string, images []wantedImage) {
 		images = images[:mostWantedImagesPerEntry]
 	}
 	for _, image := range images {
-		image.Sources = []string{entrySource(entry)}
+		image.Sources = []string{entryKindAndSource(entry)}
 		w.add(image)
 	}
 	if len(w.Images) > mostWantedImages {
@@ -115,6 +123,9 @@ func (w *wantedImages) add(image wantedImage) {
 		return
 	}
 	known := &w.Images[index]
+	if len(known.Layers) == 0 {
+		known.Layers = image.Layers
+	}
 	known.LastUse = latestTime(known.LastUse, image.LastUse)
 	known.PulledAt = latestTime(known.PulledAt, image.PulledAt)
 	known.Dockers = union(known.Dockers, image.Dockers)
@@ -122,6 +133,7 @@ func (w *wantedImages) add(image wantedImage) {
 }
 
 func (w *wantedImages) dropNoLongerWanted(cache *imageCache, now time.Time) (listChanged, cacheChanged bool) {
+	lastUseRose := w.takeLastUsesOfCachedImagesBuiltOn(cache)
 	cachedByName := map[string]imagecache.Image{}
 	for _, image := range cache.Images {
 		cachedByName[image.Name] = image
@@ -138,9 +150,26 @@ func (w *wantedImages) dropNoLongerWanted(cache *imageCache, now time.Time) (lis
 		}
 		log.Info("no longer wants to cache an image", "image", wanted.Name, "digest", wanted.Digest, "reason", reason)
 	}
-	listChanged = len(kept) != len(w.Images)
+	listChanged = lastUseRose || len(kept) != len(w.Images)
 	w.Images = kept
 	return listChanged, cacheChanged
+}
+
+func (w *wantedImages) takeLastUsesOfCachedImagesBuiltOn(cache *imageCache) (lastUseRose bool) {
+	runner, err := cache.readRunnerImages()
+	if err != nil {
+		log.Error("could not read the runner images, so this time no wanted image takes the last use of "+
+			"the cached images built on it", "error", err)
+		return false
+	}
+	lastUses := knownImages(runner, cache.Images).LastUsesFromHeldImages()
+	for index, image := range w.Images {
+		if lastUse := lastUses.Of(image.Digest, image.Layers); lastUse.After(image.LastUse) {
+			w.Images[index].LastUse = lastUse
+			lastUseRose = true
+		}
+	}
+	return lastUseRose
 }
 
 func whyNoLongerWanted(
@@ -152,18 +181,18 @@ func whyNoLongerWanted(
 		return "the cache holds it"
 	case found && !cached.PulledAt.Before(wanted.PulledAt):
 		return "the cache holds a newer pull of its name"
-	case now.Sub(wanted.LastUse) > cache.settings.limits.maxUnused:
+	case cache.settings.limits.unusedTooLong(wanted.LastUse, now):
 		return "no job used it for longer than the setting UNUSED_DAYS allows"
 	}
 	return ""
 }
 
 func (w *wantedImages) next(
-	lastSource string, isSkipped func(wantedImage) bool,
+	lastSource string, isHeldBack func(wantedImage) bool,
 ) (index int, turn string, found bool) {
 	var sources []string
 	for _, wanted := range w.Images {
-		if !isSkipped(wanted) {
+		if !isHeldBack(wanted) {
 			sources = union(sources, wanted.Sources)
 		}
 	}
@@ -180,14 +209,21 @@ func (w *wantedImages) next(
 	}
 	index = -1
 	for candidate, wanted := range w.Images {
-		if isSkipped(wanted) || !slices.Contains(wanted.Sources, turn) {
+		if isHeldBack(wanted) || !slices.Contains(wanted.Sources, turn) {
 			continue
 		}
-		if index < 0 || wanted.LastUse.After(w.Images[index].LastUse) {
+		if index < 0 || goesBefore(wanted, w.Images[index]) {
 			index = candidate
 		}
 	}
 	return index, turn, true
+}
+
+func goesBefore(a, b wantedImage) bool {
+	if !a.RegistryProblemAt.Equal(b.RegistryProblemAt) {
+		return a.RegistryProblemAt.Before(b.RegistryProblemAt)
+	}
+	return a.LastUse.After(b.LastUse)
 }
 
 func (w *wantedImages) indexOf(reference imagecache.Reference) int {

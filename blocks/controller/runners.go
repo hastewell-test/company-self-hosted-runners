@@ -43,17 +43,18 @@ const (
 
 type runner struct {
 	registration
-	phase         runnerPhase
-	jitConfig     string
-	replaces      string
-	startedAt     time.Time
-	provedWorking bool
-	hasJob        bool
-	finishedJob   bool
-	removal       runnerRemoval
-	registering   step
-	starting      step
-	ending        step
+	phase             runnerPhase
+	jitConfig         string
+	replaces          string
+	startedAt         time.Time
+	provedWorking     bool
+	hasJob            bool
+	finishedJob       bool
+	removal           runnerRemoval
+	claimingForEnding step
+	registering       step
+	starting          step
+	ending            step
 }
 
 func (r *runner) occupiesPlace() bool {
@@ -88,7 +89,7 @@ func registrationRecordsIn(folder string) recordFolder[registration] {
 		folder: folder,
 		kind:   "registration record",
 		isUsable: func(registered registration) bool {
-			return registered.Name != "" && registered.Project != "" && registered.ScaleSet.URL != "" && registered.ScaleSet.ID > 0
+			return registered.Name != "" && registered.Project != "" && isPlace(registered.ScaleSet.URL) && registered.ScaleSet.ID > 0
 		},
 	}
 }

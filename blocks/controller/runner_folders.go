@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,7 +11,9 @@ import (
 	"time"
 
 	"company-self-hosted-runners/blocks/go-library/copyonwrite"
+	"company-self-hosted-runners/blocks/go-library/durablefile"
 	"company-self-hosted-runners/blocks/go-library/folderlock"
+	"company-self-hosted-runners/blocks/go-library/imagecache"
 	"company-self-hosted-runners/blocks/go-library/runnerfolder"
 )
 
@@ -177,9 +180,7 @@ func (c *controller) runnerFolderIsBeingTidied(runnerFolderName string) bool {
 func handRunnerFolderToImageCache(
 	ctx context.Context, source *runnerSource, runnerFolderName, endedRunnerFoldersParentFolder string, progressed func(),
 ) error {
-	ended := filepath.Join(
-		endedRunnerFoldersParentFolder, fmt.Sprintf("%020d-%s", time.Now().UnixNano(), runnerFolderName),
-	)
+	ended := filepath.Join(endedRunnerFoldersParentFolder, runnerfolder.EndedRunnerFolderName(runnerFolderName, time.Now()))
 	err := os.MkdirAll(endedRunnerFoldersParentFolder, 0o755)
 	if err == nil {
 		err = os.Rename(source.runnerFolder(runnerFolderName), ended)
@@ -192,6 +193,88 @@ func handRunnerFolderToImageCache(
 		"runner_folder", runnerFolderName, "error", err,
 	)
 	return removeRunnerFolder(ctx, source, runnerFolderName, progressed)
+}
+
+func handSlotRecordsToImageCache(
+	source *runnerSource, slot, endedRunnerFoldersParentFolder string, recordsInStorage imagecache.RecordsInStorage,
+	progressed func(),
+) {
+	slotFolder := source.runnerFolder(slot)
+	if _, err := os.Stat(slotFolder); os.IsNotExist(err) {
+		return
+	}
+	unfinished := filepath.Join(endedRunnerFoldersParentFolder, runnerfolder.UnfinishedSlotRecordsFolderName(slot))
+	err := gatherSlotRecords(slotFolder, unfinished, recordsInStorage, progressed)
+	if err == nil {
+		err = durablefile.Rename(
+			unfinished, filepath.Join(endedRunnerFoldersParentFolder, runnerfolder.SlotRecordsFolderName(slot, time.Now())),
+		)
+	}
+	progressed()
+	if err != nil {
+		log.Error(
+			"could not hand the records of the slot to the job image cache, "+
+				"so its uses reach the cache with the slot's next job end or at the next host start",
+			"slot", slot, "error", err,
+		)
+		if err := os.RemoveAll(unfinished); err != nil {
+			log.Error("could not remove an unfinished hand-over to the job image cache", "folder", unfinished, "error", err)
+		}
+	}
+}
+
+func gatherSlotRecords(
+	slotFolder, gathered string, recordsInStorage imagecache.RecordsInStorage, progressed func(),
+) error {
+	if err := os.RemoveAll(gathered); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(runnerfolder.Storage(gathered), 0o755); err != nil {
+		return err
+	}
+	for _, inStorage := range recordsInStorage {
+		progressed()
+		data, err := imagecache.ReadRecordInRunnerFolder(slotFolder, inStorage.Path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			log.Warn(
+				"skipped a record that could not be read as a plain file",
+				"runner_folder", slotFolder, "record", inStorage.Path, "error", err,
+			)
+			continue
+		}
+		record := filepath.Join(runnerfolder.Storage(gathered), inStorage.Path)
+		if err := os.MkdirAll(filepath.Dir(record), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(record, data, 0o644); err != nil {
+			return err
+		}
+	}
+	progressed()
+	return durablefile.SyncEverythingIn(gathered)
+}
+
+func removeUnfinishedHandOvers(endedRunnerFoldersParentFolder string) {
+	folders, err := os.ReadDir(endedRunnerFoldersParentFolder)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Error("could not list the folders handed to the job image cache", "error", err)
+		}
+		return
+	}
+	for _, folder := range folders {
+		if !runnerfolder.IsUnfinishedHandOver(folder.Name()) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(endedRunnerFoldersParentFolder, folder.Name())); err != nil {
+			log.Error("could not remove an unfinished hand-over to the job image cache", "folder", folder.Name(), "error", err)
+			continue
+		}
+		log.Info("removed a hand-over to the job image cache that a stop cut off", "folder", folder.Name())
+	}
 }
 
 func removeRunnerFolder(ctx context.Context, source *runnerSource, runnerFolderName string, progressed func()) error {
