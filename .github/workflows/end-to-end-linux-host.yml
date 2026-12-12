@@ -226,16 +226,34 @@ jobs:
                 ;;
               throttle-storage:*)
                 container=$(docker inspect --format '{{.Id}}' "$(docker compose ps --quiet host)")
-                device=$(lsblk --noheadings --output PKNAME "$(findmnt --noheadings --output SOURCE --target /var/lib/docker/volumes)" | head -n 1)
-                echo "storage device /dev/$device; runner template size: $(docker compose exec --no-TTY host du -sh /storage/sandboxes/runner-template 2>&1)"
-                sudo systemctl set-property --runtime "docker-$container.scope" "IOWriteBandwidthMax=/dev/$device ${1#throttle-storage:}" "IOReadBandwidthMax=/dev/$device ${1#throttle-storage:}"
-                cat "/sys/fs/cgroup/system.slice/docker-$container.scope/io.max"
+                device=$(findmnt --noheadings --output SOURCE --target /var/lib/docker/volumes)
+                echo "storage device $device ($(findmnt --noheadings --output MAJ:MIN --target /var/lib/docker/volumes)); runner template size: $(docker compose exec --no-TTY host du -sh /storage/sandboxes/runner-template 2>&1)"
+                sudo systemctl set-property --runtime "docker-$container.scope" "IOWriteBandwidthMax=$device ${1#throttle-storage:}" "IOReadBandwidthMax=$device ${1#throttle-storage:}"
+                echo "io.max: $(cat "/sys/fs/cgroup/system.slice/docker-$container.scope/io.max")"
                 ;;
               unthrottle-storage)
                 container=$(docker inspect --format '{{.Id}}' "$(docker compose ps --quiet host)")
-                device=$(lsblk --noheadings --output PKNAME "$(findmnt --noheadings --output SOURCE --target /var/lib/docker/volumes)" | head -n 1)
-                sudo systemctl set-property --runtime "docker-$container.scope" "IOWriteBandwidthMax=/dev/$device infinity" "IOReadBandwidthMax=/dev/$device infinity"
-                cat "/sys/fs/cgroup/system.slice/docker-$container.scope/io.max"
+                device=$(findmnt --noheadings --output SOURCE --target /var/lib/docker/volumes)
+                sudo systemctl set-property --runtime "docker-$container.scope" "IOWriteBandwidthMax=$device infinity" "IOReadBandwidthMax=$device infinity"
+                echo "io.max: $(cat "/sys/fs/cgroup/system.slice/docker-$container.scope/io.max")"
+                ;;
+              stall-copy | stall-compose-up)
+                if [ "$1" = stall-copy ]; then pattern='cp --archive --reflink=auto'; else pattern='compose --progress json'; fi
+                processes=$(docker compose exec --no-TTY --env PATTERN="$pattern" host sh -c '
+                  end=$(( $(date +%s) + 600 ))
+                  while [ "$(date +%s)" -lt "$end" ]; do
+                    found=$(pgrep -f "$PATTERN" | tr "\n" " ")
+                    if [ -n "$found" ]; then kill -STOP $found; echo "$found"; exit 0; fi
+                    sleep 0.1
+                  done')
+                processes=$(echo $processes)
+                if [ -z "$processes" ]; then echo "no process matching '$pattern' within 10 minutes"; return 1; fi
+                echo "stopped processes $processes ($pattern) at $(date -u +%H:%M:%S)"
+                docker compose exec --no-TTY host sh -c "ps -o pid,stat,args | grep -E '^ *(${processes// /|}) ' | grep -v grep" || true
+                for _ in $(seq 12); do sleep 15; show_health; done
+                docker compose exec --no-TTY host sh -c "kill -CONT $processes"
+                echo "continued processes $processes at $(date -u +%H:%M:%S)"
+                for _ in $(seq 8); do sleep 15; show_health; done
                 ;;
               show-markers)
                 docker compose exec --no-TTY host sh <<'MARKERS'
@@ -409,7 +427,7 @@ jobs:
             case $phase in
               kill-runners-controller | block-slot-* | unblock-slot-* | damage-records | disconnect-controller | \
                 connect-controller | freeze-pool-docker | freeze-pool-docker-150s | check-xfs-tools | stop-inner-service | \
-                crash-loop | throttle-storage:* | unthrottle-storage | show-markers)
+                crash-loop | throttle-storage:* | unthrottle-storage | stall-copy | stall-compose-up | show-markers)
                 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
                 run_test_command "$phase" || echo "test command $phase failed"
                 gh api "repos/$GITHUB_REPOSITORY/issues/$SIGNAL_ISSUE/comments" \
