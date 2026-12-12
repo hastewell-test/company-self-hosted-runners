@@ -231,6 +231,17 @@ jobs:
                 sudo systemctl set-property --runtime "docker-$container.scope" "IOWriteBandwidthMax=$device ${1#throttle-storage:}" "IOReadBandwidthMax=$device ${1#throttle-storage:}"
                 echo "io.max: $(cat "/sys/fs/cgroup/system.slice/docker-$container.scope/io.max")"
                 ;;
+              throttle-storage-reads:*)
+                container=$(docker inspect --format '{{.Id}}' "$(docker compose ps --quiet host)")
+                device=$(sudo findmnt --noheadings --output SOURCE --target "$(docker info --format "{{.DockerRootDir}}")")
+                sync
+                echo 3 | sudo tee /proc/sys/vm/drop_caches > /dev/null
+                echo "dropped the page cache; storage device $device; runner template size: $(docker compose exec --no-TTY host du -sh /storage/sandboxes/runner-template 2>&1)"
+                sync
+                echo 3 | sudo tee /proc/sys/vm/drop_caches > /dev/null
+                sudo systemctl set-property --runtime "docker-$container.scope" "IOReadBandwidthMax=$device ${1#throttle-storage-reads:}"
+                echo "io.max: $(cat "/sys/fs/cgroup/system.slice/docker-$container.scope/io.max")"
+                ;;
               unthrottle-storage)
                 container=$(docker inspect --format '{{.Id}}' "$(docker compose ps --quiet host)")
                 device=$(sudo findmnt --noheadings --output SOURCE --target "$(docker info --format "{{.DockerRootDir}}")")
@@ -427,7 +438,7 @@ jobs:
             case $phase in
               kill-runners-controller | block-slot-* | unblock-slot-* | damage-records | disconnect-controller | \
                 connect-controller | freeze-pool-docker | freeze-pool-docker-150s | check-xfs-tools | stop-inner-service | \
-                crash-loop | throttle-storage:* | unthrottle-storage | stall-copy | stall-compose-up | show-markers)
+                crash-loop | throttle-storage:* | throttle-storage-reads:* | unthrottle-storage | stall-copy | stall-compose-up | show-markers)
                 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
                 run_test_command "$phase" || echo "test command $phase failed"
                 gh api "repos/$GITHUB_REPOSITORY/issues/$SIGNAL_ISSUE/comments" \
