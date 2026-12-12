@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"company-self-hosted-runners/blocks/go-library/githubapp"
+	"company-self-hosted-runners/blocks/go-library/health"
 )
 
 const startedNoRunnersMessage = "started no runners, because no scale set has labels and places for runners"
@@ -28,6 +29,7 @@ type controller struct {
 	takesNoNewJobs                 bool
 	strayProjects                  strayProjects
 	runnerFolderTidying            map[string]*step
+	listingRunnerFolders           ongoingFailure
 	ephemeralPlacesRetry           failureWait
 	listingProjects                step
 	listingIsDue                   bool
@@ -51,6 +53,7 @@ type controllerParts struct {
 	app                            githubapp.App
 	appUnusable                    error
 	host                           string
+	problems                       *health.Problems
 }
 
 type event interface {
@@ -75,7 +78,7 @@ func newController(parts controllerParts) (*controller, error) {
 		runnerFolderTidying:            map[string]*step{},
 		projectsChangedSinceListing:    map[string]bool{},
 		listingIsDue:                   true,
-		health:                         newHealthReport(),
+		health:                         newHealthReport(parts.problems),
 		wake:                           make(chan struct{}, 1),
 	}
 	for range parts.sources.persisted.places {
@@ -203,7 +206,7 @@ func (c *controller) lookAfterEverything(ctx context.Context) {
 			c.tidyRunnerFolders(ctx)
 		})
 	} else {
-		c.health.keepProblemsOfLastRunnerLookAfter()
+		c.health.noteAgainWhatTheLastRunnerLookAfterNoted()
 	}
 	c.health.publish()
 }

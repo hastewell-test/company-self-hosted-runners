@@ -163,5 +163,5 @@ func (c *Cache) problemWithFilesOf(image Image) string {
 }
 
 func (c *Cache) WriteImageList() error {
-	return jsonfile.Write(ImageListFile(c.Folder), c.Images)
+	return jsonfile.WriteList(ImageListFile(c.Folder), c.Images)
 }

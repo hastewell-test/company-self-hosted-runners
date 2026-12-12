@@ -45,7 +45,7 @@ func observeRunnerProjects(ctx context.Context) (observedProjects, error) {
 const listingRunnerProjectsProblem = "listing the runner projects"
 
 func (c *controller) listRunnerProjects(ctx context.Context) {
-	c.health.note(listingRunnerProjectsProblem, c.listingProjects.failure)
+	c.health.noteStep(listingRunnerProjectsProblem, &c.listingProjects)
 	if c.listingProjects.inFlight || !c.listingIsDue {
 		return
 	}
@@ -93,13 +93,24 @@ func (o observedProjects) anyAlive() bool {
 	return false
 }
 
-func startProject(ctx context.Context, project, composeFile string, variables ...string) error {
+func startProject(ctx context.Context, project, composeFile string, progressed func(), variables ...string) error {
 	up := exec.CommandContext(
-		ctx, "docker", "compose", "--project-name", project, "--file", composeFile, "up", "--detach", "--quiet-pull",
+		ctx, "docker", "compose", "--progress", "json", "--project-name", project, "--file", composeFile, "up", "--detach",
 	)
 	up.Env = append(environmentWithoutPrivateKey(), variables...)
-	up.Stdout, up.Stderr = os.Stdout, os.Stderr
-	if err := up.Run(); err != nil {
+	up.Stdout = os.Stdout
+	events, err := up.StderrPipe()
+	if err == nil {
+		err = up.Start()
+	}
+	if err != nil {
+		return fmt.Errorf("could not start the project %s: %w", project, err)
+	}
+	composeFailure := followComposeProgress(events, project, progressed)
+	if err := up.Wait(); err != nil {
+		if composeFailure != "" {
+			return fmt.Errorf("could not start the project %s: %s", project, composeFailure)
+		}
 		return fmt.Errorf("could not start the project %s: %w", project, err)
 	}
 	return nil
@@ -164,7 +175,7 @@ func (c *controller) lookAfterStrayProjects(ctx context.Context) {
 		if stray.alive {
 			continue
 		}
-		c.health.note(removingEndedProjectsProblem, stray.removal.failure)
+		c.health.noteStep(removingEndedProjectsProblem, &stray.removal)
 		if !stray.removal.mayStart() {
 			continue
 		}
@@ -189,6 +200,7 @@ func (e strayProjectRemoved) apply(c *controller) {
 		return
 	}
 	log.Info("removed a runner project that has ended", "project", e.project)
+	stray.removal.succeeded()
 	delete(c.strayProjects, e.project)
 	c.noteProjectChanged(e.project)
 }

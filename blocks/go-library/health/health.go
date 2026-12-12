@@ -1,94 +1,56 @@
 package health
 
 import (
+	"cmp"
 	"fmt"
-	"log/slog"
-	"os"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
-const (
-	problemsFile             = "/run/problems"
-	TimeBeforeAProblemCounts = 90 * time.Second
-)
+const timeBeforeAProblemCounts = 90 * time.Second
 
-type Problems struct {
-	log     *slog.Logger
-	mutex   sync.Mutex
-	current map[string]problem
+var oneLine = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
+
+type Problem struct {
+	Since   time.Time
+	Message string
 }
 
-type problem struct {
-	message string
-	since   time.Time
+func Counts(since, now time.Time) bool {
+	return now.Sub(since) >= timeBeforeAProblemCounts
 }
 
-func NewProblems(log *slog.Logger) *Problems {
-	problems := &Problems{log: log, current: map[string]problem{}}
-	problems.write()
-	return problems
+func (p Problem) Line() string {
+	return p.Since.UTC().Format(time.RFC3339) + " " + oneLine.Replace(p.Message)
 }
 
-func (p *Problems) Report(work string, err error) {
-	p.mutex.Lock()
-	defer p.mutex.Unlock()
-	reported, found := p.current[work]
-	if !found {
-		reported.since = time.Now()
-		time.AfterFunc(TimeBeforeAProblemCounts, p.lockAndWrite)
+func ParseLine(line string) (Problem, bool) {
+	sinceText, message, found := strings.Cut(line, " ")
+	if !found || message == "" {
+		return Problem{}, false
 	}
-	reported.message = fmt.Sprintf("%s: %v", work, err)
-	p.current[work] = reported
-	p.write()
-}
-
-func (p *Problems) Clear(work string) {
-	p.mutex.Lock()
-	defer p.mutex.Unlock()
-	if _, found := p.current[work]; !found {
-		return
-	}
-	delete(p.current, work)
-	p.write()
-}
-
-func (p *Problems) lockAndWrite() {
-	p.mutex.Lock()
-	defer p.mutex.Unlock()
-	p.write()
-}
-
-func (p *Problems) write() {
-	var err error
-	if counting := p.counting(); len(counting) == 0 {
-		if err = os.Remove(problemsFile); os.IsNotExist(err) {
-			err = nil
-		}
-	} else {
-		err = writeLines(problemsFile, counting)
-	}
+	since, err := time.Parse(time.RFC3339, sinceText)
 	if err != nil {
-		p.log.Error("could not record the problems for the health check, so the health may be wrong", "error", err)
+		return Problem{}, false
 	}
+	return Problem{Since: since, Message: message}, true
 }
 
-func (p *Problems) counting() []string {
-	var messages []string
-	for _, current := range p.current {
-		if time.Since(current.since) >= TimeBeforeAProblemCounts {
-			messages = append(messages, current.message)
-		}
+func Lines(problems []Problem) string {
+	sorted := slices.SortedFunc(slices.Values(problems), func(a, b Problem) int {
+		return cmp.Or(a.Since.Compare(b.Since), strings.Compare(a.Message, b.Message))
+	})
+	var lines strings.Builder
+	for _, problem := range sorted {
+		fmt.Fprintln(&lines, problem.Line())
 	}
-	slices.Sort(messages)
-	return messages
+	return lines.String()
 }
 
-func writeLines(file string, lines []string) error {
-	if err := os.WriteFile(file+".new", []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		return err
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
 	}
-	return os.Rename(file+".new", file)
+	return b
 }

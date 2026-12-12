@@ -2,10 +2,17 @@ package setting
 
 import (
 	"fmt"
+	"math"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
+
+const longestDays = int(math.MaxInt64 / (24 * time.Hour))
+
+var sizePattern = regexp.MustCompile(`^([0-9]{1,15})([KMGT]?)$`)
 
 func Text(name string) string {
 	return strings.TrimSpace(os.Getenv(name))
@@ -38,4 +45,31 @@ func WholeNumber(name string) (int, error) {
 		return 0, fmt.Errorf("the setting %s is not a whole number of 0 or more: %q", name, Text(name))
 	}
 	return number, nil
+}
+
+func Days(name string) (time.Duration, error) {
+	days, err := strconv.Atoi(Text(name))
+	if err != nil || days < 1 || days > longestDays {
+		return 0, fmt.Errorf(
+			"the setting %s is not a whole number from 1 to %d: %q",
+			name, longestDays, Text(name),
+		)
+	}
+	return time.Duration(days) * 24 * time.Hour, nil
+}
+
+func Size(name string) (int64, error) {
+	match := sizePattern.FindStringSubmatch(strings.ToUpper(Text(name)))
+	if match == nil {
+		return 0, fmt.Errorf("the setting %s is not a size such as 20G: %q", name, Text(name))
+	}
+	number, _ := strconv.ParseInt(match[1], 10, 64)
+	if match[2] == "" {
+		return number, nil
+	}
+	unit := 10 * (strings.Index("KMGT", match[2]) + 1)
+	if number > math.MaxInt64>>unit {
+		return 0, fmt.Errorf("the setting %s is too large: %q", name, Text(name))
+	}
+	return number << unit, nil
 }

@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	LargestRecord = 4 << 20
-	longestLine   = 64 << 10
+	LargestRecord    = 4 << 20
+	EndOfRecordBytes = LargestRecord + 1
+	longestLine      = 64 << 10
 )
 
 type RecordedImage struct {
@@ -41,19 +42,24 @@ func ReadEndOfRecord(file *os.File) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if info.Size() > LargestRecord {
-		if _, err := file.Seek(info.Size()-LargestRecord, io.SeekStart); err != nil {
+	if info.Size() > EndOfRecordBytes {
+		if _, err := file.Seek(info.Size()-EndOfRecordBytes, io.SeekStart); err != nil {
 			return nil, err
 		}
 	}
-	data, err := io.ReadAll(io.LimitReader(file, LargestRecord))
+	data, err := io.ReadAll(io.LimitReader(file, EndOfRecordBytes))
 	if err != nil {
 		return nil, err
 	}
-	if info.Size() > LargestRecord {
-		_, data, _ = bytes.Cut(data, []byte("\n"))
+	return EndOfRecord(data), nil
+}
+
+func EndOfRecord(lastBytes []byte) []byte {
+	if len(lastBytes) <= LargestRecord {
+		return lastBytes
 	}
-	return data, nil
+	_, wholeLines, _ := bytes.Cut(lastBytes[len(lastBytes)-EndOfRecordBytes:], []byte("\n"))
+	return wholeLines
 }
 
 func ParsePulledImages(data []byte, readAt time.Time) (pulled []RecordedImage, badLines int) {

@@ -3,12 +3,13 @@ services:
     extends:
       file: ../../../../blocks/sandbox-with-inner-docker-services/compose.yaml
       service: sandbox
+    image: ${PERSISTED_RUNNER_SANDBOX_IMAGE:?}
+    pull_policy: never
     labels:
       registration-of-runner: ${RUNNER_REGISTRATION:?}
     environment:
       INNER_DOCKER_SERVICES_MODE: run-to-the-end
       OFFERS_OF_THE_IMAGE_CACHE_FOLDER: /offers-of-the-image-cache
-      NAME_IN_OFFERS_OF_THE_IMAGE_CACHE: ${SLOT_NAME:?}
       IMAGES_GIVEN_BY_THE_IMAGE_CACHE_LIST_FILE: /images-given-by-the-image-cache/runner-docker
       OFFER_LOADED_FROM_THE_IMAGE_CACHE_FILE: /images-given-by-the-image-cache/offer-loaded
       CONTAINER_CREATIONS_RECORD_FILE: /storage/${RUNNER_DOCKER_CONTAINER_CREATIONS_RECORD:?}
@@ -26,7 +27,10 @@ services:
       ROUND_DUE_IF_LAST_ROUND_BEFORE: ${RUNNERS_STARTED_ANEW_AT:?}
       RUNNER_DOCKER_CONTAINER_CREATIONS_RECORD_FILE: /storage/${RUNNER_DOCKER_CONTAINER_CREATIONS_RECORD:?}
       JITCONFIG: ${JITCONFIG:-}
+      VOLUME_KEPT_IN_STORAGE: ${JOB_DOCKER_DATA_VOLUME:?}
+      FOLDER_OF_VOLUME_KEPT_IN_STORAGE: ${JOB_DOCKER_DATA_VOLUME_IN_STORAGE:?}
       JOB_DOCKER_DATA_VOLUME: ${JOB_DOCKER_DATA_VOLUME:?}
+      JOB_DOCKER_DATA_VOLUME_IN_STORAGE: ${JOB_DOCKER_DATA_VOLUME_IN_STORAGE:?}
     volumes:
       - ${RUNNER_FOLDER:?}/storage:/storage
       - ${RUNNER_FOLDER:?}/images-given-by-the-image-cache:/images-given-by-the-image-cache

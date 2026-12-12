@@ -76,12 +76,12 @@ func refresh(ctx context.Context, s settings, retryMissing bool) (outcome refres
 		err = writeImagesGivenByTheImageCache(nextTemplate, made)
 	}
 	if err != nil {
-		copyonwrite.Remove(ctx, nextTemplate)
+		copyonwrite.Remove(ctx, nextTemplate, nil)
 		return outcome, err
 	}
 	if templateExists && made.isMadeFromSameInputsAs(loaded) && !made.improvesOn(loaded) {
 		log.Info("the retry loaded no missing cached image, so the runner folder template stays as it was")
-		return outcome, copyonwrite.Remove(ctx, nextTemplate)
+		return outcome, copyonwrite.Remove(ctx, nextTemplate, nil)
 	}
 	if err := putTemplateInPlace(ctx, s.template, nextTemplate, templateExists); err != nil {
 		return outcome, err
@@ -176,7 +176,11 @@ func prepareCachedImages(
 	slices.SortFunc(toLoad, func(a, b imagecache.Image) int {
 		return imagecache.CompareReferences(a.Reference(), b.Reference())
 	})
-	if err := cache.WriteImageLayouts(folder, toLoad); err != nil {
+	laidOut, err := cache.WriteImageLayouts(folder, toLoad)
+	if err != nil {
+		return err
+	}
+	if err := imagecache.WriteImageLayoutList(folder, laidOut); err != nil {
 		return err
 	}
 	return writeImagesToRemove(folder, toRemove)
@@ -224,14 +228,14 @@ func writeImagesToRemove(folder string, toRemove []imagecache.Reference) error {
 }
 
 func makeNextTemplate(ctx context.Context, template, nextTemplate string, startsEmpty bool) error {
-	if err := copyonwrite.Remove(ctx, nextTemplate); err != nil {
+	if err := copyonwrite.Remove(ctx, nextTemplate, nil); err != nil {
 		return err
 	}
 	var err error
 	if startsEmpty {
 		err = copyonwrite.MakeEmpty(ctx, nextTemplate)
 	} else {
-		err = copyonwrite.Copy(ctx, template, nextTemplate)
+		err = copyonwrite.Copy(ctx, template, nextTemplate, nil)
 	}
 	if err == nil {
 		err = runnerfolder.MakeFoldersInside(nextTemplate)
@@ -338,7 +342,7 @@ func writeImagesGivenByTheImageCache(template string, made templateContents) err
 			if !found {
 				given = now
 			}
-			fmt.Fprintf(&lines, "%d %s %s\n", given.Unix(), reference.Digest, reference.Name)
+			lines.WriteString(imagecache.GivenImageLine(given, reference.Digest, reference.Name))
 		}
 		if err := durablefile.Write(file, []byte(lines.String())); err != nil {
 			return fmt.Errorf("could not write which cached images the template's Dockers were given: %w", err)
@@ -362,28 +366,28 @@ func timesGivenIn(file string, readAt time.Time) map[imagecache.Reference]time.T
 
 func putTemplateInPlace(ctx context.Context, template, nextTemplate string, templateExists bool) error {
 	if err := durablefile.SyncFileSystemOf(nextTemplate); err != nil {
-		copyonwrite.Remove(ctx, nextTemplate)
+		copyonwrite.Remove(ctx, nextTemplate, nil)
 		return fmt.Errorf("could not make the next runner folder template durable: %w", err)
 	}
 	if !templateExists {
 		if err := durablefile.PutFolderInPlace(nextTemplate, template); err != nil {
-			copyonwrite.Remove(ctx, nextTemplate)
+			copyonwrite.Remove(ctx, nextTemplate, nil)
 			return fmt.Errorf("could not put the runner folder template in place: %w", err)
 		}
 		return nil
 	}
 	currentTemplateLock, err := folderlock.Open(ctx, template, syscall.LOCK_EX)
 	if err != nil {
-		copyonwrite.Remove(ctx, nextTemplate)
+		copyonwrite.Remove(ctx, nextTemplate, nil)
 		return fmt.Errorf("could not lock the runner folder template: %w", err)
 	}
 	err = durablefile.PutFolderInPlace(nextTemplate, template)
 	currentTemplateLock.Close()
 	if err != nil {
-		copyonwrite.Remove(ctx, nextTemplate)
+		copyonwrite.Remove(ctx, nextTemplate, nil)
 		return fmt.Errorf("could not put the next runner folder template in place: %w", err)
 	}
-	if err := copyonwrite.Remove(ctx, nextTemplate); err != nil {
+	if err := copyonwrite.Remove(ctx, nextTemplate, nil); err != nil {
 		log.Error("could not remove the earlier runner folder template, so it stays until the next refresh", "error", err)
 	}
 	return nil

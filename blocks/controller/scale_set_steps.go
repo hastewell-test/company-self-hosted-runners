@@ -27,13 +27,13 @@ func (c *controller) lookAfterScaleSets(ctx context.Context) {
 		role, _ := c.roleOf(s)
 		switch {
 		case role == notKnownYet:
-			c.health.note("looking up a scale set on GitHub that the controller knows only by its id or its name", s.lookingUp.failure)
+			c.health.noteStep("looking up a scale set on GitHub that the controller knows only by its id or its name", &s.lookingUp)
 			c.lookUpScaleSet(finishing, s)
 		case role == retired && !c.mayHaveRunners(s):
-			c.health.note("removing the scale set "+s.record.Name+", which is no longer wanted", s.deleting.failure)
+			c.health.noteStep("removing the scale set "+s.record.Name+", which is no longer wanted", &s.deleting)
 			c.deleteScaleSet(finishing, s)
 		case s.client == nil && c.hasRunners(s):
-			c.health.note("connecting to the scale set "+s.record.Name, s.connecting.failure)
+			c.health.noteStep("connecting to the scale set "+s.record.Name, &s.connecting)
 			c.connectToScaleSet(finishing, s)
 		}
 	}
@@ -51,7 +51,7 @@ func (c *controller) registerScaleSetOf(ctx context.Context, t *target) {
 			return
 		}
 	}
-	c.health.note("registering the "+t.name+" scale set", t.registeringScaleSet.failure)
+	c.health.noteStep("registering the "+t.name+" scale set", &t.registeringScaleSet)
 	if !t.registeringScaleSet.mayStart() {
 		return
 	}

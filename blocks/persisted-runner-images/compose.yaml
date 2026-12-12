@@ -1,0 +1,8 @@
+services:
+  persisted-runner-images:
+    build:
+      context: ..
+      dockerfile: go-program.Dockerfile
+      target: on-plain-docker-image
+      args:
+        PROGRAM: persisted-runner-images

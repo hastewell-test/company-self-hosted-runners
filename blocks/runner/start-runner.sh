@@ -2,7 +2,7 @@
 set -euo pipefail
 
 trap 'exit 143' TERM INT
-rm --force /run/started
+: "${STARTED_MARKER:?}"
 
 runner_program_folder=/home/runner
 runners_folder=/storage/runners
@@ -72,9 +72,9 @@ run_just_in_time_runner() {
   cd "$just_in_time_runner_folder"
   offer_label_for_leftovers_of_jobs "$just_in_time_runner_folder"
   remove_leftovers_of_earlier_jobs
-  touch /run/started
+  touch "$STARTED_MARKER"
   export ACTIONS_RUNNER_INPUT_JITCONFIG="$JITCONFIG"
-  exec env --unset JITCONFIG $as_runner ./run.sh
+  exec env --unset JITCONFIG --unset STARTED_MARKER $as_runner ./run.sh
 }
 
 case ${1:-} in

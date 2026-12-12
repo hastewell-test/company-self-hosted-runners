@@ -193,13 +193,6 @@ func (q recordQueue) read(entry string) map[string]imagecache.Records {
 	return records
 }
 
-func readRecordsBeneath(runnerFolder string, files recordFiles) imagecache.Records {
-	return parseRecords(runnerFolder, func(name string) []byte {
-		data, _ := readRecordBeneath(runnerFolder, files.byName()[name])
-		return data
-	})
-}
-
 func parseRecords(place string, read func(name string) []byte) imagecache.Records {
 	var records imagecache.Records
 	readAt := time.Now().UTC()

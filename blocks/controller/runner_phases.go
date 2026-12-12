@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	"company-self-hosted-runners/blocks/go-library/health"
-
 	"github.com/actions/scaleset"
 )
 
@@ -24,7 +22,7 @@ func (c *controller) followRunnerProjects(observed observedProjects) {
 			r.phase = ending
 		case r.removal.removedFromGitHub:
 			r.phase = ending
-		case !r.provedWorking && time.Since(r.startedAt) >= health.TimeBeforeAProblemCounts:
+		case !r.provedWorking && time.Since(r.startedAt) >= timeAliveThatProvesARunnerWorks:
 			c.noteProvedWorking(r)
 		}
 	}
@@ -32,6 +30,7 @@ func (c *controller) followRunnerProjects(observed observedProjects) {
 
 func (c *controller) lookAfterRunners(ctx context.Context) {
 	finishing := context.WithoutCancel(ctx)
+	c.noteRunnerStepsInFlight()
 	c.endRunners(finishing)
 	c.lookAfterStrayProjects(finishing)
 	c.removeRunnersNoLongerWanted(finishing)
@@ -59,6 +58,7 @@ func (c *controller) registerRunner(ctx context.Context, t *target, slot int, pr
 		return false
 	}
 	c.runners[r.Name] = r
+	r.registering.begin()
 	client, scaleSetID, name, targetName := t.scaleSet.client, r.ScaleSet.ID, r.Name, t.name
 	c.inWorker(func() event {
 		config, err := client.GenerateJitRunnerConfig(
@@ -92,9 +92,11 @@ func (e runnerRegistered) apply(c *controller) {
 	if e.err != nil {
 		r.markEnded()
 		if e.cancelled {
+			r.registering.abandon()
 			return
 		}
-		t.registeringRunners.noteFailure(e.err)
+		r.registering.failed(e.err)
+		t.registeringRunners.noteFailureSince(e.err, r.registering.failingSince)
 		log.Error("could not register a runner, so the controller tries again later", "scale_set", t.name, "error", e.err)
 		if scaleSetIsGoneFromGitHub(e.err, r.ScaleSet.ID) && t.scaleSet != nil && r.ScaleSet.is(t.scaleSet.record.address()) {
 			log.Warn("GitHub does not know the scale set any more, so the controller looks it up again", "scale_set", t.name)
@@ -102,6 +104,7 @@ func (e runnerRegistered) apply(c *controller) {
 		}
 		return
 	}
+	r.registering.succeeded()
 	t.registeringRunners.noteSuccess()
 	r.RunnerID, r.jitConfig, r.phase = e.runnerID, e.jitConfig, registered
 	if err := c.registrations.write(r.Name, r.registration); err != nil {
@@ -131,6 +134,7 @@ func (c *controller) startOrGiveUpRegisteredRunners(ctx context.Context) {
 
 func (c *controller) startRunnerProject(ctx context.Context, r *runner) {
 	r.phase = starting
+	attempt := r.starting.begin()
 	source := c.sources.of(r)
 	registered, jitConfig := r.registration, r.jitConfig
 	template, startedAnewAt := c.runnerFolderTemplate.folder, c.startedAnewAt
@@ -139,7 +143,7 @@ func (c *controller) startRunnerProject(ctx context.Context, r *runner) {
 	c.inWorker(func() event {
 		runnerFolder := source.runnerFolder(registered.runnerFolderName())
 		if !source.hasKeptRunnerFolder(registered.runnerFolderName()) {
-			if err := makeRunnerFolder(finishing, runnerFolder, template, registered.Project); err != nil {
+			if err := makeRunnerFolder(finishing, runnerFolder, template, registered.Project, attempt.made); err != nil {
 				return runnerStarted{name: registered.Name, err: err}
 			}
 		}
@@ -149,10 +153,8 @@ func (c *controller) startRunnerProject(ctx context.Context, r *runner) {
 			"RUNNER_FOLDER=" + runnerFolder,
 			"RUNNERS_STARTED_ANEW_AT=" + strconv.FormatInt(startedAnewAt.Unix(), 10),
 		}
-		if registered.isOnSlot() {
-			variables = append(variables, "SLOT_NAME="+registered.runnerFolderName())
-		}
-		err := startProject(finishing, registered.Project, source.composeFile, variables...)
+		attempt.made()
+		err := startProject(finishing, registered.Project, source.composeFile, attempt.made, variables...)
 		return runnerStarted{name: registered.Name, err: err}
 	})
 }
@@ -169,10 +171,12 @@ func (e runnerStarted) apply(c *controller) {
 	}
 	c.noteProjectChanged(r.Project)
 	if e.err != nil {
+		r.starting.failed(e.err)
 		r.phase = ending
-		c.noteRunnerDidNotWork(r, e.err)
+		c.noteRunnerDidNotWork(r, e.err, r.starting.failingSince)
 		return
 	}
+	r.starting.succeeded()
 	r.phase, r.startedAt = started, time.Now()
 	log.Info("started a runner", "project", r.Project, "registration", r.Name)
 }
@@ -182,11 +186,11 @@ func (c *controller) endRunners(ctx context.Context) {
 		if r.phase != ending {
 			continue
 		}
-		c.health.note(removingEndedProjectsProblem, r.ending.failure)
+		c.health.noteStep(removingEndedProjectsProblem, &r.ending)
 		if !r.ending.mayStart() {
 			continue
 		}
-		r.ending.begin()
+		attempt := r.ending.begin()
 		source, registered := c.sources.of(r), r.registration
 		endedRunnerFoldersParentFolder := c.endedRunnerFoldersParentFolder
 		c.inWorker(func() event {
@@ -194,7 +198,10 @@ func (c *controller) endRunners(ctx context.Context) {
 				return runnerEnded{name: registered.Name, err: err}
 			}
 			if !source.keepsRunnerFolder {
-				handRunnerFolderToImageCache(ctx, source, registered.runnerFolderName(), endedRunnerFoldersParentFolder)
+				attempt.made()
+				handRunnerFolderToImageCache(
+					ctx, source, registered.runnerFolderName(), endedRunnerFoldersParentFolder, attempt.made,
+				)
 			}
 			return runnerEnded{name: registered.Name}
 		})
@@ -221,6 +228,6 @@ func (e runnerEnded) apply(c *controller) {
 	c.noteProjectChanged(r.Project)
 	log.Info("removed the project of an ended runner", "project", r.Project)
 	if !r.startedAt.IsZero() && !r.provedWorking && !r.removal.removedFromGitHub {
-		c.noteRunnerDidNotWork(r, errors.New("the runner ended without taking a job"))
+		c.noteRunnerDidNotWork(r, errors.New("the runner ended without taking a job"), time.Now())
 	}
 }

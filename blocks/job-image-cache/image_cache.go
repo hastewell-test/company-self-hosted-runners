@@ -76,13 +76,24 @@ func (c *imageCache) withDigest(digest string) (imagecache.Image, bool) {
 }
 
 func (c *imageCache) knownImages(runner imagecache.RunnerImages) imagecache.KnownImages {
+	layersPerDigest := c.layersPerDigest()
 	return imagecache.KnownImages{
 		IsRunnerImage: runner.Contain,
 		CachedLayers: func(digest string) ([]string, bool) {
-			image, found := c.withDigest(digest)
-			return image.Layers, found
+			layers, found := layersPerDigest[digest]
+			return layers, found
 		},
 	}
+}
+
+func (c *imageCache) layersPerDigest() map[string][]string {
+	layers := map[string][]string{}
+	for _, image := range c.Images {
+		if _, found := layers[image.Digest]; !found {
+			layers[image.Digest] = image.Layers
+		}
+	}
+	return layers
 }
 
 func keptWithinLimits(
@@ -133,12 +144,12 @@ func fitsWithin(images []imagecache.Image, alwaysCounted map[string]int64, maxBy
 }
 
 func (c *imageCache) keepWithinLimits() error {
-	c.dropBeyondLimits()
+	c.dropBeyondLimits(c.offerBuiltFromList)
 	if err := c.WriteImageList(); err != nil {
 		return err
 	}
 	c.offerAndRemoveUnusedBlobs(false)
-	if c.offerBuiltFromList || !c.dropBeyondLimits() {
+	if c.offerBuiltFromList || !c.dropBeyondLimits(c.offerBuiltFromList) {
 		return nil
 	}
 	if err := c.WriteImageList(); err != nil {
@@ -150,8 +161,15 @@ func (c *imageCache) keepWithinLimits() error {
 	return nil
 }
 
-func (c *imageCache) dropBeyondLimits() (droppedAny bool) {
-	kept, dropped := keptWithinLimits(c.Images, c.settings.limits, time.Now(), c.blobsOfferedBeside())
+func (c *imageCache) keepWithinLimitsBeforeNewOffer() error {
+	c.dropBeyondLimits(true)
+	return c.WriteImageList()
+}
+
+func (c *imageCache) dropBeyondLimits(leaveOutCurrentOffer bool) (droppedAny bool) {
+	kept, dropped := keptWithinLimits(
+		c.Images, c.settings.limits, time.Now(), c.blobsOfferedBeside(leaveOutCurrentOffer),
+	)
 	for _, image := range dropped {
 		reason := "no job used it for longer than the setting UNUSED_DAYS allows"
 		if time.Since(image.LastUsed) <= c.settings.limits.maxUnused {
@@ -216,9 +234,9 @@ func stopWantingForTheRunnerDocker(wanted *wantedImages, runner imagecache.Runne
 	return wanted.write()
 }
 
-func (c *imageCache) blobsOfferedBeside() map[string]int64 {
+func (c *imageCache) blobsOfferedBeside(leaveOutCurrentOffer bool) map[string]int64 {
 	current := c.offers.currentID()
-	return c.offers.blobsLinkedBy(func(offer string) bool { return offer != current || !c.offerBuiltFromList })
+	return c.offers.blobsLinkedBy(func(offer string) bool { return offer != current || !leaveOutCurrentOffer })
 }
 
 func (c *imageCache) offerAndRemoveUnusedBlobs(alwaysRebuildOffer bool) {
@@ -308,7 +326,7 @@ func (c *imageCache) decide(image imagecache.Image, now time.Time) error {
 	candidates := slices.DeleteFunc(slices.Clone(c.Images), func(cached imagecache.Image) bool {
 		return cached.Name == image.Name
 	})
-	kept, _ := keptWithinLimits(append(candidates, image), l, now, c.blobsOfferedBeside())
+	kept, _ := keptWithinLimits(append(candidates, image), l, now, c.blobsOfferedBeside(c.offerBuiltFromList))
 	if slices.ContainsFunc(kept, func(kept imagecache.Image) bool { return kept.Reference() == image.Reference() }) {
 		return nil
 	}
@@ -338,9 +356,5 @@ func (c *imageCache) recoverAfterStop() error {
 		return err
 	}
 	c.offers.removeAllButCurrent()
-	if err := c.WriteImageList(); err != nil {
-		return err
-	}
-	c.offerAndRemoveUnusedBlobs(false)
-	return nil
+	return c.WriteImageList()
 }

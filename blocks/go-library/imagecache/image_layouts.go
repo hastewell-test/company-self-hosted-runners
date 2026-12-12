@@ -17,17 +17,27 @@ const (
 	imageLayoutsFolder   = "layouts"
 )
 
-func (c *Cache) WriteImageLayouts(folder string, images []Image) error {
-	var list strings.Builder
+type LaidOutImage struct {
+	Image  Image
+	Layout string
+}
+
+func (c *Cache) WriteImageLayouts(folder string, images []Image) ([]LaidOutImage, error) {
+	var laidOut []LaidOutImage
 	for number, image := range images {
-		layoutName := strconv.Itoa(number + 1)
-		if err := c.writeImageLayout(filepath.Join(folder, imageLayoutsFolder, layoutName), image); err != nil {
-			return fmt.Errorf("could not lay out the cached image %s: %w", image.Name, err)
+		layout := strconv.Itoa(number + 1)
+		if err := c.writeImageLayout(filepath.Join(folder, imageLayoutsFolder, layout), image); err != nil {
+			return nil, fmt.Errorf("could not lay out the cached image %s: %w", image.Name, err)
 		}
-		fmt.Fprintf(&list, "%s %s %s\n", image.Digest, image.Name, layoutName)
+		laidOut = append(laidOut, LaidOutImage{Image: image, Layout: layout})
 	}
-	if err := os.MkdirAll(folder, 0o755); err != nil {
-		return err
+	return laidOut, os.MkdirAll(folder, 0o755)
+}
+
+func WriteImageLayoutList(folder string, laidOut []LaidOutImage) error {
+	var list strings.Builder
+	for _, image := range laidOut {
+		fmt.Fprintf(&list, "%s %s %s\n", image.Image.Digest, image.Image.Name, image.Layout)
 	}
 	return os.WriteFile(filepath.Join(folder, ImageLayoutsListFile), []byte(list.String()), 0o644)
 }

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-docker_ready_marker=/run/sandbox-docker-ready
+: "${DOCKER_READY_MARKER:?}"
 
-[ -f "$docker_ready_marker" ]
+[ -f "$DOCKER_READY_MARKER" ]
 docker info > /dev/null

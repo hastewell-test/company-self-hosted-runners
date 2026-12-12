@@ -41,3 +41,4 @@ services:
 volumes:
   docker-data:
     name: ${JOB_DOCKER_DATA_VOLUME:?}
+    external: true

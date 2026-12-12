@@ -12,7 +12,7 @@ services:
       RUNNER_FOLDER_TEMPLATE: /storage/sandboxes/runner-template
       STATE_FOLDER: /storage/runner-template-state
       TEMPLATE_IMAGE_LOADER_COMPOSE_FILE: /inner-docker-services/runner-template/template-image-loader/compose.yaml
-      JOB_DOCKER_DATA_VOLUME_IN_STORAGE: docker/volumes/${JOB_DOCKER_DATA_VOLUME:?}/_data
+      JOB_DOCKER_DATA_VOLUME_IN_STORAGE: ${JOB_DOCKER_DATA_VOLUME_IN_STORAGE:?}
       JOB_DOCKER_DATA_VOLUME: ${JOB_DOCKER_DATA_VOLUME:?}
     volumes:
       - /storage:/storage

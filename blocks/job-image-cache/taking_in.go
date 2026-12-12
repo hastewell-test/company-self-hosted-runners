@@ -11,12 +11,13 @@ import (
 )
 
 type takingIn struct {
-	settings settings
-	queue    recordQueue
+	settings     settings
+	queue        recordQueue
+	finishChange func(*imageCache) error
 }
 
-func newTakingIn(s settings) *takingIn {
-	return &takingIn{settings: s, queue: newRecordQueue(s.cacheFolder)}
+func newTakingIn(s settings, finishChange func(*imageCache) error) *takingIn {
+	return &takingIn{settings: s, queue: newRecordQueue(s.cacheFolder), finishChange: finishChange}
 }
 
 func (t *takingIn) takeWaiting(ctx context.Context) (tookAny bool) {
@@ -33,38 +34,54 @@ func (t *takingIn) takeWaiting(ctx context.Context) (tookAny bool) {
 		if ctx.Err() != nil {
 			return tookAny
 		}
-		t.takeIn(ctx, entry, runner)
+		if err := t.takeIn(ctx, entry, runner); err != nil {
+			if ctx.Err() == nil {
+				log.Error(
+					"could not take the records that wait, so they wait for the next round",
+					"entry", entry, "error", err,
+				)
+			}
+			return tookAny
+		}
 		tookAny = true
 	}
 	return tookAny
 }
 
-func (t *takingIn) takeIn(ctx context.Context, entry string, runner imagecache.RunnerImages) {
+func (t *takingIn) takeIn(ctx context.Context, entry string, runner imagecache.RunnerImages) error {
 	records := t.queue.read(entry)
 	err := withChangedCache(ctx, t.settings, func(cache *imageCache) error {
-		known := cache.knownImages(runner)
-		countUses(cache, records, known)
+		lastUses := lastUsesPerDocker(records, cache.knownImages(runner))
+		countUses(cache, lastUses)
 		wanted := readWantedImages(t.settings.cacheFolder)
-		wanted.addFromEntry(entry, findWantedImages(cache, records, known, runner))
+		wanted.addFromEntry(entry, findWantedImages(cache, records, lastUses, runner))
 		wanted.dropNoLongerWanted(cache, time.Now())
 		if err := wanted.write(); err != nil {
 			return err
 		}
-		return cache.keepWithinLimits()
+		return t.finishChange(cache)
 	})
-	if ctx.Err() != nil {
-		return
-	}
 	if err != nil {
-		log.Error("could not take the records that wait", "entry", entry, "error", err)
+		return err
 	}
 	t.queue.remove(entry)
+	return nil
 }
 
-func countUses(cache *imageCache, records map[string]imagecache.Records, known imagecache.KnownImages) {
+func lastUsesPerDocker(
+	records map[string]imagecache.Records, known imagecache.KnownImages,
+) map[string]imagecache.LastUses {
+	lastUses := map[string]imagecache.LastUses{}
+	for docker, dockerRecords := range records {
+		lastUses[docker] = dockerRecords.LastUses(known)
+	}
+	return lastUses
+}
+
+func countUses(cache *imageCache, lastUses map[string]imagecache.LastUses) {
 	for index, image := range cache.Images {
-		for _, dockerRecords := range records {
-			lastUse := dockerRecords.LastUse(image.Digest, image.Layers, known)
+		for _, dockerLastUses := range lastUses {
+			lastUse := dockerLastUses.Of(image.Digest, image.Layers)
 			if lastUse.After(cache.Images[index].LastUsed) {
 				cache.Images[index].LastUsed = lastUse
 				log.Info("counted a use of a cached image", "image", image.Name, "used_at", lastUse)
@@ -115,7 +132,7 @@ func latestPullPerName(records map[string]imagecache.Records) []latestPull {
 }
 
 func findWantedImages(
-	cache *imageCache, records map[string]imagecache.Records, known imagecache.KnownImages,
+	cache *imageCache, records map[string]imagecache.Records, lastUses map[string]imagecache.LastUses,
 	runner imagecache.RunnerImages,
 ) []wantedImage {
 	var wanted []wantedImage
@@ -136,7 +153,7 @@ func findWantedImages(
 		}
 		var lastUse time.Time
 		for _, docker := range dockers {
-			lastUse = latestTime(lastUse, records[docker].LastUse(pull.Digest, pull.Layers, known))
+			lastUse = latestTime(lastUse, lastUses[docker].Of(pull.Digest, pull.Layers))
 		}
 		if now.Sub(lastUse) <= cache.settings.limits.maxUnused {
 			wanted = append(wanted, wantedImage{

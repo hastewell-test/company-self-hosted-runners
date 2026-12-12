@@ -29,7 +29,7 @@ func (c *controller) lookAfterSessions(ctx context.Context) {
 			continue
 		}
 		if !t.session.askingForJobsWorks {
-			c.health.note("taking jobs from GitHub for the "+t.name+" scale set", t.session.retry.failure)
+			c.health.noteFailures("taking jobs from GitHub for the "+t.name+" scale set", &t.session.retry.ongoingFailure)
 		}
 		if !t.session.running && !t.session.retry.waits() {
 			c.startSession(ctx, t)
@@ -67,7 +67,7 @@ func (c *controller) startSession(ctx context.Context, t *target) {
 
 func (s *targetSession) noteAskingForJobsWorks() {
 	s.askingForJobsWorks = true
-	s.retry.failure = nil
+	s.retry.forget()
 }
 
 func (c *controller) endSession(t *target) {

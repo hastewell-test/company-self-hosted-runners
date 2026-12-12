@@ -13,7 +13,7 @@ func update(ctx context.Context, s settings) error {
 		return err
 	}
 	queueSlotRecords(s)
-	newTakingIn(s).takeWaiting(ctx)
+	newTakingIn(s, (*imageCache).keepWithinLimitsBeforeNewOffer).takeWaiting(ctx)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

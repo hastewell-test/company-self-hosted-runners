@@ -174,6 +174,81 @@ jobs:
               connect-controller)
                 in_host_docker 'for network in $(cat /tmp/e2e-controller-networks); do docker network connect "$network" pool-runners-controller-1; done'
                 ;;
+              check-xfs-tools)
+                docker compose exec --no-TTY host sh <<'XFS'
+          uname -r
+          command -v xfs_growfs mkfs.xfs xfs_db losetup btrfs
+          mkfs.xfs -V
+          ls /usr/share/xfsprogs/mkfs/
+          kernel=$(uname -r | cut -d. -f1,2)
+          chosen=""
+          for file in $(ls /usr/share/xfsprogs/mkfs/lts_*.conf | sort -t_ -k2 -V); do
+            version=${file##*/lts_}; version=${version%.conf}
+            if [ "$(printf '%s\n%s\n' "$version" "$kernel" | sort -V | tail -n 1)" = "$kernel" ]; then chosen=$file; fi
+          done
+          echo "options file for kernel $kernel: $chosen"
+          rm -f /tmp/e2e-xfs-check.img
+          truncate -s 1G /tmp/e2e-xfs-check.img
+          sed 's/^reflink=.*/reflink=1/' "$chosen" | mkfs.xfs -q -c options=/dev/stdin /tmp/e2e-xfs-check.img && echo "mkfs.xfs with the options file on standard input: ok"
+          xfs_db -r -c version /tmp/e2e-xfs-check.img
+          rm -f /tmp/e2e-xfs-check.img
+          XFS
+                ;;
+              stop-inner-service)
+                in_host_docker "docker kill pool-runner-template-keep-refreshed-1"
+                echo "killed pool-runner-template-keep-refreshed-1 at $(date -u +%H:%M:%S)"
+                for _ in $(seq 16); do sleep 15; show_health; done
+                in_host_docker "docker start pool-runner-template-keep-refreshed-1"
+                echo "started pool-runner-template-keep-refreshed-1 again at $(date -u +%H:%M:%S)"
+                for _ in $(seq 8); do sleep 15; show_health; done
+                ;;
+              crash-loop)
+                for wait in 0 100 280; do
+                  sleep "$wait"
+                  pid=$(in_host_docker "docker inspect --format '{{.State.Pid}}' pool-job-image-cache-take-from-ended-runners-1")
+                  docker compose exec --no-TTY host kill -KILL "$pid"
+                  echo "crashed pool-job-image-cache-take-from-ended-runners-1 (process $pid) at $(date -u +%H:%M:%S)"
+                  for _ in 1 2 3 4; do sleep 5; show_health; done
+                done
+                in_host_docker "docker inspect --format '{{.Name}} restarts {{.RestartCount}} status {{.State.Status}} finished {{.State.FinishedAt}}' pool-job-image-cache-take-from-ended-runners-1"
+                ;;
+              freeze-pool-docker-150s)
+                docker compose exec --no-TTY host sh -c 'kill -STOP "$(pgrep -o -x dockerd)"'
+                echo "froze the pool dockerd at $(date -u +%H:%M:%S)"
+                for _ in $(seq 15); do
+                  sleep 10
+                  echo "health $(date -u +%H:%M:%S): $(docker inspect --format '{{json .State.Health}}' "$(docker compose ps --quiet host)" | jq --compact-output '[.Status, .FailingStreak, (.Log[-1].Output // "")]')"
+                  docker compose exec --no-TTY host sh -c 'echo "  check processes: $(ps -o pid,args | grep -E "health-check|docker (container )?inspect|docker compose" | grep -v grep | wc -l)"; ps -o pid,user,args | grep -E "health-check|docker " | grep -v grep'
+                done
+                docker compose exec --no-TTY host sh -c 'kill -CONT "$(pgrep -o -x dockerd)"'
+                echo "thawed the pool dockerd at $(date -u +%H:%M:%S)"
+                for _ in $(seq 12); do sleep 10; show_health; done
+                ;;
+              throttle-storage:*)
+                container=$(docker inspect --format '{{.Id}}' "$(docker compose ps --quiet host)")
+                device=$(lsblk --noheadings --output PKNAME "$(findmnt --noheadings --output SOURCE --target /var/lib/docker/volumes)" | head -n 1)
+                echo "storage device /dev/$device; runner template size: $(docker compose exec --no-TTY host du -sh /storage/sandboxes/runner-template 2>&1)"
+                sudo systemctl set-property --runtime "docker-$container.scope" "IOWriteBandwidthMax=/dev/$device ${1#throttle-storage:}" "IOReadBandwidthMax=/dev/$device ${1#throttle-storage:}"
+                cat "/sys/fs/cgroup/system.slice/docker-$container.scope/io.max"
+                ;;
+              unthrottle-storage)
+                container=$(docker inspect --format '{{.Id}}' "$(docker compose ps --quiet host)")
+                device=$(lsblk --noheadings --output PKNAME "$(findmnt --noheadings --output SOURCE --target /var/lib/docker/volumes)" | head -n 1)
+                sudo systemctl set-property --runtime "docker-$container.scope" "IOWriteBandwidthMax=/dev/$device infinity" "IOReadBandwidthMax=/dev/$device infinity"
+                cat "/sys/fs/cgroup/system.slice/docker-$container.scope/io.max"
+                ;;
+              show-markers)
+                docker compose exec --no-TTY host sh <<'MARKERS'
+          echo "host markers: $(ls -lA --full-time /run/sandbox-with-inner-docker-services 2>&1 | tr '\n' ' ')"
+          echo "host problems state: $(head -c 2000 /run/sandbox-with-inner-docker-services/health-check-state 2>&1)"
+          for name in $(su rootless -c "docker ps --filter label=com.docker.compose.service=sandbox --format {{.Names}}"); do
+            echo "markers of $name: $(su rootless -c "docker exec $name sh -c 'ls -lA --full-time /run/sandbox-with-inner-docker-services /run/sandbox 2>&1'" | tr '\n' ' ')"
+            for runner in $(su rootless -c "docker exec $name su rootless -c 'docker ps --format {{.Names}}'" 2>/dev/null); do
+              echo "  runner $runner in $name: $(su rootless -c "docker exec $name su rootless -c 'docker exec $runner sh -c \"env | grep -c MARKER; ls -lA /run 2>&1\"'" 2>&1 | tr '\n' ' ')"
+            done
+          done
+          MARKERS
+                ;;
               freeze-pool-docker)
                 controller=$(in_host_docker "docker inspect --format '{{.State.Pid}}' pool-runners-controller-1")
                 docker compose exec --no-TTY --env CONTROLLER="$controller" host sh <<'FREEZE' || return 1
@@ -277,6 +352,14 @@ jobs:
             echo "controller record $file: $(head -c 2000 "$file" 2>&1)"
           done
           echo "volumes in the runner template's Docker: $(ls -A /storage/sandboxes/runner-template/storage/docker/volumes 2>&1 | tr '\n' ' ')"
+          echo "runner template job-docker-data volume options: $(cat /storage/sandboxes/runner-template/storage/docker/volumes/job-docker-data/opts.json 2>&1)"
+          echo "runner template job-docker-data folder: $(ls -lnA /storage/sandboxes/runner-template/storage/job-docker-data 2>&1 | tr '\n' ' ')"
+          for slot in /storage/sandboxes/persisted-runners/*/; do
+            echo "slot $slot job-docker-data volume options: $(cat "$slot/storage/docker/volumes/job-docker-data/opts.json" 2>&1)"
+            echo "slot $slot job-docker-data folder: $(ls -lnA "$slot/storage/job-docker-data" 2>&1 | tr '\n' ' ')"
+            echo "slot $slot job Docker pulled-images record in its named folder:"
+            head -c 4000 "$slot/storage/job-docker-data/pulled-images" 2>&1; echo
+          done
           for slot in /storage/sandboxes/persisted-runners/*/; do
             echo "volumes in the Docker of slot $slot: $(ls -A "$slot/storage/docker/volumes" 2>&1 | tr '\n' ' ')"
           done
@@ -325,7 +408,8 @@ jobs:
             echo "::group::Phase $number: $phase"
             case $phase in
               kill-runners-controller | block-slot-* | unblock-slot-* | damage-records | disconnect-controller | \
-                connect-controller | freeze-pool-docker)
+                connect-controller | freeze-pool-docker | freeze-pool-docker-150s | check-xfs-tools | stop-inner-service | \
+                crash-loop | throttle-storage:* | unthrottle-storage | show-markers)
                 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
                 run_test_command "$phase" || echo "test command $phase failed"
                 gh api "repos/$GITHUB_REPOSITORY/issues/$SIGNAL_ISSUE/comments" \
@@ -382,7 +466,7 @@ jobs:
             "sector size $(cat /sys/block/${device#/dev/}/queue/logical_block_size 2>&1)"
           CHECK
             lsblk --nodeps --output NAME,LOG-SEC,FSTYPE | grep -v '^loop' || true
-            docker compose logs host 2>&1 | grep -E "mount-copy-on-write-storage|losetup" || echo "no storage messages"
+            docker compose logs host 2>&1 | grep -E "mount-copy-on-write-storage|losetup|bring-volume-kept" || echo "no storage messages"
             echo "phase $number ($phase) is up at $(date -u +%H:%M:%SZ)"
             gh api "repos/$GITHUB_REPOSITORY/issues/$SIGNAL_ISSUE/comments" \
               -f body="phase $number ($phase) is up at $(date -u +%H:%M:%SZ)" > /dev/null

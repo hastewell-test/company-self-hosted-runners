@@ -4,24 +4,18 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"strconv"
-	"strings"
 	"syscall"
-	"time"
 
 	"company-self-hosted-runners/blocks/go-library/registry"
 	"company-self-hosted-runners/blocks/go-library/setting"
 )
 
 var log = slog.New(slog.NewTextHandler(os.Stdout, nil))
-
-const longestUnusedDays = int(math.MaxInt64 / (24 * time.Hour))
 
 type settings struct {
 	cacheFolder                    string
@@ -88,15 +82,10 @@ func readSettings() (settings, error) {
 		}
 	}
 
-	unusedDays, err := strconv.Atoi(required["UNUSED_DAYS"])
-	if err != nil || unusedDays < 1 || unusedDays > longestUnusedDays {
-		return s, fmt.Errorf(
-			"the setting UNUSED_DAYS is not a whole number from 1 to %d: %q",
-			longestUnusedDays, required["UNUSED_DAYS"],
-		)
+	if s.limits.maxUnused, err = setting.Days("UNUSED_DAYS"); err != nil {
+		return s, err
 	}
-	s.limits.maxUnused = time.Duration(unusedDays) * 24 * time.Hour
-	if s.limits.maxBytes, err = parseSize(required["MAX_SIZE"]); err != nil {
+	if s.limits.maxBytes, err = setting.Size("MAX_SIZE"); err != nil {
 		return s, err
 	}
 
@@ -111,20 +100,4 @@ func readSettings() (settings, error) {
 	}
 	s.localNetwork, err = registry.ReadLocalNetwork(required["LOCAL_NETWORK_ADDRESS_RANGES_FILE"])
 	return s, err
-}
-
-func parseSize(text string) (int64, error) {
-	match := regexp.MustCompile(`^([0-9]{1,15})([KMGT]?)$`).FindStringSubmatch(strings.ToUpper(text))
-	if match == nil {
-		return 0, fmt.Errorf("the setting MAX_SIZE is not a size such as 20G: %q", text)
-	}
-	number, _ := strconv.ParseInt(match[1], 10, 64)
-	if match[2] == "" {
-		return number, nil
-	}
-	unit := 10 * (strings.Index("KMGT", match[2]) + 1)
-	if number > math.MaxInt64>>unit {
-		return 0, fmt.Errorf("the setting MAX_SIZE is too large: %q", text)
-	}
-	return number << unit, nil
 }

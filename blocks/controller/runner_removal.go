@@ -28,7 +28,7 @@ func (r *runnerRemoval) begin() {
 }
 
 func (r *runnerRemoval) noteRefusedAsBusy() {
-	r.inFlight = false
+	r.step = step{}
 	r.busy.lengthen()
 	r.lastOutcome = refusedAsBusy
 }
@@ -84,7 +84,7 @@ func (c *controller) removeRunnersThatTakeNoMoreJobs(ctx context.Context) {
 		if r.phase != started || !r.takesOrAwaitsJob() || (!c.takesNoNewJobs && !c.isDrained(r)) {
 			continue
 		}
-		c.health.note(removingRunnersProblem, r.removal.failure)
+		c.health.noteStep(removingRunnersProblem, &r.removal.step)
 		if r.mayStartRemoval() {
 			c.removeFromGitHub(ctx, r)
 		}
@@ -98,7 +98,7 @@ func (c *controller) removeRegistrationsOfEndedRunners(ctx context.Context) {
 		case r.removal.removedFromGitHub || c.scaleSetAt(r.ScaleSet) == nil:
 			c.forgetRunner(r)
 		default:
-			c.health.note(removingRunnersProblem, r.removal.failure)
+			c.health.noteStep(removingRunnersProblem, &r.removal.step)
 			if r.mayStartRemoval() {
 				c.removeFromGitHub(ctx, r)
 			}
@@ -111,7 +111,7 @@ func (c *controller) removeIdleRunnersBeyond(ctx context.Context, startedRunners
 	for _, r := range startedRunners {
 		if r.removal.inFlight {
 			surplus--
-			c.health.note(removingRunnersProblem, r.removal.failure)
+			c.health.noteStep(removingRunnersProblem, &r.removal.step)
 		}
 	}
 	var failedEarlier *runner
@@ -130,7 +130,7 @@ func (c *controller) removeIdleRunnersBeyond(ctx context.Context, startedRunners
 		}
 	}
 	if surplus > 0 && failedEarlier != nil {
-		c.health.note(removingRunnersProblem, failedEarlier.removal.failure)
+		c.health.noteStep(removingRunnersProblem, &failedEarlier.removal.step)
 	}
 }
 

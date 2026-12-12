@@ -7,13 +7,17 @@ services:
       service: sandbox
     image: !reset null
     build:
-      context: ../blocks/docker-image
-      dockerfile: with-copy-on-write-storage-tools.Dockerfile
+      context: ../blocks
+      dockerfile: go-program.Dockerfile
+      target: keep-running-sandbox-with-inner-docker-services
+      args:
+        PROGRAM: inner-docker-services-health-check
     pull_policy: build
     environment:
       SUBUID_AND_SUBGID_COUNT: "1000000"
       USES_COPY_ON_WRITE_STORAGE: "yes"
       JOB_DOCKER_DATA_VOLUME: job-docker-data
+      JOB_DOCKER_DATA_VOLUME_IN_STORAGE: job-docker-data
       RUNNER_DOCKER_CONTAINER_CREATIONS_RECORD: container-creations
       RUNNER_DOCKER_PULLED_IMAGES_RECORD: pulled-images
       RUNNER_DOCKER_MADE_IMAGES_RECORD: made-images

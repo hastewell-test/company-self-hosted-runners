@@ -44,7 +44,14 @@ func takeFromEndedRunners(ctx context.Context, s settings) error {
 		ended.removeAllUntilStopped(ctx)
 		return nil
 	}
-	if err := withChangedCache(ctx, s, (*imageCache).recoverAfterStop); err != nil {
+	err := withChangedCache(ctx, s, func(cache *imageCache) error {
+		if err := cache.recoverAfterStop(); err != nil {
+			return err
+		}
+		cache.offerAndRemoveUnusedBlobs(false)
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	ended.takeAndFetchUntilStopped(ctx, s)
@@ -52,7 +59,7 @@ func takeFromEndedRunners(ctx context.Context, s settings) error {
 }
 
 func (e *endedRunners) takeAndFetchUntilStopped(ctx context.Context, s settings) {
-	taking := newTakingIn(s)
+	taking := newTakingIn(s, (*imageCache).keepWithinLimits)
 	wake := make(chan struct{}, 1)
 	fetchingDone := make(chan struct{})
 	go func() {
@@ -123,7 +130,7 @@ func (e *endedRunners) queueArrived(ctx context.Context) {
 }
 
 func (e *endedRunners) removeRunnerFolder(ctx context.Context, runnerFolder string) {
-	if err := copyonwrite.Remove(ctx, filepath.Join(e.folder, runnerFolder)); err != nil {
+	if err := copyonwrite.Remove(ctx, filepath.Join(e.folder, runnerFolder), nil); err != nil {
 		log.Error("could not remove the folder of an ended runner", "runner_folder", runnerFolder, "error", err)
 	}
 }

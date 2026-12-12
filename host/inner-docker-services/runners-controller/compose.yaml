@@ -9,6 +9,7 @@ services:
       EPHEMERAL_RUNNER_COMPOSE_FILE: /inner-docker-services/runners-controller/ephemeral-runner/compose.yaml
       PERSISTED_SCALE_SET_ADD_DEFAULT_RUNNER_LABELS: "yes"
       JOB_DOCKER_DATA_VOLUME: ${JOB_DOCKER_DATA_VOLUME:?}
+      JOB_DOCKER_DATA_VOLUME_IN_STORAGE: ${JOB_DOCKER_DATA_VOLUME_IN_STORAGE:?}
     volumes:
       - ./persisted-runner:/inner-docker-services/runners-controller/persisted-runner:ro
       - ./ephemeral-runner:/inner-docker-services/runners-controller/ephemeral-runner:ro

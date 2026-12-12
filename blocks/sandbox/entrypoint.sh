@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 
+: "${DOCKER_READY_MARKER:?}" "${WRONG_IMAGE_STORE_MARKER:?}"
 docker_data_folder=${DOCKER_DATA_FOLDER:-}
 docker_data_volume_folder=${DOCKER_DATA_VOLUME_FOLDER:-}
 container_creations_record_file=${CONTAINER_CREATIONS_RECORD_FILE:-}
@@ -9,8 +10,6 @@ made_images_record_file=${MADE_IMAGES_RECORD_FILE:-}
 records_keeping_days=${RECORDS_KEEPING_DAYS:-}
 docker_data_outlives_sandbox=${DOCKER_DATA_OUTLIVES_SANDBOX:-no}
 default_docker_data_folder=/home/rootless/.local/share/docker
-docker_ready_marker=/run/sandbox-docker-ready
-wrong_image_store_marker=/run/sandbox-docker-uses-wrong-image-store
 containerd_image_store='["driver-type","io.containerd.snapshotter.v1"]'
 script_folder=$(dirname "$0")
 docker_process_id=""
@@ -63,11 +62,11 @@ check_docker_once_it_answers() {
   done
   case $driver_status in
     *"$containerd_image_store"*)
-      touch "$docker_ready_marker"
+      touch "$DOCKER_READY_MARKER"
       ;;
     *)
       log "the sandbox's Docker does not use the containerd image store, so the sandbox stops."
-      touch "$wrong_image_store_marker"
+      touch "$WRONG_IMAGE_STORE_MARKER"
       kill -TERM "$docker_process_id" 2> /dev/null || true
       ;;
   esac
@@ -100,7 +99,7 @@ end_with_docker() {
       break
     fi
   done
-  if [ -f "$wrong_image_store_marker" ]; then
+  if [ -f "$WRONG_IMAGE_STORE_MARKER" ]; then
     exit 1
   fi
   exit "$exit_code"
@@ -108,7 +107,6 @@ end_with_docker() {
 
 fail_unless_settings_are_valid
 trap stop_docker TERM INT
-rm -f "$docker_ready_marker" "$wrong_image_store_marker"
 
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2> /dev/null)" = 1 ]; then
   log "the kernel keeps ordinary users from making user namespaces, which the sandbox's Docker needs." \

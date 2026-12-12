@@ -51,6 +51,8 @@ type runner struct {
 	hasJob        bool
 	finishedJob   bool
 	removal       runnerRemoval
+	registering   step
+	starting      step
 	ending        step
 }
 

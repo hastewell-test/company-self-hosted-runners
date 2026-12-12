@@ -19,8 +19,6 @@ import (
 
 var log = slog.New(slog.NewTextHandler(os.Stdout, nil))
 
-var problems = health.NewProblems(log)
-
 var systemInfo = scaleset.SystemInfo{System: "controller", Version: "1"}
 
 const (
@@ -39,6 +37,10 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	problems, err := health.NewProblems(log)
+	if err != nil {
+		return err
+	}
 	sources, err := readRunnerSources()
 	if err != nil {
 		return err
@@ -65,6 +67,7 @@ func run(ctx context.Context) error {
 	}
 	stateFolder := locations["STATE_FOLDER"]
 	c, err := newController(controllerParts{
+		problems:        problems,
 		targets:         targets,
 		sources:         sources,
 		registrations:   registrationRecordsIn(filepath.Join(stateFolder, "registrations")),

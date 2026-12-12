@@ -19,6 +19,10 @@ services:
       PULLED_IMAGES_RECORD_FILE: ""
       MADE_IMAGES_RECORD_FILE: ""
       RECORDS_KEEPING_DAYS: ""
+      DOCKER_READY_MARKER: /run/sandbox/docker-ready
+      WRONG_IMAGE_STORE_MARKER: /run/sandbox/docker-uses-wrong-image-store
     volumes:
       - .:/sandbox:ro
       - ./daemon.json:/home/rootless/.config/docker/daemon.json:ro
+    tmpfs:
+      - /run/sandbox

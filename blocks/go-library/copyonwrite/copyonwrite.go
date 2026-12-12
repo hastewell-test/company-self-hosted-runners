@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 
 	"company-self-hosted-runners/blocks/go-library/command"
+	"company-self-hosted-runners/blocks/go-library/taskactivity"
 
 	"golang.org/x/sys/unix"
 )
@@ -61,26 +63,33 @@ func onSameFileSystem(folder, otherFolder string) bool {
 		folderInfo.Dev == otherFolderInfo.Dev
 }
 
-func Copy(ctx context.Context, from, to string) error {
+func Copy(ctx context.Context, from, to string, progressed func()) error {
 	if IsSubvolume(from) {
-		return command.RunQuietly(ctx, "btrfs", "subvolume", "snapshot", from, to)
+		return command.RunQuietly(ctx, progressed, "btrfs", "subvolume", "snapshot", from, to)
 	}
-	return command.RunQuietly(ctx, "cp", "--archive", "--reflink=auto", from, to)
+	return command.RunQuietly(ctx, progressed, "cp", "--archive", "--reflink=auto", from, to)
 }
 
 func MakeEmpty(ctx context.Context, folder string) error {
 	if OnBtrfs(filepath.Dir(folder)) {
-		return command.RunQuietly(ctx, "btrfs", "subvolume", "create", folder)
+		return command.RunQuietly(ctx, nil, "btrfs", "subvolume", "create", folder)
 	}
 	return os.MkdirAll(folder, 0o755)
 }
 
-func Remove(ctx context.Context, folder string) error {
+func Remove(ctx context.Context, folder string, progressed func()) error {
 	if _, err := os.Lstat(folder); os.IsNotExist(err) {
 		return nil
 	}
-	if IsSubvolume(folder) && command.RunQuietly(ctx, "btrfs", "subvolume", "delete", folder) == nil {
+	if IsSubvolume(folder) && command.RunQuietly(ctx, progressed, "btrfs", "subvolume", "delete", folder) == nil {
 		return nil
 	}
+	if progressed == nil {
+		return os.RemoveAll(folder)
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	stopWatching := taskactivity.Watch(taskactivity.OfThisThread(), progressed)
+	defer stopWatching()
 	return os.RemoveAll(folder)
 }

@@ -55,7 +55,7 @@ func (c *controller) strayRunnerMayStillBeAdopted() bool {
 
 func (c *controller) adoptStrayRunner(ctx context.Context, project string, stray *strayProject) {
 	adoption := &stray.adoption
-	c.health.note("looking up on GitHub the runners the controller has no record of", adoption.lookingUp.failure)
+	c.health.noteStep("looking up on GitHub the runners the controller has no record of", &adoption.lookingUp)
 	if !adoption.lookingUp.mayStart() {
 		return
 	}
@@ -156,6 +156,7 @@ func (c *controller) takeOverStrayRunner(e strayRunnerLookedUp, stray *strayProj
 		r.phase, r.startedAt, r.provedWorking = started, time.Now(), true
 	}
 	c.runners[registered.Name] = r
+	stray.adoption.lookingUp.succeeded()
 	delete(c.strayProjects, e.project)
 	c.knowScaleSetAt(registered.ScaleSet)
 	log.Warn(

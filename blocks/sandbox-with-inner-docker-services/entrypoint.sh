@@ -2,18 +2,23 @@
 set -eu
 
 : "${INNER_DOCKER_SERVICES_MODE:?}" "${IMAGE_PULL_POLICY:?}" "${USES_COPY_ON_WRITE_STORAGE:?}"
+: "${INNER_DOCKER_SERVICES_FOLDER:?}" "${STARTED_MARKER:?}" "${IMAGE_PREPARATION_FAILED_MARKER:?}"
 offers_of_the_image_cache_folder=${OFFERS_OF_THE_IMAGE_CACHE_FOLDER:-}
 command_before_inner_docker_services=${COMMAND_BEFORE_INNER_DOCKER_SERVICES:-}
+volume_kept_in_storage=${VOLUME_KEPT_IN_STORAGE:-}
+folder_of_volume_kept_in_storage=${FOLDER_OF_VOLUME_KEPT_IN_STORAGE:-}
 script_folder=$(dirname "$0")
-started_marker=/run/started
-image_preparation_failed_marker=/run/image-preparation-failed
-problems_since_file=/run/problems-since
-checked_since_start_marker=/run/checked-since-start
 images_named_before_file=/storage/images-named-before
-compose_command="docker compose --project-directory /inner-docker-services"
+compose_command="docker compose --project-directory $INNER_DOCKER_SERVICES_FOLDER"
 
 log() {
   echo "sandbox-with-inner-docker-services: $*" >&2
+}
+
+is_path_inside_storage() {
+  case /$1/ in
+    //* | */../* | */./* | *//*) return 1 ;;
+  esac
 }
 
 fail_unless_settings_are_valid() {
@@ -40,13 +45,26 @@ fail_unless_settings_are_valid() {
       ;;
   esac
   if [ -n "$offers_of_the_image_cache_folder" ] && {
-    [ -z "${NAME_IN_OFFERS_OF_THE_IMAGE_CACHE:-}" ] || [ -z "${IMAGES_GIVEN_BY_THE_IMAGE_CACHE_LIST_FILE:-}" ] ||
-      [ -z "${OFFER_LOADED_FROM_THE_IMAGE_CACHE_FILE:-}" ] || [ -z "${PULLED_IMAGES_RECORD_FILE:-}" ] ||
-      [ -z "${MADE_IMAGES_RECORD_FILE:-}" ]
+    [ -z "${IMAGES_GIVEN_BY_THE_IMAGE_CACHE_LIST_FILE:-}" ] || [ -z "${OFFER_LOADED_FROM_THE_IMAGE_CACHE_FILE:-}" ] ||
+      [ -z "${PULLED_IMAGES_RECORD_FILE:-}" ] || [ -z "${MADE_IMAGES_RECORD_FILE:-}" ]
   }; then
-    log "the settings NAME_IN_OFFERS_OF_THE_IMAGE_CACHE, IMAGES_GIVEN_BY_THE_IMAGE_CACHE_LIST_FILE," \
-      "OFFER_LOADED_FROM_THE_IMAGE_CACHE_FILE, PULLED_IMAGES_RECORD_FILE and MADE_IMAGES_RECORD_FILE are not all set," \
-      "but OFFERS_OF_THE_IMAGE_CACHE_FOLDER is."
+    log "the settings IMAGES_GIVEN_BY_THE_IMAGE_CACHE_LIST_FILE, OFFER_LOADED_FROM_THE_IMAGE_CACHE_FILE," \
+      "PULLED_IMAGES_RECORD_FILE and MADE_IMAGES_RECORD_FILE are not all set, but OFFERS_OF_THE_IMAGE_CACHE_FOLDER is."
+    exit 1
+  fi
+  if [ -n "$offers_of_the_image_cache_folder" ] && ! command -v persisted-runner-images > /dev/null; then
+    log "the setting OFFERS_OF_THE_IMAGE_CACHE_FOLDER is set, but the sandbox's image has no persisted-runner-images" \
+      "program to apply the offers."
+    exit 1
+  fi
+  if [ "${volume_kept_in_storage:+set}" != "${folder_of_volume_kept_in_storage:+set}" ]; then
+    log "only one of the settings VOLUME_KEPT_IN_STORAGE and FOLDER_OF_VOLUME_KEPT_IN_STORAGE is set," \
+      "but the sandbox needs both or neither."
+    exit 1
+  fi
+  if [ -n "$folder_of_volume_kept_in_storage" ] && ! is_path_inside_storage "$folder_of_volume_kept_in_storage"; then
+    log "the setting FOLDER_OF_VOLUME_KEPT_IN_STORAGE is not a path inside the storage:" \
+      "$folder_of_volume_kept_in_storage"
     exit 1
   fi
 }
@@ -69,8 +87,14 @@ stop_services_started_by_docker_itself() {
   su rootless -c "$compose_command stop"
 }
 
+bring_volume_kept_in_storage_to_its_definition() {
+  sh "$script_folder/bring-volume-kept-in-storage-to-its-definition.sh" &
+  wait $! || log "could not bring the volume $volume_kept_in_storage to its definition, so the sandbox goes on" \
+    "without that and tries again at its next start."
+}
+
 stop_inner_docker_services() {
-  if [ -f /inner-docker-services/compose.yaml ] && su rootless -c "docker info" > /dev/null 2>&1; then
+  if [ -f "$INNER_DOCKER_SERVICES_FOLDER/compose.yaml" ] && su rootless -c "docker info" > /dev/null 2>&1; then
     su rootless -c "$compose_command stop" || true
   fi
 }
@@ -108,11 +132,11 @@ run_image_preparation() {
 
 note_failed_image_preparation() {
   exit_code=$1
-  touch "$image_preparation_failed_marker"
+  touch "$IMAGE_PREPARATION_FAILED_MARKER"
 }
 
-give_images_offered_by_the_image_cache() {
-  sh "$script_folder/give-images-offered-by-the-image-cache.sh" &
+apply_offer_of_the_image_cache() {
+  persisted-runner-images apply-offer &
   wait $! || log "could not give the images offered by the image cache, so the sandbox goes on without them."
 }
 
@@ -122,7 +146,7 @@ prepare_images() {
     return
   }
   if [ -n "$offers_of_the_image_cache_folder" ]; then
-    give_images_offered_by_the_image_cache
+    apply_offer_of_the_image_cache
   fi
   run_image_preparation prepare-project-images || note_failed_image_preparation $?
 }
@@ -210,6 +234,9 @@ run_command_before_inner_docker_services() {
 set_up_inner_docker_services() {
   wait_for_docker
   stop_services_started_by_docker_itself
+  if [ -n "$volume_kept_in_storage" ]; then
+    bring_volume_kept_in_storage_to_its_definition
+  fi
   note_named_images
   prepare_images
   if [ -n "$command_before_inner_docker_services" ]; then
@@ -225,16 +252,15 @@ fail_unless_settings_are_valid
 work_has_ended=no
 trap 'stop_sandbox 143' TERM
 trap 'stop_sandbox 130' INT
-rm -f "$started_marker" "$image_preparation_failed_marker" "$problems_since_file" "$checked_since_start_marker"
 prepare_storage
 
 "$@" &
 sandbox_process_id=$!
 
-if [ -f /inner-docker-services/compose.yaml ]; then
+if [ -f "$INNER_DOCKER_SERVICES_FOLDER/compose.yaml" ]; then
   set_up_inner_docker_services
 fi
-touch "$started_marker"
+touch "$STARTED_MARKER"
 
 if [ "$INNER_DOCKER_SERVICES_MODE" != keep-running ]; then
   work_has_ended=yes

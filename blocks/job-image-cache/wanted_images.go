@@ -75,7 +75,7 @@ func (w *wantedImage) parseName() error {
 }
 
 func (w *wantedImages) write() error {
-	return jsonfile.Write(w.file, w.Images)
+	return jsonfile.WriteList(w.file, w.Images)
 }
 
 func (w *wantedImages) addFromEntry(entry string, images []wantedImage) {

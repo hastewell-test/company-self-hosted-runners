@@ -19,15 +19,16 @@ const (
 	tidyingRunnerFoldersProblem  = "tidying the runner folders"
 )
 
-func makeRunnerFolder(ctx context.Context, runnerFolder, template, project string) error {
+func makeRunnerFolder(ctx context.Context, runnerFolder, template, project string, progressed func()) error {
 	unfinished := runnerFolder + unfinishedRunnerFolderSuffix
 	if err := os.MkdirAll(filepath.Dir(runnerFolder), 0o755); err != nil {
 		return fmt.Errorf("could not make the runner folder of the project %s: %w", project, err)
 	}
-	if err := copyonwrite.Remove(ctx, unfinished); err != nil {
+	if err := copyonwrite.Remove(ctx, unfinished, progressed); err != nil {
 		return fmt.Errorf("could not remove an unfinished runner folder of the project %s: %w", project, err)
 	}
-	if err := fillRunnerFolder(ctx, unfinished, template, project); err != nil {
+	progressed()
+	if err := fillRunnerFolder(ctx, unfinished, template, project, progressed); err != nil {
 		return err
 	}
 	if err := runnerfolder.MakeFoldersInside(unfinished); err != nil {
@@ -39,7 +40,7 @@ func makeRunnerFolder(ctx context.Context, runnerFolder, template, project strin
 	return nil
 }
 
-func fillRunnerFolder(ctx context.Context, runnerFolder, template, project string) error {
+func fillRunnerFolder(ctx context.Context, runnerFolder, template, project string, progressed func()) error {
 	lockedTemplate, err := lockRunnerFolderTemplate(ctx, template)
 	if err != nil {
 		return fmt.Errorf("could not lock the runner folder template for the project %s: %w", project, err)
@@ -54,7 +55,8 @@ func fillRunnerFolder(ctx context.Context, runnerFolder, template, project strin
 		return nil
 	}
 	defer lockedTemplate.Close()
-	if err := copyonwrite.Copy(ctx, template, runnerFolder); err != nil {
+	progressed()
+	if err := copyonwrite.Copy(ctx, template, runnerFolder, progressed); err != nil {
 		return fmt.Errorf("could not copy the runner folder template for the project %s: %w", project, err)
 	}
 	return nil
@@ -92,7 +94,7 @@ func (c *controller) tidyRunnerFolders(ctx context.Context) {
 		if err != nil {
 			if !os.IsNotExist(err) {
 				log.Error("could not list the runner folders", "kind", source.kind, "error", err)
-				c.health.note(tidyingRunnerFoldersProblem, err)
+				c.listingRunnerFolders.noteFailureSince(err, time.Now())
 				everySourceListed = false
 			}
 			continue
@@ -106,17 +108,28 @@ func (c *controller) tidyRunnerFolders(ctx context.Context) {
 			number, isSlot := runnerfolder.SlotOf(runnerFolderName)
 			switch {
 			case !source.keepsRunnerFolder || (isSlot && strings.HasSuffix(folder.Name(), unfinishedRunnerFolderSuffix)):
-				c.tidyInWorker(folder.Name(), func() error { return removeRunnerFolder(finishing, source, folder.Name()) })
+				c.tidyInWorker(folder.Name(), func(progressed func()) error {
+					return removeRunnerFolder(finishing, source, folder.Name(), progressed)
+				})
 			case isSlot && number > source.places:
 				if c.runnerFolderTidying[folder.Name()] == nil {
 					log.Info("hands the runner folder of a slot above the runner count to the job image cache", "slot", number)
 				}
 				endedRunnerFoldersParentFolder := c.endedRunnerFoldersParentFolder
-				c.tidyInWorker(folder.Name(), func() error {
-					return handRunnerFolderToImageCache(finishing, source, folder.Name(), endedRunnerFoldersParentFolder)
+				c.tidyInWorker(folder.Name(), func(progressed func()) error {
+					return handRunnerFolderToImageCache(
+						finishing, source, folder.Name(), endedRunnerFoldersParentFolder, progressed,
+					)
 				})
 			}
 		}
+	}
+	if everySourceListed {
+		c.listingRunnerFolders.forget()
+	}
+	c.health.noteFailures(tidyingRunnerFoldersProblem, &c.listingRunnerFolders)
+	for _, tidying := range c.runnerFolderTidying {
+		c.health.noteStep(tidyingRunnerFoldersProblem, tidying)
 	}
 	for folder, tidying := range c.runnerFolderTidying {
 		if everySourceListed && !seen[folder] && !tidying.inFlight {
@@ -125,18 +138,17 @@ func (c *controller) tidyRunnerFolders(ctx context.Context) {
 	}
 }
 
-func (c *controller) tidyInWorker(folder string, tidy func() error) {
+func (c *controller) tidyInWorker(folder string, tidy func(progressed func()) error) {
 	tidying := c.runnerFolderTidying[folder]
 	if tidying == nil {
 		tidying = &step{}
 		c.runnerFolderTidying[folder] = tidying
 	}
-	c.health.note(tidyingRunnerFoldersProblem, tidying.failure)
 	if !tidying.mayStart() {
 		return
 	}
-	tidying.begin()
-	c.inWorker(func() event { return runnerFolderTidied{folder: folder, err: tidy()} })
+	attempt := tidying.begin()
+	c.inWorker(func() event { return runnerFolderTidied{folder: folder, err: tidy(attempt.made)} })
 }
 
 type runnerFolderTidied struct {
@@ -153,6 +165,7 @@ func (e runnerFolderTidied) apply(c *controller) {
 		tidying.failed(e.err)
 		return
 	}
+	tidying.succeeded()
 	delete(c.runnerFolderTidying, e.folder)
 }
 
@@ -162,7 +175,7 @@ func (c *controller) runnerFolderIsBeingTidied(runnerFolderName string) bool {
 }
 
 func handRunnerFolderToImageCache(
-	ctx context.Context, source *runnerSource, runnerFolderName, endedRunnerFoldersParentFolder string,
+	ctx context.Context, source *runnerSource, runnerFolderName, endedRunnerFoldersParentFolder string, progressed func(),
 ) error {
 	ended := filepath.Join(
 		endedRunnerFoldersParentFolder, fmt.Sprintf("%020d-%s", time.Now().UnixNano(), runnerFolderName),
@@ -178,11 +191,11 @@ func handRunnerFolderToImageCache(
 		"could not hand the runner folder to the job image cache, so it is removed",
 		"runner_folder", runnerFolderName, "error", err,
 	)
-	return removeRunnerFolder(ctx, source, runnerFolderName)
+	return removeRunnerFolder(ctx, source, runnerFolderName, progressed)
 }
 
-func removeRunnerFolder(ctx context.Context, source *runnerSource, runnerFolderName string) error {
-	if err := copyonwrite.Remove(ctx, source.runnerFolder(runnerFolderName)); err != nil {
+func removeRunnerFolder(ctx context.Context, source *runnerSource, runnerFolderName string, progressed func()) error {
+	if err := copyonwrite.Remove(ctx, source.runnerFolder(runnerFolderName), progressed); err != nil {
 		log.Error(
 			"could not remove a runner folder, so the controller tries again later",
 			"runner_folder", runnerFolderName, "error", err,

@@ -13,3 +13,10 @@ func Write(file string, value any) error {
 	}
 	return durablefile.Write(file, data)
 }
+
+func WriteList[T any](file string, list []T) error {
+	if list == nil {
+		list = []T{}
+	}
+	return Write(file, list)
+}

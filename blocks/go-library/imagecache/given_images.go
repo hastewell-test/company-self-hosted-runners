@@ -1,6 +1,7 @@
 package imagecache
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -9,6 +10,10 @@ import (
 
 func GivenImagesFile(docker string) string {
 	return docker + "-docker"
+}
+
+func GivenImageLine(givenAt time.Time, digest, name string) string {
+	return fmt.Sprintf("%d %s %s\n", givenAt.Unix(), digest, name)
 }
 
 type GivenImage struct {
@@ -28,6 +33,10 @@ func ParseGivenImages(data []byte, readAt time.Time) (given []GivenImage, badLin
 		given = append(given, GivenImage{Time: at, Digest: digest, Name: name})
 	}
 	return given, badLines
+}
+
+func (g GivenImage) Line() string {
+	return GivenImageLine(g.Time, g.Digest, g.Name.String())
 }
 
 func (g GivenImage) StillBelongsToTheCache(records Records) bool {
@@ -54,7 +63,7 @@ func (r Records) latestPullOf(name string) (RecordedImage, bool) {
 	return latest, found
 }
 
-func ReplaceableDigests(offered Image, given []GivenImage, records Records) []string {
+func ReplaceableDigests(offered OfferedImage, given []GivenImage, records Records) []string {
 	var replaceable []string
 	add := func(digest string) {
 		if digest != offered.Digest && !slices.Contains(replaceable, digest) {

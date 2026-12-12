@@ -8,6 +8,8 @@ x-persisted-runner-folders-read-only: &persisted-runner-folders-read-only
   target: *persisted-runner-folders-parent-folder
   read_only: true
 
+x-persisted-runner-sandbox-image: &persisted-runner-sandbox-image pool-persisted-runner-sandbox
+
 x-job-image-cache-settings: &job-image-cache-settings
   UNUSED_DAYS: ${JOB_IMAGE_CACHE_UNUSED_DAYS:-7}
   MAX_SIZE: ${JOB_IMAGE_CACHE_MAX_SIZE:-20G}
@@ -94,6 +96,13 @@ services:
         condition: service_completed_successfully
         required: false
 
+  persisted-runner-sandbox-image:
+    extends:
+      file: ../../blocks/persisted-runner-images/compose.yaml
+      service: persisted-runner-images
+    image: *persisted-runner-sandbox-image
+    scale: 0
+
   runners-controller:
     extends:
       file: runners-controller/compose.yaml
@@ -101,6 +110,7 @@ services:
     environment:
       PERSISTED_RUNNERS_COUNT: ${PERSISTED_RUNNERS_COUNT:-0}
       PERSISTED_RUNNER_FOLDERS_PARENT_FOLDER: *persisted-runner-folders-parent-folder
+      PERSISTED_RUNNER_SANDBOX_IMAGE: *persisted-runner-sandbox-image
       PERSISTED_RUNNERS_IMAGES_UNUSED_DAYS: ${PERSISTED_RUNNERS_IMAGES_UNUSED_DAYS:-7}
       PERSISTED_RUNNERS_IMAGES_MAX_SIZE: ${PERSISTED_RUNNERS_IMAGES_MAX_SIZE:-20G}
       RUNNERS_RECORDS_KEEPING_DAYS: ${RUNNERS_RECORDS_KEEPING_DAYS:-7}

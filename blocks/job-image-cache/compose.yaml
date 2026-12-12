@@ -3,7 +3,7 @@ services:
     build:
       context: ..
       dockerfile: go-program.Dockerfile
-      target: on-docker-image
+      target: on-docker-image-with-storage-tools
       args:
         PROGRAM: job-image-cache
     user: root

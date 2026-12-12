@@ -4,10 +4,14 @@ services:
     user: root
     entrypoint: ["bash", "/blocks/runner/start-runner.sh"]
     healthcheck:
-      test: ["CMD", "test", "-f", "/run/started"]
+      test: ["CMD-SHELL", "test -f \"$$STARTED_MARKER\""]
       start_period: 10m
       start_interval: 2s
     stop_grace_period: -1s
+    environment:
+      STARTED_MARKER: /run/runner/started
+    tmpfs:
+      - /run/runner
     volumes:
       - ..:/blocks:ro
       - /var/run/docker.sock:/var/run/docker.sock

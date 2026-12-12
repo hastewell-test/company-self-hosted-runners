@@ -4,6 +4,7 @@ set -eu
 : "${JOB_DOCKER_DATA_VOLUME:?}" "${UNUSED_DAYS:?}" "${MAX_SIZE:?}" "${ROUND_DUE_IF_LAST_ROUND_BEFORE:?}"
 runner_docker_creations_record_file=${RUNNER_DOCKER_CONTAINER_CREATIONS_RECORD_FILE:?}
 job_docker_creations_record_name=${JOB_DOCKER_CONTAINER_CREATIONS_RECORD_IN_DATA_VOLUME:?}
+job_docker_data_folder=/storage/${JOB_DOCKER_DATA_VOLUME_IN_STORAGE:?}
 sandbox_block_folder=/blocks/sandbox
 helper_project_name=job-docker-image-and-build-cache-removal
 last_uses_name=last-uses-of-images
@@ -40,9 +41,13 @@ remove_unused_images_and_build_cache_in_helper() {
       "$docker_data_volume_folder/$last_uses_name"
 }
 
+job_docker_holds_data() {
+  [ -n "$(ls -A "$job_docker_data_folder" 2> /dev/null)" ]
+}
+
 remove_unused_images_and_build_cache_of_job_docker() {
   local container_id exit_code=0
-  if ! docker volume inspect "$JOB_DOCKER_DATA_VOLUME" > /dev/null 2>&1; then
+  if ! job_docker_holds_data; then
     return 0
   fi
   stop_helper
