@@ -359,8 +359,8 @@ jobs:
                 echo "last uses after: $(jq --compact-output '[.. | objects | select(has("LastUsed")) | [.Name, .LastUsed]]' ../cached-images-aged.json)"
                 docker compose exec --no-TTY host sh -c 'cd /storage/job-image-cache &&
                   cat > cached-images.json.e2e-aged &&
-                  chown --reference=cached-images.json cached-images.json.e2e-aged &&
-                  chmod --reference=cached-images.json cached-images.json.e2e-aged &&
+                  chown "$(stat -c %u:%g cached-images.json)" cached-images.json.e2e-aged &&
+                  chmod "$(stat -c %a cached-images.json)" cached-images.json.e2e-aged &&
                   mv cached-images.json.e2e-aged cached-images.json && ls -ln cached-images.json' < ../cached-images-aged.json
                 echo "aged $name at $(date -u +%H:%M:%S)"
                 rm -f ../cached-images.json ../cached-images-aged.json
@@ -385,7 +385,7 @@ jobs:
           leftover=$ended/records-of-slot-$SLOT.new
           echo "ended runners before: $(ls -lnA "$ended" | tr '\n' ' ')"
           mkdir "$leftover" && echo "a leftover of a cut hand-over" > "$leftover/pulled-images" &&
-            chown -R --reference="/storage/sandboxes/persisted-runners/$SLOT" "$leftover"
+            chown -R "$(stat -c %u:%g "/storage/sandboxes/persisted-runners/$SLOT")" "$leftover"
           echo "ended runners after: $(ls -lnA "$ended" | tr '\n' ' '); leftover: $(ls -lnA "$leftover" | tr '\n' ' ')"
           LEAVE
                 ;;
@@ -607,7 +607,7 @@ jobs:
               echo "app key restored from the secret, recreate starts at $(date -u +%H:%M:%SZ)"
             elif [ "$phase" = settings-change:from-signal-issue ]; then
               settings=$(gh api "repos/$GITHUB_REPOSITORY/issues/$SIGNAL_ISSUE/comments?since=$run_started&per_page=100" \
-                --jq '[.[] | select(.body | startswith("settings "))] | last | .body // ""')
+                --jq '[.[] | select(.body | startswith("settings "))] | last | .body // "" | split("\n") | .[0]')
               settings=${settings#settings }
               if [ -z "$settings" ]; then echo "no settings comment on the signal issue"; exit 1; fi
               echo "settings from the signal issue: $settings"
