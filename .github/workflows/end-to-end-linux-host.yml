@@ -226,14 +226,14 @@ jobs:
                 ;;
               throttle-storage:*)
                 container=$(docker inspect --format '{{.Id}}' "$(docker compose ps --quiet host)")
-                device=$(findmnt --noheadings --output SOURCE --target /var/lib/docker/volumes)
-                echo "storage device $device ($(findmnt --noheadings --output MAJ:MIN --target /var/lib/docker/volumes)); runner template size: $(docker compose exec --no-TTY host du -sh /storage/sandboxes/runner-template 2>&1)"
+                device=$(findmnt --noheadings --output SOURCE --target "$(docker info --format "{{.DockerRootDir}}")")
+                echo "storage device $device ($(findmnt --noheadings --output MAJ:MIN --target "$(docker info --format "{{.DockerRootDir}}")")); runner template size: $(docker compose exec --no-TTY host du -sh /storage/sandboxes/runner-template 2>&1)"
                 sudo systemctl set-property --runtime "docker-$container.scope" "IOWriteBandwidthMax=$device ${1#throttle-storage:}" "IOReadBandwidthMax=$device ${1#throttle-storage:}"
                 echo "io.max: $(cat "/sys/fs/cgroup/system.slice/docker-$container.scope/io.max")"
                 ;;
               unthrottle-storage)
                 container=$(docker inspect --format '{{.Id}}' "$(docker compose ps --quiet host)")
-                device=$(findmnt --noheadings --output SOURCE --target /var/lib/docker/volumes)
+                device=$(findmnt --noheadings --output SOURCE --target "$(docker info --format "{{.DockerRootDir}}")")
                 sudo systemctl set-property --runtime "docker-$container.scope" "IOWriteBandwidthMax=$device infinity" "IOReadBandwidthMax=$device infinity"
                 echo "io.max: $(cat "/sys/fs/cgroup/system.slice/docker-$container.scope/io.max")"
                 ;;
