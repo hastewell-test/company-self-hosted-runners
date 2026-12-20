@@ -143,12 +143,17 @@ show_conf() {
 }
 
 # start_runner <name> <conf>: Docker Engine in a container, with a fresh, empty image store.
+# Extra options for "docker create" can be given in RUNNER_EXTRA (array),
+# for example a folder of the job's machine: RUNNER_EXTRA=(-v /tmp/work:/work).
 start_runner() {
   local name=$1 conf="$CONF_ROOT/$2" i
+  local extra=()
+  if [ -n "${RUNNER_EXTRA+x}" ]; then extra=("${RUNNER_EXTRA[@]}"); fi
   docker create --name "$name" --privileged --network "$NET_OUT" \
     -v "$conf/daemon.json:/etc/docker/daemon.json:ro" \
     -v "$conf/certs.d:/etc/docker/certs.d:ro" \
     -v "inv20-${name}:/var/lib/docker" \
+    "${extra[@]}" \
     "$DIND_IMAGE" dockerd --host=unix:///var/run/docker.sock >/dev/null
   docker network connect "$NET_IN" "$name"
   docker start "$name" >/dev/null
