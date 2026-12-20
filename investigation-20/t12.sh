@@ -11,6 +11,7 @@ PORT_ORIGIN=5010
 PORT_CA=5011
 PORT_CB=5012
 PORT_CH=5013
+PORT_CR=5014
 IMG_HUB=${IMG_HUB:-ubuntu:24.04}
 IMG_MCR=${IMG_MCR:-mcr.microsoft.com/devcontainers/base:ubuntu}
 PULL_TIMEOUT=${PULL_TIMEOUT:-240}
@@ -23,6 +24,7 @@ start_registry origin        $PORT_ORIGIN
 start_registry cache-a       $PORT_CA http://origin:5000
 start_registry cache-b       $PORT_CB http://origin:5000
 start_registry cache-fakehub $PORT_CH http://origin:5000
+start_registry cache-ar      $PORT_CR http://origin:5000
 docker image inspect --format '{{.RepoTags}} {{.RepoDigests}}' "$REGISTRY_IMAGE"
 docker exec origin registry --version
 
@@ -32,12 +34,15 @@ conf_hosts b origin:5000 http://origin:5000 http://cache-b:5000 '"pull"'
 # conf a: hosts.toml, the cache has the rights "pull" and "resolve"
 conf_new a
 conf_hosts a origin:5000 http://origin:5000 http://cache-a:5000 '"pull", "resolve"'
+# conf ar: hosts.toml, the cache has the rights "pull", "resolve" and "referrers"
+conf_new ar
+conf_hosts ar origin:5000 http://origin:5000 http://cache-ar:5000 '"pull", "resolve", "referrers"'
 # conf hub: the documented setting "registry-mirrors"; origin plays Docker Hub behind the cache
 conf_new hub http://cache-fakehub:5000
-show_conf b; show_conf a; show_conf hub
+show_conf b; show_conf a; show_conf ar; show_conf hub
 
-declare -A IMG=( [b]=origin:5000/inv20/moving:stable [a]=origin:5000/inv20/moving:stable [hub]=inv20-moving-hub:stable )
-CONFS="b a hub"
+declare -A IMG=( [b]=origin:5000/inv20/moving:stable [a]=origin:5000/inv20/moving:stable [ar]=origin:5000/inv20/moving:stable [hub]=inv20-moving-hub:stable )
+CONFS="b a ar hub"
 
 docker pull -q busybox:latest
 for n in 1 2 3 4 5; do
@@ -132,19 +137,20 @@ log "6. origin answers again"
 round "6-origin-back/fresh-runner" f6
 
 echo "requests that the caches of part 1 got (count method kind status):"
-for c in cache-a cache-b cache-fakehub; do echo "- $c"; cache_requests "$c"; done
+for c in cache-a cache-b cache-ar cache-fakehub; do echo "- $c"; cache_requests "$c"; done
 save_logs
 group "log of cache-a, warnings and errors (last 40)"; grep -E 'level=(warn|error)' "$LOG_ROOT/container-cache-a.log" | tail -40 || true; endgroup
 group "log of cache-fakehub, warnings and errors (last 40)"; grep -E 'level=(warn|error)' "$LOG_ROOT/container-cache-fakehub.log" | tail -40 || true; endgroup
 for c in $CONFS; do remove_runner "p-$c"; done
-docker rm -f origin cache-a cache-b cache-fakehub >/dev/null
+docker rm -f origin cache-a cache-b cache-ar cache-fakehub >/dev/null
 
 # ---------------------------------------------------------------------------
 log "PART 2: the path to two real upstream registries is cut"
 start_caches
 conf_standard std
 conf_standard stdpull '"pull"'
-show_conf std; show_conf stdpull
+conf_standard stdref '"pull", "resolve", "referrers"'
+show_conf std; show_conf stdpull; show_conf stdref
 
 start_runner w1 std
 try_pull "fill/$IMG_HUB" w1 "$IMG_HUB"
@@ -153,18 +159,22 @@ remove_runner w1
 
 start_runner c-std std
 start_runner c-pull stdpull
+start_runner c-ref stdref
 log "cut: the caches and the two fresh runners lose the network that has a path to the internet"
-for c in cache-hub cache-mcr cache-ghcr c-std c-pull; do docker network disconnect "$NET_OUT" "$c"; done
+for c in cache-hub cache-mcr cache-ghcr c-std c-pull c-ref; do docker network disconnect "$NET_OUT" "$c"; done
 echo "check from c-std: $(docker exec c-std sh -c 'wget -q -T 5 -O /dev/null https://mcr.microsoft.com/v2/ 2>&1; echo "wget rc=$?"' | tail -1)"
 echo "check from cache-mcr: $(docker exec cache-mcr sh -c 'wget -q -T 5 -O /dev/null https://mcr.microsoft.com/v2/ 2>&1; echo "wget rc=$?"' | tail -1)"
 
 try_pull "cut/registry-mirrors/$IMG_HUB" c-std "$IMG_HUB"
 try_pull "cut/hosts.toml-pull+resolve/$IMG_MCR" c-std "$IMG_MCR"
 try_pull "cut/hosts.toml-pull-only/$IMG_MCR" c-pull "$IMG_MCR"
+try_pull "cut/hosts.toml-pull+resolve+referrers/$IMG_MCR" c-ref "$IMG_MCR"
+echo "requests of the daemon of c-ref, by address:"
+docker logs c-ref 2>&1 | grep -F 'msg="do request"' | sed -E 's/.* url="?(https?:\/\/[^\/]+)\/.*/\1/' | sort | uniq -c || true
 try_pull "cut/registry-mirrors(second runner)/$IMG_HUB" c-pull "$IMG_HUB"
 
 log "the path is opened again"
-for c in cache-hub cache-mcr cache-ghcr c-std c-pull; do docker network connect "$NET_OUT" "$c"; done
+for c in cache-hub cache-mcr cache-ghcr c-std c-pull c-ref; do docker network connect "$NET_OUT" "$c"; done
 sleep 2
 try_pull "open-again/hosts.toml-pull-only/$IMG_MCR" c-pull "$IMG_MCR"
 echo "digest at the public place now: $IMG_HUB $(upstream_digest "$IMG_HUB")"
