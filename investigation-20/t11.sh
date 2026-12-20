@@ -34,8 +34,8 @@ pull_and_check() { # runner image cache port
   echo "requests that $cache got since the pull started (count method kind status):"
   cache_requests "$cache" "$since"
   echo "catalog of $cache:"; catalog "$port"
-  echo "lines of the daemon log of $r that name the cache (last 12):"
-  docker logs --since "$since" "$r" 2>&1 | grep -F "$cache" | tail -12 || true
+  echo "lines of the daemon log of $r since the pull started that name the cache: $(docker logs --since "$since" "$r" 2>&1 | grep -cF "http://$cache:5000/" || true)"
+  echo "lines of the daemon log of $r since the pull started that name the public place in a request: $(docker logs --since "$since" "$r" 2>&1 | grep -F 'msg="do request"' | grep -vcF "http://$cache:5000/" || true)"
 }
 
 pull_and_check r1 "$IMG_HUB"  cache-hub  $PORT_HUB
@@ -97,8 +97,8 @@ done
 
 log "the caches after the attempts"
 for p in $PORT_HUB $PORT_MCR $PORT_GHCR; do echo "catalog on port $p:"; catalog "$p"; done
-echo "tags of library/ubuntu in cache-hub:"; curl -sS "http://127.0.0.1:$PORT_HUB/v2/library/ubuntu/tags/list"; echo
-echo "tags of devcontainers/base in cache-mcr:"; curl -sS "http://127.0.0.1:$PORT_MCR/v2/devcontainers/base/tags/list"; echo
+echo "tags of library/ubuntu in cache-hub (first 300 characters):"; curl -sS "http://127.0.0.1:$PORT_HUB/v2/library/ubuntu/tags/list" | head -c 300; echo
+echo "tags of devcontainers/base in cache-mcr (first 300 characters):"; curl -sS "http://127.0.0.1:$PORT_MCR/v2/devcontainers/base/tags/list" | head -c 300; echo
 echo "all requests that the caches got (count method kind status):"
 for c in cache-hub cache-mcr cache-ghcr; do echo "- $c"; cache_requests "$c"; done
 
@@ -115,8 +115,10 @@ docker system df -v | sed -n '/VOLUME NAME/,/^$/p'
 df -h / | tail -1
 
 save_logs
-group "log of cache-mcr (first 60 lines)"; head -60 "$LOG_ROOT/container-cache-mcr.log"; endgroup
-group "log of cache-ghcr (first 60 lines)"; head -60 "$LOG_ROOT/container-cache-ghcr.log"; endgroup
-group "log of cache-hub (first 60 lines)"; head -60 "$LOG_ROOT/container-cache-hub.log"; endgroup
-group "daemon log of r1, lines about registry hosts (last 80)"; grep -iE 'cache-|hosts|mirror|resolv' "$LOG_ROOT/container-r1.log" | tail -80 || true; endgroup
+for c in cache-hub cache-mcr cache-ghcr; do
+  group "log of $c: warnings and errors (last 15, cut)"; grep -E 'level=(warn|error)' "$LOG_ROOT/container-$c.log" | tail -15 | cut -c1-600 || true; endgroup
+done
+group "daemon log of r1: the addresses that it sent requests to (count, address)"
+grep -F 'msg="do request"' "$LOG_ROOT/container-r1.log" | sed -E 's/.* url="?(https?:\/\/[^\/]+)\/.*/\1/' | sort | uniq -c || true
+endgroup
 log "T11 done"

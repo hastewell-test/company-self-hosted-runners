@@ -183,7 +183,7 @@ catalog() { curl -fsS "http://127.0.0.1:$1/v2/_catalog"; echo; }
 cache_requests() {
   local since=${2:-}
   docker logs ${since:+--since "$since"} "$1" 2>&1 \
-    | grep -E '"(GET|HEAD|PUT|POST|PATCH|DELETE) /v2/' \
+    | grep -E '^[0-9a-f.:]+ - - \[.*"(GET|HEAD|PUT|POST|PATCH|DELETE) /v2/' \
     | sed -E 's/.*"(GET|HEAD|PUT|POST|PATCH|DELETE) (\/v2\/[^ ]*) HTTP[^"]*" ([0-9]{3}).*/\1 \2 \3/' \
     | awk '{ kind="other"; if ($2 ~ /\/manifests\/sha256:/) kind="manifest-by-digest"; else if ($2 ~ /\/manifests\//) kind="manifest-by-tag"; else if ($2 ~ /\/blobs\/uploads/) kind="upload"; else if ($2 ~ /\/blobs\//) kind="blob"; else if ($2 == "/v2/") kind="ping"; c[$1" "kind" "$3]++ } END { for (k in c) print c[k], k }' \
     | sort -k2

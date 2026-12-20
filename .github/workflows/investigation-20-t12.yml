@@ -1,0 +1,22 @@
+name: investigation test 20 - T12
+
+on:
+  push:
+    branches:
+      - investigation/20-image-cache
+    paths:
+      - .github/workflows/investigation-20-t12.yml
+      - investigation-20/t12.sh
+
+permissions:
+  contents: read
+
+jobs:
+  t12:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: fetch the branch
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+      - name: run
+        run: bash investigation-20/t12.sh
