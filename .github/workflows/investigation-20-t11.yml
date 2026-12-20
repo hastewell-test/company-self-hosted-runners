@@ -1,0 +1,22 @@
+name: investigation test 20 - T11
+
+on:
+  push:
+    branches:
+      - investigation/20-image-cache
+    paths:
+      - .github/workflows/investigation-20-t11.yml
+      - investigation-20/lib.sh
+      - investigation-20/t11.sh
+
+permissions:
+  contents: read
+
+jobs:
+  t11:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: run
+        run: bash investigation-20/t11.sh
