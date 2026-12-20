@@ -116,9 +116,12 @@ df -h / | tail -1
 
 save_logs
 for c in cache-hub cache-mcr cache-ghcr; do
-  group "log of $c: warnings and errors (last 15, cut)"; grep -E 'level=(warn|error)' "$LOG_ROOT/container-$c.log" | tail -15 | cut -c1-600 || true; endgroup
+  group "log of $c: warnings and errors (last 4, cut)"; grep -E 'level=(warn|error)' "$LOG_ROOT/container-$c.log" | tail -4 | cut -c1-300 || true; endgroup
 done
 group "daemon log of r1: the addresses that it sent requests to (count, address)"
 grep -F 'msg="do request"' "$LOG_ROOT/container-r1.log" | sed -E 's/.* url="?(https?:\/\/[^\/]+)\/.*/\1/' | sort | uniq -c || true
+endgroup
+group "daemon log of r1: the requests that did not go to a cache (method, address, cut)"
+grep -F 'msg="do request"' "$LOG_ROOT/container-r1.log" | grep -vF 'url="http://cache-' | sed -E 's/.*request.method=([A-Z]+).* url="?([^" ]+).*/\1 \2/' | sed -E 's/(sha256:[0-9a-f]{12})[0-9a-f]+/\1/' | cut -c1-200 || true
 endgroup
 log "T11 done"
