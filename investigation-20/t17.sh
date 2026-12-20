@@ -38,7 +38,7 @@ requests_by_address() { # runner
   docker logs "$1" 2>&1 | grep -F 'msg="do request"' | sed -E 's/^time="([^"]+)".* url="?(https?:\/\/[^\/]+)\/.*/\2/' | sort | uniq -c | sed 's/^/   /' || true
 }
 
-# run_case <label> <conf> <image> <cache> <port> <action: stop|empty>
+# run_case <label> <conf> <image> <cache> <port> <action: stop|stop-default|restart|empty>
 run_case() {
   local label=$1 conf=$2 img=$3 cache=$4 port=$5 action=$6
   local r="case" out s rc pid i t_action delay blobs_before
@@ -61,6 +61,10 @@ run_case() {
   t_action=$(now)
   if [ "$action" = stop ]; then
     docker stop -t 1 "$cache" >/dev/null
+  elif [ "$action" = stop-default ]; then
+    docker stop "$cache" >/dev/null
+  elif [ "$action" = restart ]; then
+    docker restart -t 1 "$cache" >/dev/null
   else
     docker exec "$cache" sh -c 'rm -rf /var/lib/registry/docker; ls -A /var/lib/registry | wc -l'
   fi
@@ -90,8 +94,10 @@ run_case() {
   fi
   remove_runner "$r"
 
-  if [ "$action" = stop ]; then
+  if [ "$action" = stop ] || [ "$action" = stop-default ]; then
     docker start "$cache" >/dev/null; wait_registry "$port"
+  elif [ "$action" = restart ]; then
+    wait_registry "$port"
   else
     echo "  catalog of the emptied cache, still running: $(curl -sS "http://127.0.0.1:$port/v2/_catalog")"
     echo "  a fresh runner pulls while the emptied cache still runs:"
@@ -123,6 +129,8 @@ echo "requests so far:"; for c in cache-mcr cache-hub; do echo "- $c"; cache_req
 run_case "A stop / hosts.toml pull+resolve"  std     "$IMG_MCR" cache-mcr $PORT_MCR stop
 run_case "B stop / hosts.toml pull-only"     stdpull "$IMG_MCR" cache-mcr $PORT_MCR stop
 run_case "C stop / registry-mirrors"         std     "$IMG_HUB" cache-hub $PORT_HUB stop
+run_case "F stop with the default grace time / hosts.toml pull+resolve" std "$IMG_MCR" cache-mcr $PORT_MCR stop-default
+run_case "G restart / hosts.toml pull+resolve" std "$IMG_MCR" cache-mcr $PORT_MCR restart
 run_case "D empty / hosts.toml pull+resolve" std     "$IMG_MCR" cache-mcr $PORT_MCR empty
 run_case "E empty / registry-mirrors"        std     "$IMG_HUB" cache-hub $PORT_HUB empty
 
