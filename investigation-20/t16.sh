@@ -12,6 +12,7 @@ REPS=${REPS:-2}
 CTR="ctr --address /run/docker/containerd/containerd.sock --namespace moby"
 ACCEPT='Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
 
+echo "T16 started at $(date -u +%Y-%m-%dT%H:%M:%SZ), $REPS pulls for each case"
 show_versions
 start_caches
 conf_new none
