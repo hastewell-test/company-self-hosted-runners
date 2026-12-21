@@ -91,7 +91,7 @@ summarize() {
     | (try (fromjson) catch null) as $m
     | if ($m | type) != "object" then "EVENT plain: " + ($l | short(600))
       elif $m.type == "system" and $m.subtype == "init" then
-        "EVENT init: version=\($m.claude_code_version) model=\($m.model) permissionMode=\($m.permissionMode) apiKeySource=\($m.apiKeySource) cwd=\($m.cwd) tools=\($m.tools | length) mcp_servers=\($m.mcp_servers | tojson) plugins=\($m.plugins | tojson | short(900)) plugin_errors=\(($m.plugin_errors // null) | tojson | short(600)) plugin_commands=\([$m.slash_commands[]? | select(test(":"))] | tojson | short(300)) skills=\(($m.skills // []) | tojson | short(300))"
+        "EVENT init: version=\($m.claude_code_version) model=\($m.model) permissionMode=\($m.permissionMode) apiKeySource=\($m.apiKeySource) cwd=\($m.cwd) tools=\($m.tools | length) mcp_servers=\($m.mcp_servers | tojson) plugins=\($m.plugins | tojson | short(900)) plugin_errors=\(($m.plugin_errors // null) | tojson | short(600)) plugin_commands=\([$m.slash_commands[]? | select(test(":"))] | tojson | short(300)) skills=\(($m.skills // []) | length) plugin_skills=\([($m.skills // [])[] | select(test(":"))] | tojson | short(300))"
       elif $m.type == "assistant" then
         ($m.message.content[]? | if .type == "text" then "EVENT assistant text: " + (.text | short(500))
                                  elif .type == "tool_use" then "EVENT assistant tool_use: \(.name) " + (.input | tojson | short(300))
@@ -114,7 +114,7 @@ cc() {
   local label=$1 b=$2 user=$3; shift 3
   local s rc; s=$(now)
   echo "CLAUDE-START $label"
-  docker exec -i -u "$user" -w /work "${CC_ENV[@]}" "$b" "${CC_BIN:-claude}" "$@" </dev/null 2>&1 | summarize
+  timeout "${INV27_CC_TIMEOUT:-600}" docker exec -i -u "$user" -w /work "${CC_ENV[@]}" "$b" "${CC_BIN:-claude}" "$@" </dev/null 2>&1 | summarize
   rc=${PIPESTATUS[0]}
   echo "RESULT $label exit=$rc seconds=$(elapsed "$s")"
   CC_RC=$rc

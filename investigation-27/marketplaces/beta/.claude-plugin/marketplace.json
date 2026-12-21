@@ -1,0 +1,8 @@
+{
+  "name": "inv27-beta-market",
+  "description": "investigation test 27, marketplace beta",
+  "owner": { "name": "investigation test 27" },
+  "plugins": [
+    { "name": "inv27-beta", "source": "./plugins/inv27-beta", "description": "investigation test 27, plugin beta" }
+  ]
+}

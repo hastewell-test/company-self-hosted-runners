@@ -1,0 +1,27 @@
+name: investigation test 27 - T8
+
+on:
+  push:
+    branches:
+      - investigation/27-claude-in-container
+    paths:
+      - .github/workflows/investigation-27-t8.yml
+      - investigation-27/t8.sh
+      - investigation-27/marketplaces/**
+      - investigation-27/trigger/t8.txt
+
+permissions:
+  contents: read
+
+jobs:
+  t8:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: fetch the branch
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+      - name: run
+        env:
+          RUNNER_LABEL: ubuntu-24.04
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: bash investigation-27/t8.sh
