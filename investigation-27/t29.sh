@@ -78,7 +78,7 @@ docker exec -d -u root "$C" sh -c '
   $IPT -t nat -A POSTROUTING -o "$dev" -j SNAT --to-source "$addr" -p tcp
   $IPT -t nat -A POSTROUTING -o "$dev" -j SNAT --to-source "$addr" -p udp
   echo "network: dev=$dev addr=$addr mtu=$mtu iptables=$IPT"
-  exec dockerd --iptables=false --ip6tables=false ${mtu:+--mtu=$mtu}
+  exec dockerd --group vscode --iptables=false --ip6tables=false ${mtu:+--mtu=$mtu}
 '
 DIN=( docker exec "$C" docker )
 if wait_inner 90 "${DIN[@]}"; then echo "RESULT T29 inner-docker-ready after $(elapsed "$s")s"; else
@@ -114,8 +114,10 @@ s=$(now); docker exec -u vscode -w /work "$C" $CC_BIN --version >/dev/null 2>&1;
 # "docker exec -u vscode" with the groups that it reads itself from the image.
 echo "groups of vscode in a 'docker exec -u vscode': $(docker exec -u vscode "$C" id -Gn) | groups of vscode in the file inside: $(docker exec "$C" sh -c 'id -Gn vscode') | the socket of the inner Docker: $(docker exec "$C" sh -c 'ls -ln /var/run/docker.sock | cut -d" " -f1,3,4')"
 echo "a file made inside at /made-inside, looked for with 'docker cp' from the outside: $(docker exec -u root "$C" sh -c 'echo x > /made-inside'; docker cp "$C:/made-inside" "$INV_ROOT/made-inside" 2>&1 | tr '\n' ' ' | cut -c1-200; [ -s "$INV_ROOT/made-inside" ] && echo found || echo not-found)"
+echo "sudo of the user vscode in a 'docker exec -u vscode': $(docker exec -u vscode "$C" sudo -n id -u 2>&1 | tr '\n' ' ' | cut -c1-200)"
+echo "the inner Docker as the user vscode (the socket belongs to the group vscode): $(docker exec -u vscode "$C" docker version --format '{{.Server.Version}}' 2>&1 | tr '\n' ' ' | cut -c1-200)"
 if [ "${T29_SESSION:-no}" = yes ]; then
-  cc "T29 session" "$C" vscode -p 'Use the Bash tool once to run exactly this command: uname -r; sudo docker run --rm busybox echo inner-ok-$((6*7)) . Then reply with one line that holds the output of the command.' "${OPTS[@]}" --allowedTools Bash
+  cc "T29 session" "$C" vscode -p 'Use the Bash tool once to run exactly this command: uname -r; docker run --rm busybox echo inner-ok-$((6*7)) . Then reply with one line that holds the output of the command.' "${OPTS[@]}" --allowedTools Bash
 fi
 docker rm -fv "$C" >/dev/null 2>&1 || true
 echo "T29 done"
