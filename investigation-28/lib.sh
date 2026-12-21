@@ -72,7 +72,8 @@ list_runners() {
   gh_api GET "/orgs/$ORG/actions/runners?per_page=100"
   if [ "$LAST_CODE" != "200" ]; then say "$tag runners status=$LAST_CODE message=$(jq -r '.message // "none"' "$STATE/last.json")"; return 1; fi
   say "$tag runners total_count=$(jq -r '.total_count' "$STATE/last.json")"
-  jq -r '.runners[] | "  runner id=\(.id) name=\(.name) status=\(.status) busy=\(.busy) group=\(.runner_group_id // "?") ephemeral=\(.ephemeral // "?") labels=\([.labels[] | "\(.name)(\(.type))"] | join(","))"' "$STATE/last.json"
+  # the name and the labels are printed only for the runners of this piece
+  jq -r --arg p "$NAME_PREFIX" '.runners[] | if (.name|startswith($p)) then "  runner id=\(.id) name=\(.name) status=\(.status) busy=\(.busy) labels=\([.labels[] | "\(.name)(\(.type))"] | join(","))" else "  runner id=\(.id) (not registered by these tests) status=\(.status)" end' "$STATE/last.json"
 }
 
 runner_id_by_name() {

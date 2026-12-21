@@ -292,6 +292,11 @@ func main() {
 		}
 		say("LIST group=%s(%d) count=%d", *group, gid, len(sets))
 		for _, s := range sets {
+			if !strings.HasPrefix(s.Name, "investigation-28-") {
+				// a scale set that this piece did not create: its name and labels are not printed
+				say("  set id=%d (not created by these tests) created=%s", s.ID, s.CreatedOn.UTC().Format("2006-01-02"))
+				continue
+			}
 			say("  set id=%d name=%s labels=%s created=%s %s", s.ID, s.Name, labelNames(s.Labels), s.CreatedOn.UTC().Format(time.RFC3339), stats(s.Statistics))
 			if *mode == "delete" && *deleteAll != "" && strings.HasPrefix(s.Name, *deleteAll) {
 				say("  DELETE id=%d name=%s err=%v", s.ID, s.Name, c.DeleteRunnerScaleSet(ctx, s.ID))

@@ -1,0 +1,55 @@
+name: investigation-28-ssb
+on:
+  push:
+    branches: [investigation/28-runners]
+    paths:
+      - .github/workflows/investigation-28-ssb.yml
+      - investigation-28/ssb.sh
+      - investigation-28/trigger/ssb
+permissions:
+  contents: read
+  actions: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUNNER_LABEL_NAME: ubuntu-24.04
+    steps:
+      - name: fetch
+        run: git clone --depth 1 --branch investigation/28-runners "https://github.com/${{ github.repository }}" src
+      - name: run
+        env:
+          APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash src/investigation-28/ssb.sh "${{ github.run_id }}"
+  gate-1:
+    runs-on: ["investigation-28-t3-gate-${{ github.run_id }}"]
+    timeout-minutes: 25
+    steps:
+      - run: |
+          until [ -e /home/inner/gates/1 ]; do sleep 2; done; echo "gate 1 is open at $(date -u +%T)"
+  a:
+    needs: [gate-1]
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: ["investigation-28-t3-a-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T3 phase a job ${{ matrix.n }} ran on runner=$RUNNER_NAME at $(date -u +%T)"
+  b:
+    needs: [gate-1]
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: ["investigation-28-t3-b-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T3 phase b job ${{ matrix.n }} ran on runner=$RUNNER_NAME at $(date -u +%T)"

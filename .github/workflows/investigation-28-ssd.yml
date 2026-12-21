@@ -1,0 +1,95 @@
+name: investigation-28-ssd
+on:
+  push:
+    branches: [investigation/28-runners]
+    paths:
+      - .github/workflows/investigation-28-ssd.yml
+      - investigation-28/ssd.sh
+      - investigation-28/trigger/ssd
+permissions:
+  contents: read
+  actions: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUNNER_LABEL_NAME: ubuntu-24.04
+    steps:
+      - name: fetch
+        run: git clone --depth 1 --branch investigation/28-runners "https://github.com/${{ github.repository }}" src
+      - name: run
+        env:
+          APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash src/investigation-28/ssd.sh "${{ github.run_id }}"
+  gate-1:
+    runs-on: ["investigation-28-t5s-gate-${{ github.run_id }}"]
+    timeout-minutes: 40
+    steps:
+      - run: |
+          until [ -e /home/inner/gates/1 ]; do sleep 2; done; echo "gate 1 is open at $(date -u +%T)"
+  gate-2:
+    needs: [gate-1]
+    if: always()
+    runs-on: ["investigation-28-t5s-gate-${{ github.run_id }}"]
+    timeout-minutes: 40
+    steps:
+      - run: |
+          until [ -e /home/inner/gates/2 ]; do sleep 2; done; echo "gate 2 is open at $(date -u +%T)"
+  gate-3:
+    needs: [gate-2]
+    if: always()
+    runs-on: ["investigation-28-t5s-gate-${{ github.run_id }}"]
+    timeout-minutes: 40
+    steps:
+      - run: |
+          until [ -e /home/inner/gates/3 ]; do sleep 2; done; echo "gate 3 is open at $(date -u +%T)"
+  gate-4:
+    needs: [gate-3]
+    if: always()
+    runs-on: ["investigation-28-t5s-gate-${{ github.run_id }}"]
+    timeout-minutes: 40
+    steps:
+      - run: |
+          until [ -e /home/inner/gates/4 ]; do sleep 2; done; echo "gate 4 is open at $(date -u +%T)"
+  p1:
+    needs: [gate-1]
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5]
+    runs-on: ["investigation-28-t5s-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T5s $GITHUB_JOB ${{ matrix.n }} starts on runner=$RUNNER_NAME at $(date -u +%T)"; sleep 20
+  p2:
+    needs: [gate-2]
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2]
+    runs-on: ["investigation-28-t5s-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T5s $GITHUB_JOB ${{ matrix.n }} ran on runner=$RUNNER_NAME at $(date -u +%T)"
+  p3:
+    needs: [gate-3]
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2]
+    runs-on: ["investigation-28-t5s-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T5s $GITHUB_JOB ${{ matrix.n }} ran on runner=$RUNNER_NAME at $(date -u +%T)"
+  p4:
+    needs: [gate-4]
+    runs-on: ["investigation-28-t5s-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T10 $GITHUB_JOB ran on runner=$RUNNER_NAME at $(date -u +%T)"
