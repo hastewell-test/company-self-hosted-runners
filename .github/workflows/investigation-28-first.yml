@@ -1,0 +1,35 @@
+name: investigation-28-first
+on:
+  push:
+    branches: [investigation/28-runners]
+    paths:
+      - .github/workflows/investigation-28-first.yml
+      - investigation-28/first.sh
+      - investigation-28/trigger/first
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUNNER_LABEL_NAME: ubuntu-24.04
+    steps:
+      - name: fetch
+        run: git clone --depth 1 --branch investigation/28-runners "https://github.com/${{ github.repository }}" src
+      - name: run
+        env:
+          APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
+        run: bash src/investigation-28/first.sh "${{ github.run_id }}"
+  on-classic:
+    runs-on: ["investigation-28-first-classic-${{ github.run_id }}"]
+    timeout-minutes: 10
+    steps:
+      - run: |
+          echo "RESULT first job ran on runner=$RUNNER_NAME user=$(id -un) os=$RUNNER_OS arch=$RUNNER_ARCH workspace=$GITHUB_WORKSPACE"
+  on-jit:
+    runs-on: ["investigation-28-first-jit-${{ github.run_id }}"]
+    timeout-minutes: 10
+    steps:
+      - run: |
+          echo "RESULT first job ran on runner=$RUNNER_NAME user=$(id -un) os=$RUNNER_OS arch=$RUNNER_ARCH workspace=$GITHUB_WORKSPACE"
