@@ -212,11 +212,15 @@ func (s *scaler) start(ctx context.Context) error {
 	}
 	cmd := exec.Command("bash", *spawn, rn)
 	cmd.Stdin = strings.NewReader(jit.EncodedJITConfig)
-	out, err := cmd.CombinedOutput()
-	say("  START-RUNNER name=%s id=%d spawn=%q err=%v", rn, jit.Runner.ID, strings.TrimSpace(string(out)), err)
 	s.mu.Lock()
 	s.runners[rn] = false
 	s.mu.Unlock()
+	say("  START-RUNNER name=%s id=%d", rn, jit.Runner.ID)
+	// the start script may return only when the runner has ended, so it must not hold up the next message
+	go func(id int) {
+		out, err := cmd.CombinedOutput()
+		say("  RUNNER-ENDED name=%s id=%d spawn=%q err=%v", rn, id, strings.TrimSpace(string(out)), err)
+	}(jit.Runner.ID)
 	return nil
 }
 
