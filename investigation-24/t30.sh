@@ -21,7 +21,7 @@ docker pull -q "$ROOTLESS_IMAGE" >/dev/null 2>&1 || echo "could not pull $ROOTLE
 # A small image with the docker client for the dev container side of W5b.
 CLI_IMAGE=${CLI_IMAGE:-docker:cli}
 docker pull -q "$CLI_IMAGE" >/dev/null 2>&1 || CLI_IMAGE="$DIND_IMAGE"
-mkdir -p "$WORK_ROOT"; echo "a file from the job" > "$WORK_ROOT/from-the-job.txt"
+seed_work "$WORK_ROOT"
 
 GRANTS_SMALL=( --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined --device /dev/net/tun )
 
@@ -63,26 +63,30 @@ w5b() {
 }
 
 # ---- W3: rootless daemon inside the dev container itself ----
-# Here the image that stands for the dev container is docker:dind-rootless, which
-# already carries the rootless daemon and the client. The daemon runs inside it.
+# The image docker:dind-rootless carries the rootless daemon and the client. Here
+# the daemon runs inside the same container, which stands for the dev container.
+# It listens on a tcp port, so the client in the same container reaches it with a
+# plain DOCKER_HOST, without the socket of the rootless user.
 w3() {
   local tag=$1; shift
   local c="inv24-w3-$tag"
   docker rm -fv "$c" >/dev/null 2>&1 || true
   log "W3 [$tag]: a rootless daemon INSIDE the dev container ($*)"
   local s; s=$(now)
-  if ! docker run -d --name "$c" -e DOCKER_TLS_CERTDIR= -v "$WORK_ROOT:/work" "$@" "$ROOTLESS_IMAGE" >/tmp/t30-w3-$tag.err 2>&1; then
+  if ! docker run -d --name "$c" -e DOCKER_TLS_CERTDIR= -v "$WORK_ROOT:/work" "$@" "$ROOTLESS_IMAGE" \
+        dockerd-entrypoint.sh --host=tcp://127.0.0.1:2375 >/tmp/t30-w3-$tag.err 2>&1; then
     echo "RESULT T30 W3-$tag start=FAILED | $(tail -n 4 /tmp/t30-w3-$tag.err | tr '\n' ' ' | cut -c1-400)"; return
   fi
-  if wait_inner 90 docker exec "$c" docker; then echo "RESULT T30 W3-$tag inner-ready after $(elapsed "$s")s (T35)"; else
-    echo "RESULT T30 W3-$tag inner-ready=NO (T35) | log: $(docker logs "$c" 2>&1 | grep -iE 'error|denied|permission|userns|namespace|apparmor|seccomp|operation not permitted' | tail -n 4 | tr '\n' ' ' | cut -c1-500)"
+  local din=( docker exec -e DOCKER_HOST=tcp://127.0.0.1:2375 "$c" docker )
+  if wait_inner 90 "${din[@]}"; then echo "RESULT T30 W3-$tag inner-ready after $(elapsed "$s")s (T35)"; else
+    echo "RESULT T30 W3-$tag inner-ready=NO (T35) | log: $(docker logs "$c" 2>&1 | grep -iE 'error|denied|permission|userns|namespace|apparmor|seccomp|operation not permitted|not running' | tail -n 4 | tr '\n' ' ' | cut -c1-500)"
     docker rm -fv "$c" >/dev/null 2>&1; return
   fi
-  docker save "$SMALL_IMAGE" | docker exec -i "$c" docker load >/dev/null 2>&1 || true
-  echo "RESULT T30 W3-$tag inner-engine: $(docker exec "$c" docker info --format 'engine={{.ServerVersion}} storage={{.Driver}} rootless={{json .SecurityOptions}}' 2>&1 | cut -c1-500)"
-  inner_use "T30-W3-$tag" /work docker exec "$c" docker
-  timed "T30 W3-$tag pull ${USUAL_IMAGE}" docker exec "$c" docker pull -q "$USUAL_IMAGE"
-  probe "T30 W3-$tag inner-container" docker exec "$c" docker run --rm --privileged "$SMALL_IMAGE"
+  docker save "$SMALL_IMAGE" | docker exec -i -e DOCKER_HOST=tcp://127.0.0.1:2375 "$c" docker load >/dev/null 2>&1 || true
+  echo "RESULT T30 W3-$tag inner-engine: $("${din[@]}" info --format 'engine={{.ServerVersion}} storage={{.Driver}} rootless={{json .SecurityOptions}}' 2>&1 | cut -c1-500)"
+  inner_use "T30-W3-$tag" /work "${din[@]}"
+  timed "T30 W3-$tag pull ${USUAL_IMAGE}" "${din[@]}" pull -q "$USUAL_IMAGE"
+  probe "T30 W3-$tag inner-container" "${din[@]}" run --rm --privileged "$SMALL_IMAGE"
   docker rm -fv "$c" >/dev/null 2>&1 || true
 }
 
@@ -90,6 +94,19 @@ w5b privileged --privileged
 w5b smaller-grants "${GRANTS_SMALL[@]}"
 w3  privileged --privileged
 w3  smaller-grants "${GRANTS_SMALL[@]}"
+
+# If a rootless way failed, show the kernel setting that the research named, and
+# confirm the cause: relax it with sudo and try the second container once more.
+log "the kernel setting for unprivileged user namespaces, and a retry after relaxing it"
+for k in kernel.apparmor_restrict_unprivileged_userns kernel.apparmor_restrict_unprivileged_unconfined; do
+  echo "  $k = $(sysctl -n "$k" 2>/dev/null || echo '(not there)')"
+done
+RELAXED=no
+if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = "1" ]; then
+  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 && RELAXED=yes
+fi
+echo "RESULT T30 relaxed-the-userns-setting=$RELAXED"
+[ "$RELAXED" = yes ] && w5b after-relaxing-userns --privileged
 
 docker network rm "$NET" >/dev/null 2>&1 || true
 echo "T30 done"

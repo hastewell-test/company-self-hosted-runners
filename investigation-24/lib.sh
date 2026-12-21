@@ -166,16 +166,27 @@ inner_facts() {
   echo "RESULT ${way} inner-engine: $("$@" info --format 'engine={{.ServerVersion}} storage-driver={{.Driver}} driver-status={{json .DriverStatus}} cgroup=v{{.CgroupVersion}}/{{.CgroupDriver}} security={{json .SecurityOptions}} root-dir={{.DockerRootDir}}' 2>&1 | cut -c1-700)"
 }
 
+# seed_work <folder on the machine of the job>: writes the files that inner_use
+# reads and builds from. Call it before inner_use, on the folder that is mounted
+# into the place at <workdir inside>.
+seed_work() {
+  mkdir -p "$1"
+  echo "a file from the job" > "$1/from-the-job.txt"
+  printf 'FROM %s\nRUN echo built-in-step > /built.txt\nCMD ["cat", "/built.txt"]\n' "$SMALL_IMAGE" > "$1/Dockerfile.inv24"
+}
+
 # inner_use <way> <workdir inside> <command prefix that runs docker against the inner engine>
-# The use that the rows ask for: run a container, build an image, mount the working folder,
+# The use that the rows ask for: run a container, build an image (from the mounted
+# working folder as the context, so no stdin is needed), mount the working folder,
 # reach a published port, mount an image.
-# The command prefix must run where <workdir inside> exists at this path (the place of Claude).
+# The command prefix must run where <workdir inside> exists at this path (the place
+# of Claude), and that folder must have been prepared with seed_work.
 inner_use() {
   local way=$1 wd=$2; shift 2
   local out rc
   out=$("$@" run --rm "$SMALL_IMAGE" sh -c 'echo ran-as-$(id -u)' 2>&1); rc=$?
   echo "RESULT ${way} run-a-container rc=${rc} | $(echo "$out" | tail -n 2 | tr '\n' ' ' | cut -c1-300)"
-  out=$(printf 'FROM %s\nRUN echo built-in-step > /built.txt\nCMD ["cat", "/built.txt"]\n' "$SMALL_IMAGE" | "$@" build -q -t inv24-built - 2>&1); rc=$?
+  out=$("$@" build -q -t inv24-built -f "$wd/Dockerfile.inv24" "$wd" 2>&1); rc=$?
   echo "RESULT ${way} build-an-image rc=${rc} | $(echo "$out" | tail -n 2 | tr '\n' ' ' | cut -c1-300)"
   out=$("$@" run --rm inv24-built 2>&1); rc=$?
   echo "RESULT ${way} run-the-built-image rc=${rc} | $(echo "$out" | tail -n 1 | cut -c1-200)"

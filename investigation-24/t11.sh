@@ -19,6 +19,7 @@ docker pull -q "$DIND_IMAGE" >/dev/null;       echo "dind image:          $(show
 docker pull -q "$ROOTLESS_IMAGE" >/dev/null;    echo "rootless dind image: $(show_image "$ROOTLESS_IMAGE")"
 docker pull -q "$REGISTRY_IMAGE" >/dev/null;    echo "registry image:      $(show_image "$REGISTRY_IMAGE")"
 marker_setup
+seed_work "$WORK_ROOT"
 
 # docker_in <container> ...: run the docker client of the machine against the
 # inner engine of <container> through "docker exec".

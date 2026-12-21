@@ -12,7 +12,10 @@
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 SYSBOX_VERSION=0.7.2
-SYS_IMAGE=${SYS_IMAGE:-docker.io/nestybox/alpine-docker:latest}
+# The container that runs with the Sysbox runtime. docker:dind holds Docker and
+# its entrypoint starts the daemon and keeps the container running. Under Sysbox
+# it runs WITHOUT --privileged. It stands for "a dev container with Docker inside".
+SYS_IMAGE=${SYS_IMAGE:-docker:dind}
 declare -A SYS_SHA=(
   [amd64]=50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
   [arm64]=b565c1ae4fbd4df4892e771edf121e4308db5b4699402b45768d00cda52ea2e9
@@ -53,17 +56,19 @@ log "start a container with the runtime sysbox-runc, with its own Docker inside 
 docker pull -q "$SYS_IMAGE" >/dev/null 2>&1 || { echo "RESULT T28 pull-image=FAILED (no $ARCH variant of $SYS_IMAGE?)"; }
 C=inv24-sysbox
 docker rm -fv "$C" >/dev/null 2>&1 || true
+seed_work "$WORK_ROOT"
 s=$(now)
-if ! docker run -d --name "$C" --runtime=sysbox-runc -v "$WORK_ROOT:/work" "$SYS_IMAGE" >/tmp/t28-run.err 2>&1; then
+if ! docker run -d --name "$C" --runtime=sysbox-runc -e DOCKER_TLS_CERTDIR= -v "$WORK_ROOT:/work" "$SYS_IMAGE" >/tmp/t28-run.err 2>&1; then
   echo "RESULT T28 start-with-sysbox=FAILED | $(tail -n 4 /tmp/t28-run.err | tr '\n' ' ' | cut -c1-400)"; exit 0
 fi
 echo "RESULT T28 started with sysbox-runc, container inspect runtime: $(docker inspect -f '{{.HostConfig.Runtime}}' "$C")"
 if wait_inner 90 docker exec "$C" docker; then echo "RESULT T28 inner-docker-ready after $(elapsed "$s")s (T35)"; else
-  echo "RESULT T28 inner-docker-ready=NO within 90s (T35) | $(docker exec "$C" sh -c 'cat /var/log/docker.log 2>/dev/null | tail -n 4' 2>&1 | tr '\n' ' ' | cut -c1-400)"; docker rm -fv "$C" >/dev/null 2>&1; exit 0
+  echo "RESULT T28 inner-docker-ready=NO within 90s (T35)"
+  echo "  container state: $(docker inspect -f 'status={{.State.Status}} exitcode={{.State.ExitCode}} error={{.State.Error}}' "$C" 2>&1 | cut -c1-200)"
+  echo "  container log (tail): $(docker logs "$C" 2>&1 | tail -n 6 | tr '\n' ' ' | cut -c1-600)"
+  docker rm -fv "$C" >/dev/null 2>&1; exit 0
 fi
 
-echo "mkdir a file on the machine of the job that the inner use reads:"
-mkdir -p "$WORK_ROOT"; echo "a file from the job" > "$WORK_ROOT/from-the-job.txt"
 docker save "$SMALL_IMAGE" | docker exec -i "$C" docker load >/dev/null 2>&1 || true
 inner_facts "T28" docker exec "$C" docker
 inner_use "T28" /work docker exec "$C" docker
