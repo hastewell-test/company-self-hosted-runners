@@ -21,6 +21,21 @@ jobs:
           - name: base-ubuntu
             image: mcr.microsoft.com/devcontainers/base:ubuntu
             ways: base A1root A1user A2 A3 A4 A5cp A5mount A6 B1 B1node B2 B3run B3copy C1
+          - name: base-alpine
+            image: mcr.microsoft.com/devcontainers/base:alpine
+            ways: base A1root A1user A2 A3 A4 A5cp A5mount A6 B1 B1node B2 B3run B3copy C1
+          - name: python
+            image: mcr.microsoft.com/devcontainers/python:3
+            ways: base A1root A1user A2 A3 A4 A5cp A5mount A6 B1 B1node B2 B3run B3copy C1
+          - name: javascript-node
+            image: mcr.microsoft.com/devcontainers/javascript-node:latest
+            ways: base A1root A1user A2 A3 A4 A5cp A5mount A6 B1 B1node B2 B3run B3copy C1
+          - name: plain-debian-slim
+            image: debian:trixie-slim
+            ways: base B1 B1node B2
+          - name: plain-alpine
+            image: alpine:3.23
+            ways: base B1 B1node B2
     name: t2 ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -31,5 +46,4 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
           WAYS: ${{ matrix.ways }}
-          PASSES: none
         run: bash investigation-21/t2.sh

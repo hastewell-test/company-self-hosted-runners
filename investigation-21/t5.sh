@@ -90,7 +90,7 @@ run_case() { # case repetition
   if [ "$ok" = 1 ]; then
     cid=$(docker exec "$R" docker ps -q --filter "label=devcontainer.local_folder=$ws" | head -n 1)
     cimg=$(docker exec "$R" docker inspect --format '{{.Config.Image}}' "$cid")
-    step exec env DOCKER_HOST="$(rsock "$R")" devcontainer exec --workspace-folder "$ws" --override-config "$cfg" "${opt[@]}" sh -c 'echo "inside: $(id)"; echo "inside: HOME=$HOME, owner of HOME: $(ls -dn "$HOME" | cut -d" " -f3,4)"; ls -lnL "$HOME/.local/bin/claude" /usr/local/bin/claude 2>/dev/null; for p in "$HOME/.local/bin/claude" /usr/local/bin/claude; do [ -x "$p" ] && echo "inside: $p --version = $("$p" --version 2>&1 | tail -n 1)"; done; echo "inside: owner of the working folder: $(ls -dn . | cut -d" " -f3,4)"' || ok=0
+    step exec env DOCKER_HOST="$(rsock "$R")" devcontainer exec --workspace-folder "$ws" --override-config "$cfg" sh -c 'echo "inside: $(id)"; echo "inside: HOME=$HOME, owner of HOME: $(ls -dn "$HOME" | cut -d" " -f3,4)"; ls -lnL "$HOME/.local/bin/claude" /usr/local/bin/claude 2>/dev/null; for p in "$HOME/.local/bin/claude" /usr/local/bin/claude; do [ -x "$p" ] && echo "inside: $p --version = $("$p" --version 2>&1 | tail -n 1)"; done; echo "inside: owner of the working folder: $(ls -dn . | cut -d" " -f3,4)"' || ok=0
     sed 's/^/    /' "$LAST_OUT" | cut -c1-300
   fi
   docker exec "$R" docker images -a --no-trunc --format '{{.ID}} {{.Repository}}:{{.Tag}}' | sort > "$OUT_DIR/$CUR-images-after.txt"
