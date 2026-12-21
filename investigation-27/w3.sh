@@ -85,6 +85,7 @@ w3() {
 
 w3 privileged --privileged
 w3 smaller-grants "${GRANTS_SMALL[@]}"
+w3 smaller-grants-plus-SYS_ADMIN "${GRANTS_SMALL[@]}" --cap-add SYS_ADMIN
 w3 no-grant
 
 log "the kernel setting for unprivileged user namespaces, and a retry after relaxing it"
@@ -95,6 +96,7 @@ fi
 echo "RESULT W3 relaxed-the-userns-setting=$RELAXED"
 if [ "$RELAXED" = yes ]; then
   w3 smaller-grants-after-relaxing "${GRANTS_SMALL[@]}"
+  w3 smaller-grants-plus-SYS_ADMIN-after-relaxing "${GRANTS_SMALL[@]}" --cap-add SYS_ADMIN
   w3 privileged-after-relaxing --privileged
 fi
 echo "W3 done"

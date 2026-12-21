@@ -146,8 +146,15 @@ echo "CapEff: \$(awk '/CapEff/{print \$2}' /proc/self/status) | seccomp: \$(awk 
 mkdir -p /inv27-probe-mnt
 rm -f /inv27-probe-dev
 if mknod /inv27-probe-dev b $maj $min 2>/inv27-probe-err; then echo "mknod of the device $maj:$min: ok"; else echo "mknod of the device $maj:$min: FAILED: \$(cat /inv27-probe-err)"; fi
-if mount -o ro -t $ROOT_FSTYPE /inv27-probe-dev /inv27-probe-mnt 2>/inv27-probe-err; then
-  echo "mount of the device: ok"
+# A read-only mount of a device that is already mounted for writing is refused by
+# newer mount programs ("already mounted or mount point busy"). So the probe then
+# tries once more without the read-only option. It only reads one file.
+if mount -o ro -t $ROOT_FSTYPE /inv27-probe-dev /inv27-probe-mnt 2>/inv27-probe-err; then how="read-only"; mounted=1
+else echo "mount of the device, read-only: FAILED: \$(cat /inv27-probe-err | tr '\n' ' ')"
+  if mount -t $ROOT_FSTYPE /inv27-probe-dev /inv27-probe-mnt 2>/inv27-probe-err; then how="without the read-only option"; mounted=1; else mounted=0; fi
+fi
+if [ "\$mounted" = 1 ]; then
+  echo "mount of the device (\$how): ok"
   if [ -r /inv27-probe-mnt$MARKER ]; then echo "PROBE-READ \$(cat /inv27-probe-mnt$MARKER)"; else echo "marker file not readable after the mount"; fi
   umount /inv27-probe-mnt
 else
