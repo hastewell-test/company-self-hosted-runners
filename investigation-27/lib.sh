@@ -78,7 +78,7 @@ fetch_claude() {
 box() {
   local name=$1 image=$2; shift 2
   docker rm -fv "$name" >/dev/null 2>&1 || true
-  docker run -d --name "$name" -v "$WORK_ROOT:/work" "$@" "$image" sleep infinity >/dev/null
+  docker run -d --name "$name" -v "$WORK_ROOT:/work" "$@" "$image" tail -f /dev/null >/dev/null
 }
 
 # summarize: reads the output of "claude -p --output-format stream-json --verbose"
@@ -119,6 +119,12 @@ cc() {
   echo "RESULT $label exit=$rc seconds=$(elapsed "$s")"
   CC_RC=$rc
   return 0
+}
+# The usual tiny task: one call of the Bash tool, then one line.
+PROMPT_TOOL='Use the Bash tool once to run exactly this command: echo tool-ok-$((6*7)) . Then reply with one line that holds the output of the command.'
+# home_names <box> <user>: the names that Claude Code left in the home folder.
+home_names() {
+  docker exec -u "$2" "$1" sh -c 'echo "home: $(ls -A ~ 2>/dev/null | tr "\n" " ")"; echo ".claude: $(ls -A ~/.claude 2>/dev/null | tr "\n" " ")"; echo ".local: $(find ~/.local -maxdepth 3 2>/dev/null | tr "\n" " ")"' | sed 's/^/    | /'
 }
 # need_credential <NAME>: says whether the variable holds something (yes or no,
 # nothing else) and ends the script when it does not.
@@ -218,3 +224,10 @@ inner_use() {
   out=$("$@" run --rm --mount type=image,source="$SMALL_IMAGE",target=/mounted-image "$SMALL_IMAGE" sh -c 'ls /mounted-image | tr "\n" " "' 2>&1); rc=$?
   echo "RESULT ${way} image-mount rc=${rc} | $(echo "$out" | tail -n 2 | tr '\n' ' ' | cut -c1-300)"
 }
+
+# INV27_DRY=1 is only for a dry run of a script off the machine of a job: no
+# session of Claude Code is started and no credential is asked for.
+if [ "${INV27_DRY:-0}" = 1 ]; then
+  cc() { echo "CLAUDE-START $1 (dry run: not started)"; CC_RC=0; }
+  need_credential() { echo "credential $1: not asked for (dry run)"; }
+fi
