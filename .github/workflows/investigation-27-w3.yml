@@ -1,0 +1,29 @@
+name: investigation test 27 - W3
+
+on:
+  push:
+    branches:
+      - investigation/27-claude-in-container
+    paths:
+      - .github/workflows/investigation-27-w3.yml
+      - investigation-27/w3.sh
+      - investigation-27/trigger/w3.txt
+
+permissions:
+  contents: read
+
+jobs:
+  w3:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - name: fetch the branch
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+      - name: run
+        env:
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: bash investigation-27/w3.sh
