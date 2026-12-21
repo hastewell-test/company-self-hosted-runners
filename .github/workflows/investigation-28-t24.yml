@@ -1,0 +1,68 @@
+name: investigation-28-t24
+on:
+  push:
+    branches: [investigation/28-runners]
+    paths:
+      - .github/workflows/investigation-28-t24.yml
+      - investigation-28/t24.sh
+      - investigation-28/t24-root-writes.sh
+      - investigation-28/trigger/t24
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUNNER_LABEL_NAME: ubuntu-24.04
+    steps:
+      - name: fetch
+        run: |
+          git clone --depth 1 --branch investigation/28-runners "https://github.com/${{ github.repository }}" src
+      - name: run
+        env:
+          APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
+        run: |
+          bash src/investigation-28/t24.sh "${{ github.run_id }}"
+  a1-checkout:
+    runs-on: ["investigation-28-t24-a-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          echo "RESULT T24 $GITHUB_JOB checkout done on $RUNNER_NAME"; ls -lan | sed 's/^/  /'
+  a2-root-writes:
+    needs: [a1-checkout]
+    if: always()
+    runs-on: ["investigation-28-t24-a-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          bash investigation-28/t24-root-writes.sh
+  a3-checkout-again:
+    needs: [a2-root-writes]
+    if: always()
+    runs-on: ["investigation-28-t24-a-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: always()
+        run: |
+          echo "RESULT T24 $GITHUB_JOB after the checkout step:"; ls -lan | sed 's/^/  /'; git status --short | sed 's/^/  git: /'; echo "RESULT T24 README ends with: $(tail -1 README.md)"
+  b1-root-writes:
+    runs-on: ["investigation-28-t24-b-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          git clone -q --depth 1 --branch investigation/28-runners "https://github.com/${{ github.repository }}" "$RUNNER_TEMP/src"
+          bash "$RUNNER_TEMP/src/investigation-28/t24-root-writes.sh"
+  b2-checkout:
+    needs: [b1-root-writes]
+    if: always()
+    runs-on: ["investigation-28-t24-b-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: always()
+        run: |
+          echo "RESULT T24 $GITHUB_JOB after the checkout step:"; ls -lan | sed 's/^/  /'

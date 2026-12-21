@@ -1,0 +1,139 @@
+name: investigation-28-t5
+on:
+  push:
+    branches: [investigation/28-runners]
+    paths:
+      - .github/workflows/investigation-28-t5.yml
+      - investigation-28/t5.sh
+      - investigation-28/trigger/t5
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUNNER_LABEL_NAME: ubuntu-24.04
+    steps:
+      - name: fetch
+        run: |
+          git clone --depth 1 --branch investigation/28-runners "https://github.com/${{ github.repository }}" src
+      - name: run
+        env:
+          APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
+        run: |
+          bash src/investigation-28/t5.sh "${{ github.run_id }}"
+  a1-plain:
+    runs-on: ["investigation-28-t5-kept-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T5 job=a1-plain github.workspace=${{ github.workspace }} GITHUB_WORKSPACE=$GITHUB_WORKSPACE pwd=$(pwd) user=$(id -u)"
+          echo "RESULT T5 job=a1-plain content before: $(ls -A | tr '\n' ' ')"
+          echo "a1-plain" > "marker-a1-plain.txt" && echo "RESULT T5 job=a1-plain wrote marker-a1-plain.txt" || echo "RESULT T5 job=a1-plain could not write"
+  a2-moved:
+    needs: [a1-plain]
+    if: always()
+    runs-on: ["investigation-28-t5-kept-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T5 job=a2-moved github.workspace=${{ github.workspace }} GITHUB_WORKSPACE=$GITHUB_WORKSPACE pwd=$(pwd) user=$(id -u)"
+          echo "RESULT T5 job=a2-moved content before: $(ls -A | tr '\n' ' ')"
+          echo "a2-moved" > "marker-a2-moved.txt" && echo "RESULT T5 job=a2-moved wrote marker-a2-moved.txt" || echo "RESULT T5 job=a2-moved could not write"
+  a3-restored:
+    needs: [a2-moved]
+    if: always()
+    runs-on: ["investigation-28-t5-kept-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T5 job=a3-restored github.workspace=${{ github.workspace }} GITHUB_WORKSPACE=$GITHUB_WORKSPACE pwd=$(pwd) user=$(id -u)"
+          echo "RESULT T5 job=a3-restored content before: $(ls -A | tr '\n' ' ')"
+          echo "a3-restored" > "marker-a3-restored.txt" && echo "RESULT T5 job=a3-restored wrote marker-a3-restored.txt" || echo "RESULT T5 job=a3-restored could not write"
+  b1-link:
+    needs: [a3-restored]
+    if: always()
+    runs-on: ["investigation-28-t5-kept-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T5 job=b1-link github.workspace=${{ github.workspace }} GITHUB_WORKSPACE=$GITHUB_WORKSPACE pwd=$(pwd) user=$(id -u)"
+          echo "RESULT T5 job=b1-link content before: $(ls -A | tr '\n' ' ')"
+          echo "b1-link" > "marker-b1-link.txt" && echo "RESULT T5 job=b1-link wrote marker-b1-link.txt" || echo "RESULT T5 job=b1-link could not write"
+  b2-link-container:
+    needs: [b1-link]
+    if: always()
+    runs-on: ["investigation-28-t5-kept-${{ github.run_id }}"]
+    timeout-minutes: 5
+    container:
+      image: alpine:3.23
+    steps:
+      - run: |
+          echo "RESULT T5 job=b2-link-container github.workspace=${{ github.workspace }} GITHUB_WORKSPACE=$GITHUB_WORKSPACE pwd=$(pwd) user=$(id -u)"
+          echo "RESULT T5 job=b2-link-container content before: $(ls -A | tr '\n' ' ')"
+          echo "b2-link-container" > "marker-b2-link-container.txt" && echo "RESULT T5 job=b2-link-container wrote marker-b2-link-container.txt" || echo "RESULT T5 job=b2-link-container could not write"
+  b3-mount:
+    needs: [b2-link-container]
+    if: always()
+    runs-on: ["investigation-28-t5-kept-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T5 job=b3-mount github.workspace=${{ github.workspace }} GITHUB_WORKSPACE=$GITHUB_WORKSPACE pwd=$(pwd) user=$(id -u)"
+          echo "RESULT T5 job=b3-mount content before: $(ls -A | tr '\n' ' ')"
+          echo "b3-mount" > "marker-b3-mount.txt" && echo "RESULT T5 job=b3-mount wrote marker-b3-mount.txt" || echo "RESULT T5 job=b3-mount could not write"
+  b4-mount-container:
+    needs: [b3-mount]
+    if: always()
+    runs-on: ["investigation-28-t5-kept-${{ github.run_id }}"]
+    timeout-minutes: 5
+    container:
+      image: alpine:3.23
+    steps:
+      - run: |
+          echo "RESULT T5 job=b4-mount-container github.workspace=${{ github.workspace }} GITHUB_WORKSPACE=$GITHUB_WORKSPACE pwd=$(pwd) user=$(id -u)"
+          echo "RESULT T5 job=b4-mount-container content before: $(ls -A | tr '\n' ' ')"
+          echo "b4-mount-container" > "marker-b4-mount-container.txt" && echo "RESULT T5 job=b4-mount-container wrote marker-b4-mount-container.txt" || echo "RESULT T5 job=b4-mount-container could not write"
+  b5-unmounted:
+    needs: [b4-mount-container]
+    if: always()
+    runs-on: ["investigation-28-t5-kept-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T5 job=b5-unmounted github.workspace=${{ github.workspace }} GITHUB_WORKSPACE=$GITHUB_WORKSPACE pwd=$(pwd) user=$(id -u)"
+          echo "RESULT T5 job=b5-unmounted content before: $(ls -A | tr '\n' ' ')"
+          echo "b5-unmounted" > "marker-b5-unmounted.txt" && echo "RESULT T5 job=b5-unmounted wrote marker-b5-unmounted.txt" || echo "RESULT T5 job=b5-unmounted could not write"
+  c1-path:
+    needs: [b5-unmounted]
+    if: always()
+    runs-on: ["investigation-28-t5-kept-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T5 job=c1-path github.workspace=${{ github.workspace }} GITHUB_WORKSPACE=$GITHUB_WORKSPACE pwd=$(pwd) user=$(id -u)"
+          echo "RESULT T5 job=c1-path content before: $(ls -A | tr '\n' ' ')"
+          echo "c1-path" > "marker-c1-path.txt" && echo "RESULT T5 job=c1-path wrote marker-c1-path.txt" || echo "RESULT T5 job=c1-path could not write"
+  c2-path-container:
+    needs: [c1-path]
+    if: always()
+    runs-on: ["investigation-28-t5-kept-${{ github.run_id }}"]
+    timeout-minutes: 5
+    container:
+      image: alpine:3.23
+    steps:
+      - run: |
+          echo "RESULT T5 job=c2-path-container github.workspace=${{ github.workspace }} GITHUB_WORKSPACE=$GITHUB_WORKSPACE pwd=$(pwd) user=$(id -u)"
+          echo "RESULT T5 job=c2-path-container content before: $(ls -A | tr '\n' ' ')"
+          echo "c2-path-container" > "marker-c2-path-container.txt" && echo "RESULT T5 job=c2-path-container wrote marker-c2-path-container.txt" || echo "RESULT T5 job=c2-path-container could not write"
+  c3-after:
+    needs: [c2-path-container]
+    if: always()
+    runs-on: ["investigation-28-t5-kept-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T5 job=c3-after github.workspace=${{ github.workspace }} GITHUB_WORKSPACE=$GITHUB_WORKSPACE pwd=$(pwd) user=$(id -u)"
+          echo "RESULT T5 job=c3-after content before: $(ls -A | tr '\n' ' ')"
+          echo "c3-after" > "marker-c3-after.txt" && echo "RESULT T5 job=c3-after wrote marker-c3-after.txt" || echo "RESULT T5 job=c3-after could not write"

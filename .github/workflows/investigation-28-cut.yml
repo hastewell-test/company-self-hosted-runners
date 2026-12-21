@@ -1,0 +1,85 @@
+name: investigation-28-cut
+on:
+  push:
+    branches: [investigation/28-runners]
+    paths:
+      - .github/workflows/investigation-28-cut.yml
+      - investigation-28/cut.sh
+      - investigation-28/trigger/cut
+permissions:
+  contents: read
+  actions: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUNNER_LABEL_NAME: ubuntu-24.04
+    steps:
+      - name: fetch
+        run: |
+          git clone --depth 1 --branch investigation/28-runners "https://github.com/${{ github.repository }}" src
+      - name: run
+        env:
+          APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash src/investigation-28/cut.sh "${{ github.run_id }}"
+  first-kept:
+    runs-on: ["investigation-28-cut-kept-${{ github.run_id }}"]
+    timeout-minutes: 40
+    outputs:
+      early: ${{ steps.early.outputs.early }}
+      late: ${{ steps.late.outputs.late }}
+    steps:
+      - id: early
+        run: |
+          echo "early=written-before-the-cut" >> "$GITHUB_OUTPUT"; echo "RESULT cut $GITHUB_JOB started on $RUNNER_NAME at $(date -u +%T)"
+      - name: long step
+        run: |
+          sleep 2100
+      - id: late
+        run: |
+          echo "late=written-after-the-long-step" >> "$GITHUB_OUTPUT"
+  first-eph:
+    runs-on: ["investigation-28-cut-eph-${{ github.run_id }}"]
+    timeout-minutes: 40
+    outputs:
+      early: ${{ steps.early.outputs.early }}
+      late: ${{ steps.late.outputs.late }}
+    steps:
+      - id: early
+        run: |
+          echo "early=written-before-the-cut" >> "$GITHUB_OUTPUT"; echo "RESULT cut $GITHUB_JOB started on $RUNNER_NAME at $(date -u +%T)"
+      - name: long step
+        run: |
+          sleep 2100
+      - id: late
+        run: |
+          echo "late=written-after-the-long-step" >> "$GITHUB_OUTPUT"
+  closing-kept:
+    needs: [first-kept]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "RESULT cut closing job for first-kept started at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "RESULT cut needs.first-kept.result=${{ needs.first-kept.result }} success()=${{ success() }} failure()=${{ failure() }} cancelled()=${{ cancelled() }} always()=${{ always() }}"
+          echo "RESULT cut outputs early='${{ needs.first-kept.outputs.early }}' late='${{ needs.first-kept.outputs.late }}'"
+          echo "RESULT cut needs as JSON: $NEEDS"
+  closing-eph:
+    needs: [first-eph]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "RESULT cut closing job for first-eph started at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "RESULT cut needs.first-eph.result=${{ needs.first-eph.result }} success()=${{ success() }} failure()=${{ failure() }} cancelled()=${{ cancelled() }} always()=${{ always() }}"
+          echo "RESULT cut outputs early='${{ needs.first-eph.outputs.early }}' late='${{ needs.first-eph.outputs.late }}'"
+          echo "RESULT cut needs as JSON: $NEEDS"

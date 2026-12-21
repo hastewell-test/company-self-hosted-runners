@@ -80,17 +80,35 @@ runner_id_by_name() {
   jq -r --arg n "$1" '.runners[] | select(.name==$n) | .id' "$STATE/last.json" | head -1
 }
 
-# Removes every runner whose name starts with the prefix of this piece.
+# remove_my_runners [PART]  removes every runner of this piece whose name holds PART (for example the number of the run)
 remove_my_runners() {
+  local part="${1:-}"
   gh_api GET "/orgs/$ORG/actions/runners?per_page=100"
   [ "$LAST_CODE" = "200" ] || { say "CLEAN list status=$LAST_CODE"; return 1; }
   local ids
-  ids=$(jq -r --arg p "$NAME_PREFIX" '.runners[] | select(.name|startswith($p)) | "\(.id) \(.name)"' "$STATE/last.json")
+  ids=$(jq -r --arg p "$NAME_PREFIX" --arg q "$part" '.runners[] | select((.name|startswith($p)) and (.name|contains($q))) | "\(.id) \(.name)"' "$STATE/last.json")
   [ -z "$ids" ] && { say "CLEAN nothing to remove"; return 0; }
   while read -r id name; do
     gh_api DELETE "/orgs/$ORG/actions/runners/$id"
     say "CLEAN remove id=$id name=$name status=$LAST_CODE $(jq -r '.message // ""' "$STATE/last.json" 2>/dev/null)"
   done <<< "$ids"
+}
+
+# set_runner_env DIR LINE  adds a line to the file .env of a runner (read at its start)
+set_runner_env() { echo "$2" | sudo -u "$INNER_USER" tee -a "$1/.env" >/dev/null; }
+
+# put_hook NAME  (content on stdin) -> a script of the inner user; prints its path
+put_hook() {
+  sudo -u "$INNER_USER" mkdir -p "$INNER_HOME/hooks"
+  sudo -u "$INNER_USER" tee "$INNER_HOME/hooks/$1" >/dev/null
+  sudo chmod 755 "$INNER_HOME/hooks/$1"
+  echo "$INNER_HOME/hooks/$1"
+}
+
+# kill_runner LOGNAME  ends a runner and everything of it
+kill_runner() {
+  local pid; pid=$(cat "$STATE/$1.pid" 2>/dev/null) || return 0
+  sudo pkill -KILL -P "$pid" 2>/dev/null; sudo kill -KILL "$pid" 2>/dev/null; true
 }
 
 install_runner_dist() {
@@ -184,6 +202,11 @@ show_log() { echo "----- log of runner $1"; sed 's/^/  | /' "$STATE/$1.log"; ech
 
 stop_runner() {
   local pid; pid=$(cat "$STATE/$1.pid" 2>/dev/null) || return 0
-  sudo pkill -INT -P "$pid" 2>/dev/null; sudo kill -INT "$pid" 2>/dev/null
-  sudo pkill -INT -u "$INNER_USER" -f Runner.Listener 2>/dev/null || true
+  # run.sh -> run-helper.sh -> Runner.Listener : send the interrupt to the listener of this runner
+  local l; l=$(pgrep -u "$INNER_USER" -f "runners/$1/bin/Runner.Listener" | head -1)
+  [ -n "$l" ] && sudo kill -INT "$l" 2>/dev/null
+  local end=$(( $(date +%s) + 30 ))
+  while kill -0 "$pid" 2>/dev/null && [ "$(date +%s)" -lt "$end" ]; do sleep 1; done
+  kill -0 "$pid" 2>/dev/null && kill_runner "$1"
+  true
 }

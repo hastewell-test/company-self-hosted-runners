@@ -1,0 +1,63 @@
+name: investigation-28-t6
+on:
+  push:
+    branches: [investigation/28-runners]
+    paths:
+      - .github/workflows/investigation-28-t6.yml
+      - investigation-28/t6.sh
+      - investigation-28/trigger/t6
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      RUNNER_LABEL_NAME: ubuntu-24.04
+    steps:
+      - name: fetch
+        run: |
+          git clone --depth 1 --branch investigation/28-runners "https://github.com/${{ github.repository }}" src
+      - name: run
+        env:
+          APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
+        run: |
+          bash src/investigation-28/t6.sh "${{ github.run_id }}"
+  p1a-label-a:
+    runs-on: ["investigation-28-t6-a-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T6 $GITHUB_JOB starts on $RUNNER_NAME at $(date -u +%T)"; sleep 45; echo "RESULT T6 $GITHUB_JOB ends at $(date -u +%T)"
+  p1b-label-a:
+    runs-on: ["investigation-28-t6-a-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T6 $GITHUB_JOB starts on $RUNNER_NAME at $(date -u +%T)"; sleep 45; echo "RESULT T6 $GITHUB_JOB ends at $(date -u +%T)"
+  p1c-label-b:
+    runs-on: ["investigation-28-t6-b-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T6 $GITHUB_JOB ran on $RUNNER_NAME at $(date -u +%T)"
+  p2a-label-a:
+    needs: [p1a-label-a, p1b-label-a]
+    if: always()
+    runs-on: ["investigation-28-t6-a-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T6 $GITHUB_JOB ran on $RUNNER_NAME at $(date -u +%T)"
+  p3a-label-c:
+    runs-on: ["investigation-28-t6-c-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T6 $GITHUB_JOB ran on $RUNNER_NAME at $(date -u +%T)"
+  p3b-label-c:
+    runs-on: ["investigation-28-t6-c-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T6 $GITHUB_JOB ran on $RUNNER_NAME at $(date -u +%T)"
