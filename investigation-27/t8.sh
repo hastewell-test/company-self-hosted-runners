@@ -40,7 +40,8 @@ session() {
   cc "T8-$label" "$b" $U -p "$P8" "${OPTS[@]}" --allowedTools Skill Read "$@" | tee "$OUT"
   local n=0; grep -q 'EVENT init:.*"name":"inv27-alpha"' "$OUT" && n=$((n+1)); grep -q 'EVENT init:.*"name":"inv27-beta"' "$OUT" && n=$((n+1))
   local codes=0; grep -q 'EVENT result:.*ALPHA-4127' "$OUT" && codes=$((codes+1)); grep -q 'EVENT result:.*BETA-9053' "$OUT" && codes=$((codes+1))
-  echo "RESULT T8-$label plugins of the test in the first event: $n of 2 | codes in the answer: $codes of 2"
+  local sk=0; grep -q 'EVENT init:.*plugin_skills=.*inv27-alpha:mark' "$OUT" && sk=$((sk+1)); grep -q 'EVENT init:.*plugin_skills=.*inv27-beta:mark' "$OUT" && sk=$((sk+1))
+  echo "RESULT T8-$label plugins of the test in the first event: $n of 2 | their skills in the first event: $sk of 2 | codes in the answer: $codes of 2"
   LOADED=$n
 }
 settings_plugins='"enabledPlugins": { "inv27-alpha@inv27-alpha-market": true, "inv27-beta@inv27-beta-market": true }'
@@ -48,10 +49,16 @@ settings_markets='"extraKnownMarketplaces": { "inv27-alpha-market": { "source": 
 project_settings() { mkdir -p "$WORK_ROOT/.claude"; printf '{ %s }\n' "$1" > "$WORK_ROOT/.claude/settings.json"; chmod -R a+rX "$WORK_ROOT/.claude"; }
 managed_settings() { printf '{ %s }\n' "$2" > "$INV_ROOT/t8-managed.json"; docker exec -u 0 "$1" mkdir -p /etc/claude-code; docker cp "$INV_ROOT/t8-managed.json" "$1:/etc/claude-code/managed-settings.json" >/dev/null; }
 
+# The trigger file can name the parts to run, as "only=form1" (form1, form2, form3, last).
+ONLY=$(grep -o 'only=[a-z0-9]*' "$LIB_DIR/trigger/t8.txt" 2>/dev/null | cut -d= -f2 || true)
+want() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
+echo "parts of this run: ${ONLY:-all}"
+
 log "T8 outside: the check of the two marketplaces"
 outside "$BIN" plugin validate "$MK/alpha"
 outside "$BIN" plugin validate "$MK/beta"
 
+if want form1; then
 # ---------------------------------------------------------------- form 1
 log "T8 form 1, outside: the seed folder is filled"
 SEED="$INV_ROOT/t8-seed"; mkdir -p "$SEED"
@@ -84,7 +91,8 @@ echo "the seed folder (3 levels):"; ( cd "$SEED" && find . -maxdepth 3 | sort | 
 log "T8 form 1c: only the seed that was completed by hand is mounted (read-only); settings of the working folder"
 newbox inv27-t8-1c "${SEED_ARGS[@]}"
 project_settings "$settings_plugins"
-session form-1c-seed-completed-by-hand-project-settings inv27-t8-1c
+session form-1c-seed-completed-by-hand-project-settings-first-session inv27-t8-1c
+session form-1c-seed-completed-by-hand-project-settings-second-session-in-the-same-container inv27-t8-1c
 docker rm -fv inv27-t8-1c >/dev/null 2>&1
 
 log "T8 form 1d: the same as 1c, with managed settings"
@@ -93,6 +101,14 @@ managed_settings inv27-t8-1d "$settings_plugins"
 session form-1d-seed-completed-by-hand-managed-settings inv27-t8-1d
 docker rm -fv inv27-t8-1d >/dev/null 2>&1
 
+log "T8 form 1e: the same as 1c in a fresh container, with CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 (first session)"
+newbox inv27-t8-1e "${SEED_ARGS[@]}" -e CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1
+project_settings "$settings_plugins"
+session form-1e-seed-completed-by-hand-project-settings-wait-for-install inv27-t8-1e
+docker rm -fv inv27-t8-1e >/dev/null 2>&1
+fi
+
+if want form2; then
 # ---------------------------------------------------------------- form 2
 log "T8 form 2a: the two plugin folders are mounted read-only and named with --plugin-dir"
 PD="$INV_ROOT/t8-plugin-dirs"; mkdir -p "$PD"; cp -r "$MK/alpha/plugins/inv27-alpha" "$MK/beta/plugins/inv27-beta" "$PD/"; chmod -R a+rX "$PD"
@@ -104,7 +120,9 @@ log "T8 form 2b: the same folders, named in the variable CLAUDE_CODE_PLUGIN_DIRS
 newbox inv27-t8-2b -v "$PD:/opt/plugins:ro" -e CLAUDE_CODE_PLUGIN_DIRS=/opt/plugins/inv27-alpha:/opt/plugins/inv27-beta
 session form-2b-plugin-dirs-variable inv27-t8-2b
 docker rm -fv inv27-t8-2b >/dev/null 2>&1
+fi
 
+if want form3; then
 # ---------------------------------------------------------------- form 3
 put_markets() { mkdir -p "$WORK_ROOT/.marketplaces"; cp -r "$MK/alpha" "$MK/beta" "$WORK_ROOT/.marketplaces/"; chmod -R a+rX "$WORK_ROOT/.marketplaces"; }
 log "T8 form 3a: the two marketplace folders lie in the working folder; the settings of the working folder name them and turn the plugins on"
@@ -127,7 +145,9 @@ for m in alpha beta; do docker exec -u $U -w /work inv27-t8-3c $CC_BIN plugin ma
 for p in "$A" "$Z"; do docker exec -u $U -w /work inv27-t8-3c $CC_BIN plugin install "$p" 2>&1 | cut -c1-300 | sed 's/^/    | /'; done
 session form-3c-folder-in-working-folder-commands-inside inv27-t8-3c
 docker rm -fv inv27-t8-3c >/dev/null 2>&1
+fi
 
+if want last; then
 # ---------------------------------------------------------------- last run
 log "T8 last run: the fetch happens inside, from a public marketplace at GitHub, without any access to GitHub"
 newbox inv27-t8-4
@@ -146,4 +166,5 @@ echo "RESULT T8 last run 'plugin install': exit=${PIPESTATUS[0]} seconds=$(elaps
 cc "T8-last-run-fetched-inside" inv27-t8-4 $U -p "Reply with the single word: ready" "${OPTS[@]}" | tee "$OUT"
 echo "RESULT T8-last-run the plugin commit-commands in the first event: $(grep -c 'EVENT init:.*"name":"commit-commands"' "$OUT")"
 docker rm -fv inv27-t8-4 >/dev/null 2>&1
+fi
 echo "T8 done"
