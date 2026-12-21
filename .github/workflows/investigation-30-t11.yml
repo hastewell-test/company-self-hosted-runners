@@ -1,0 +1,30 @@
+name: investigation test 30 - T11
+
+on:
+  push:
+    branches:
+      - investigation/30-probe
+    paths:
+      - .github/workflows/investigation-30-t11.yml
+      - investigation-30/t11.sh
+      - investigation-30/lib.sh
+      - investigation-30/trigger/t11.txt
+
+permissions:
+  contents: read
+
+jobs:
+  t11:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - name: fetch the branch
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+      - name: run
+        env:
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: bash investigation-30/t11.sh
