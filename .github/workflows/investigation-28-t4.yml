@@ -1,0 +1,64 @@
+name: investigation-28-t4
+on:
+  push:
+    branches: [investigation/28-runners]
+    paths:
+      - .github/workflows/investigation-28-t4.yml
+      - investigation-28/t4.sh
+      - investigation-28/trigger/t4
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RUNNER_LABEL_NAME: ubuntu-24.04
+    steps:
+      - name: fetch
+        run: |
+          git clone --depth 1 --branch investigation/28-runners "https://github.com/${{ github.repository }}" src
+      - name: run
+        env:
+          APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
+        run: |
+          bash src/investigation-28/t4.sh "${{ github.run_id }}"
+  refused-kept:
+    runs-on: ["investigation-28-t4-kept-${{ github.run_id }}"]
+    timeout-minutes: 5
+    outputs:
+      normal: ${{ steps.normal.outputs.ran }}
+      always: ${{ steps.always.outputs.ran }}
+    steps:
+      - name: action with a pre step
+        uses: hastewell-test/company-self-hosted-runners/investigation-28/pre-action@046b552ac866117f5b234517e9fdc736bc2cfe94
+      - name: normal step
+        id: normal
+        run: |
+          echo "RESULT T4 normal step ran on $RUNNER_NAME"; echo "ran=yes" >> "$GITHUB_OUTPUT"
+      - name: step with always
+        id: always
+        if: always()
+        run: |
+          echo "RESULT T4 always step ran on $RUNNER_NAME"; echo "ran=yes" >> "$GITHUB_OUTPUT"
+  accepted-kept:
+    needs: [refused-kept]
+    if: always()
+    runs-on: ["investigation-28-t4-kept-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T4 accepted job ran on $RUNNER_NAME after the refused job: needs.result=${{ needs.refused-kept.result }} normal_output='${{ needs.refused-kept.outputs.normal }}' always_output='${{ needs.refused-kept.outputs.always }}'"
+  refused-eph:
+    runs-on: ["investigation-28-t4-eph-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: action with a pre step
+        uses: hastewell-test/company-self-hosted-runners/investigation-28/pre-action@046b552ac866117f5b234517e9fdc736bc2cfe94
+      - name: normal step
+        run: |
+          echo "RESULT T4 normal step ran on $RUNNER_NAME"
+      - name: step with always
+        if: always()
+        run: |
+          echo "RESULT T4 always step ran on $RUNNER_NAME"
