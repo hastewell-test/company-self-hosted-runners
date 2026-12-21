@@ -12,11 +12,22 @@ SSKEY="$APP_KEY"; unset APP_KEY
 install_runner_dist || exit 1
 build_ssctl "$SRC" || exit 1
 start_gate_runner "$RUN" t3 || exit 1
-# the classic kept runners first, then the scale sets
-da=$(new_runner_dir ca); register_classic "$da" "${NAME_PREFIX}t3-classic-a-$RUN" "$LA" "$GROUP_NAME_PUBLIC" || exit 1; start_runner "$da" ca
-db=$(new_runner_dir cb); register_classic "$db" "${NAME_PREFIX}t3-classic-b-$RUN" "$LB" "$GROUP_NAME_PUBLIC" || exit 1; start_runner "$db" cb
-ss_start a --name "${NAME_PREFIX}t3-set-a-$RUN" --labels "$LA" --max 2 --min 0 --runner-prefix "${NAME_PREFIX}t3-set-a-r-$RUN-"
-ss_start b --name "${NAME_PREFIX}t3-set-b-$RUN" --labels "$LB" --max 2 --min 1 --runner-prefix "${NAME_PREFIX}t3-set-b-r-$RUN-"
+# the order of the registrations comes from the trigger file: "classic-first" or "set-first"
+ORDER="$(head -n 1 "$SRC/investigation-28/trigger/ssb")"
+say "T3 order of the registrations: $ORDER"
+classic_part() {
+  da=$(new_runner_dir ca); register_classic "$da" "${NAME_PREFIX}t3-classic-a-$RUN" "$LA" "$GROUP_NAME_PUBLIC" || exit 1; start_runner "$da" ca
+  db=$(new_runner_dir cb); register_classic "$db" "${NAME_PREFIX}t3-classic-b-$RUN" "$LB" "$GROUP_NAME_PUBLIC" || exit 1; start_runner "$db" cb
+}
+set_part() {
+  ss_start a --name "${NAME_PREFIX}t3-set-a-$RUN" --labels "$LA" --max 2 --min 0 --runner-prefix "${NAME_PREFIX}t3-set-a-r-$RUN-"
+  ss_start b --name "${NAME_PREFIX}t3-set-b-$RUN" --labels "$LB" --max 2 --min 1 --runner-prefix "${NAME_PREFIX}t3-set-b-r-$RUN-"
+}
+if [ "$ORDER" = "set-first" ]; then
+  set_part; ss_wait a "SESSION ok" 1 120; ss_wait b "SESSION ok" 1 120; sleep 15; classic_part
+else
+  classic_part; set_part
+fi
 wait_log ca "Listening for Jobs" 120; wait_log cb "Listening for Jobs" 120
 ss_wait a "SESSION ok" 1 120; ss_wait b "START-RUNNER" 1 120
 sleep 20

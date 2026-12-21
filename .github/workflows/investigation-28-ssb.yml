@@ -17,7 +17,10 @@ jobs:
       RUNNER_LABEL_NAME: ubuntu-24.04
     steps:
       - name: fetch
-        run: git clone --depth 1 --branch investigation/28-runners "https://github.com/${{ github.repository }}" src
+        run: |
+          git init -q src
+          git -C src fetch -q --depth 1 "https://github.com/${{ github.repository }}" "${{ github.sha }}"
+          git -C src checkout -q FETCH_HEAD
       - name: run
         env:
           APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
