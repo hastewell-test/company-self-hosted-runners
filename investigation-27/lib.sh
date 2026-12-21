@@ -120,6 +120,12 @@ cc() {
   CC_RC=$rc
   return 0
 }
+# need_credential <NAME>: says whether the variable holds something (yes or no,
+# nothing else) and ends the script when it does not.
+need_credential() {
+  if [ -n "${!1:-}" ]; then echo "RESULT credential $1 present: yes"
+  else echo "RESULT credential $1 present: no. The script ends here."; exit 0; fi
+}
 # The usual options of a short run: one answer as a stream of JSON lines.
 # A call is: claude -p "<prompt>" "${OPTS[@]}" [more options]. The prompt comes
 # first, because an option such as --allowedTools takes every word after it.

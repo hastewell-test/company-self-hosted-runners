@@ -6,6 +6,7 @@
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 show_versions
+need_credential CLAUDE_CODE_OAUTH_TOKEN
 BIN=$(fetch_claude linux-x64) || exit 1
 docker pull -q "$DEV_IMAGE" >/dev/null
 echo "image: $(show_image "$DEV_IMAGE")"
