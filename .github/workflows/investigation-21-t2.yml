@@ -1,0 +1,35 @@
+name: investigation test 21 - T2 and T3
+
+on:
+  push:
+    branches:
+      - investigation/21-dev-container
+    paths:
+      - .github/workflows/investigation-21-t2.yml
+      - investigation-21/t2.sh
+      - investigation-21/trigger/t2.txt
+
+permissions:
+  contents: read
+
+jobs:
+  t2:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: base-ubuntu
+            image: mcr.microsoft.com/devcontainers/base:ubuntu
+            ways: base A1root A1user A2 A3 A4 A5cp A5mount A6 B1 B2 B3run B3copy C1
+    name: t2 ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: fetch the branch
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+      - name: run
+        env:
+          IMAGE: ${{ matrix.image }}
+          WAYS: ${{ matrix.ways }}
+          PASSES: none
+        run: bash investigation-21/t2.sh

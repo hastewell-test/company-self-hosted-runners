@@ -48,7 +48,7 @@ for img in $IMAGES; do
     cid=$(tail -n 1 "$up_out" | jq -r '.containerId // empty' 2>/dev/null || true)
     step exec devcontainer exec --workspace-folder "$ws" --override-config "$cfg" echo ok || ok=0
     echo "output of 'devcontainer exec ... echo ok': $(tail -n 3 "$LAST_OUT" | tr '\n' '|' | cut -c1-300)"
-    step exec2 devcontainer exec --workspace-folder "$ws" --override-config "$cfg" sh -c 'echo "inside: id=$(id)"; echo "inside: pwd=$(pwd)"; echo "inside: HOME=$HOME"; echo "inside: files=$(ls -A | tr "\n" " ")"; head -n 2 /etc/os-release' || ok=0
+    step exec2 devcontainer exec --workspace-folder "$ws" --override-config "$cfg" sh -c 'echo "inside: id=$(id)"; echo "inside: the current folder is $(pwd)"; echo "inside: HOME=$HOME"; echo "inside: files=$(ls -A | tr "\n" " ")"; head -n 2 /etc/os-release' || ok=0
     sed 's/^/    /' "$LAST_OUT" | cut -c1-300
   fi
 

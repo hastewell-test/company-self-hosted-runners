@@ -1,0 +1,34 @@
+name: investigation test 21 - T5
+
+on:
+  push:
+    branches:
+      - investigation/21-dev-container
+    paths:
+      - .github/workflows/investigation-21-t5.yml
+      - investigation-21/t5.sh
+      - investigation-21/trigger/t5.txt
+
+permissions:
+  contents: read
+
+jobs:
+  t5:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: base-ubuntu
+            image: mcr.microsoft.com/devcontainers/base:ubuntu
+          - name: python
+            image: mcr.microsoft.com/devcontainers/python:3
+    name: t5 ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: fetch the branch
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+      - name: run
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: bash investigation-21/t5.sh
