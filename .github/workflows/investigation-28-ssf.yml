@@ -1,0 +1,57 @@
+name: investigation-28-ssf
+on:
+  push:
+    branches: [investigation/28-runners]
+    paths:
+      - .github/workflows/investigation-28-ssf.yml
+      - investigation-28/ssf.sh
+      - investigation-28/trigger/ssf
+permissions:
+  contents: read
+  actions: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUNNER_LABEL_NAME: ubuntu-24.04
+    steps:
+      - name: fetch
+        run: |
+          git init -q src
+          git -C src fetch -q --depth 1 "https://github.com/${{ github.repository }}" "${{ github.sha }}"
+          git -C src checkout -q FETCH_HEAD
+      - name: run
+        env:
+          APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash src/investigation-28/ssf.sh "${{ github.run_id }}"
+  gate-1:
+    runs-on: ["investigation-28-t10l-gate-${{ github.run_id }}"]
+    timeout-minutes: 30
+    steps:
+      - run: |
+          until [ -e /home/inner/gates/1 ]; do sleep 2; done; echo "gate 1 is open at $(date -u +%T)"
+  gate-2:
+    needs: [gate-1]
+    if: always()
+    runs-on: ["investigation-28-t10l-gate-${{ github.run_id }}"]
+    timeout-minutes: 30
+    steps:
+      - run: |
+          until [ -e /home/inner/gates/2 ]; do sleep 2; done; echo "gate 2 is open at $(date -u +%T)"
+  pa:
+    needs: [gate-1]
+    runs-on: ["investigation-28-t10l-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T10 $GITHUB_JOB ran on runner=$RUNNER_NAME at $(date -u +%T)"
+  pb:
+    needs: [gate-2]
+    runs-on: ["investigation-28-t10l-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "RESULT T10 $GITHUB_JOB ran on runner=$RUNNER_NAME at $(date -u +%T)"
