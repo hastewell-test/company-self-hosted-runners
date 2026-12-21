@@ -1,0 +1,90 @@
+name: investigation-29-t1
+# investigation test 29: an action that uses the action in a step
+on:
+  push:
+    branches: ["investigation/29-action"]
+    paths:
+      - ".github/workflows/investigation-29-t1.yml"
+      - "investigation-29/t1-trigger.txt"
+permissions: {}
+env:
+  INV29_PROMPT: "investigation test 29. Run exactly this one command with the Bash tool, one time, and nothing else: bash investigation-29/t1-probe.sh . Then answer with the single word done."
+jobs:
+  nested:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      INV29_JOB_VAR: "from-the-job"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: runner
+        run: |
+          echo "label=ubuntu-latest ImageOS=$ImageOS ImageVersion=$ImageVersion arch=$(uname -m) kernel=$(uname -r) cpus=$(nproc)"
+      - name: outer
+        id: outer
+        uses: hastewell-test/company-self-hosted-runners/investigation-29/actions/outer@a4cc68cc74585007ddbeadb23928c645aeccfb36
+        env:
+          INV29_STEP_VAR: "from-the-step-of-the-workflow"
+        with:
+          prompt: ${{ env.INV29_PROMPT }}
+          claude_args: '--model haiku --max-turns 4 --allowedTools "Bash(bash investigation-29/t1-probe.sh)"'
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+      - name: what was seen
+        if: always()
+        env:
+          EXECUTION_FILE: ${{ steps.outer.outputs.execution_file }}
+          CONCLUSION: ${{ steps.outer.outputs.conclusion }}
+        run: bash investigation-29/t1-report.sh
+  direct:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      INV29_JOB_VAR: "from-the-job"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: runner
+        run: |
+          echo "label=ubuntu-latest ImageOS=$ImageOS ImageVersion=$ImageVersion arch=$(uname -m) kernel=$(uname -r) cpus=$(nproc)"
+      - name: the action, used directly
+        id: outer
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        env:
+          INV29_STEP_VAR: "from-the-step-of-the-workflow"
+        with:
+          prompt: ${{ env.INV29_PROMPT }}
+          claude_args: '--model haiku --max-turns 4 --allowedTools "Bash(bash investigation-29/t1-probe.sh)"'
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+      - name: what was seen
+        if: always()
+        env:
+          EXECUTION_FILE: ${{ steps.outer.outputs.execution_file }}
+          CONCLUSION: ${{ steps.outer.outputs.conclusion }}
+        run: bash investigation-29/t1-report.sh
+  direct-without-token-input:
+    # the action is used directly and gets no github_token input, so it asks for the token of the app
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: the action, used directly, without the input github_token
+        id: outer
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          prompt: ${{ env.INV29_PROMPT }}
+          claude_args: '--model haiku --max-turns 4 --allowedTools "Bash(bash investigation-29/t1-probe.sh)"'
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      - name: what was seen
+        if: always()
+        env:
+          EXECUTION_FILE: ${{ steps.outer.outputs.execution_file }}
+          CONCLUSION: ${{ steps.outer.outputs.conclusion }}
+        run: bash investigation-29/t1-report.sh
