@@ -1,0 +1,29 @@
+name: investigation test 21 - T9
+
+on:
+  push:
+    branches:
+      - investigation/21-dev-container
+    paths:
+      - .github/workflows/investigation-21-t9.yml
+      - investigation-21/t9.sh
+      - investigation-21/trigger/t9.txt
+
+permissions:
+  contents: read
+
+jobs:
+  t9:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: fetch the branch
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+      - name: run
+        env:
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: bash investigation-21/t9.sh

@@ -1,0 +1,23 @@
+name: investigation test 21 - T13
+
+on:
+  push:
+    branches:
+      - investigation/21-dev-container
+    paths:
+      - .github/workflows/investigation-21-t13.yml
+      - investigation-21/t13.sh
+      - investigation-21/trigger/t13.txt
+
+permissions:
+  contents: read
+
+jobs:
+  t13:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: fetch the branch
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+      - name: run
+        run: bash investigation-21/t13.sh
