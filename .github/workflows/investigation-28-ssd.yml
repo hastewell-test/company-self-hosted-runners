@@ -45,14 +45,6 @@ jobs:
     steps:
       - run: |
           until [ -e /home/inner/gates/3 ]; do sleep 2; done; echo "gate 3 is open at $(date -u +%T)"
-  gate-4:
-    needs: [gate-3]
-    if: always()
-    runs-on: ["investigation-28-t5s-gate-${{ github.run_id }}"]
-    timeout-minutes: 40
-    steps:
-      - run: |
-          until [ -e /home/inner/gates/4 ]; do sleep 2; done; echo "gate 4 is open at $(date -u +%T)"
   p1:
     needs: [gate-1]
     strategy:
@@ -86,10 +78,3 @@ jobs:
     steps:
       - run: |
           echo "RESULT T5s $GITHUB_JOB ${{ matrix.n }} ran on runner=$RUNNER_NAME at $(date -u +%T)"
-  p4:
-    needs: [gate-4]
-    runs-on: ["investigation-28-t5s-${{ github.run_id }}"]
-    timeout-minutes: 5
-    steps:
-      - run: |
-          echo "RESULT T10 $GITHUB_JOB ran on runner=$RUNNER_NAME at $(date -u +%T)"

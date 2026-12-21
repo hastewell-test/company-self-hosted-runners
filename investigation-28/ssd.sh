@@ -45,27 +45,10 @@ ss_start s --name "$S" --max 2 --keep --runner-prefix "${NAME_PREFIX}t5s-r2-$RUN
 wait_jobs '^p3 \(' 2 600
 say "RESULT T5s phase 3 at its end: $(jobs_state '^p3 \(')"
 
-mark "4: the program acquires nothing, then one job is queued"
-ss_ctl s acquire none
-sleep 3
-open_gate 4
-sleep 180
-say "RESULT T10 after 180 s without acquiring: $(jobs_state '^p4$')"
-mark "4b: a classic runner with the same label starts"
-d=$(new_runner_dir other)
-register_classic "$d" "${NAME_PREFIX}t5s-other-$RUN" "$S" "$GROUP_NAME_PUBLIC" && start_runner "$d" other
-sleep 90
-say "RESULT T10 90 s after a classic runner with the same label came: $(jobs_state '^p4$')"
-if ! jobs_state '^p4$' | grep -q '=completed/'; then
-  mark "4c: the program acquires again"
-  ss_ctl s acquire all
-  wait_jobs '^p4$' 1 300
-  say "RESULT T10 after the program acquires again: $(jobs_state '^p4$')"
-fi
+# the case "the program leaves a job untaken" is in sse.sh
 ss_stop s
-stop_runner other; stop_runner gate
+stop_runner gate
 ss_show s
-show_log other
 show_all_runner_logs
 sudo pkill -KILL -u "$INNER_USER" 2>/dev/null; sleep 2
 ss --mode delete --name cleanup --delete-prefix "$S"

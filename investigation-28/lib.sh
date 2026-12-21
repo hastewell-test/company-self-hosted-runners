@@ -223,7 +223,7 @@ build_ssctl() {
 . "$1/investigation-28/lib.sh"
 d=\$(new_runner_dir "\$1")
 cat | put_secret_file "\$d" .jit
-start_runner "\$d" "\$1" jit >/dev/null
+start_runner "\$d" "\$1" jit >/dev/null 2>&1 </dev/null
 echo "started"
 SPAWN
 }

@@ -180,6 +180,13 @@ func (s *scaler) Scale(ctx context.Context, m *scaleset.RunnerScaleSetMessage) e
 	if target > maxNow {
 		target = maxNow
 	}
+	if readControl("start") == "none" {
+		// the program sees the assigned jobs and starts no runner on purpose
+		if s.last.TotalAssignedJobs > 0 {
+			say("  NO-START on purpose, assigned=%d", s.last.TotalAssignedJobs)
+		}
+		target = 0
+	}
 	s.mu.Lock()
 	have := len(s.runners)
 	s.mu.Unlock()
