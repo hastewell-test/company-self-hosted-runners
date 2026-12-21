@@ -16,7 +16,7 @@ PASSES=${PASSES:-"none empty filled"}
 FEATURE_OFFICIAL=${FEATURE_OFFICIAL:-ghcr.io/anthropics/devcontainer-features/claude-code:1.0}
 KEY=$(image_key "$IMAGE")
 HOLD='while sleep 1000; do :; done'
-R=w
+R=rw
 SUMMARY="$OUT_DIR/summary.txt"; : > "$SUMMARY"
 
 has_way() { case " $WAYS " in *" $1 "*) return 0;; *) return 1;; esac; }

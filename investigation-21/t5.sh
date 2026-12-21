@@ -13,7 +13,7 @@ IMAGE=${IMAGE:-mcr.microsoft.com/devcontainers/base:ubuntu}
 REPS=${REPS:-2}
 CASES=${CASES:-"plain-default plain-never home-default home-never usrlocal-default"}
 KEY=$(image_key "$IMAGE")
-R=u
+R=ru
 
 echo "T5 started at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "image: $IMAGE | cases: $CASES | $REPS runs for each case | version of the program: $CC_VERSION"
