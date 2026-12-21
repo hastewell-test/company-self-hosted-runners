@@ -67,9 +67,17 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "RESULT cut closing job for first-kept started at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          echo "RESULT cut needs.first-kept.result=${{ needs.first-kept.result }} success()=${{ success() }} failure()=${{ failure() }} cancelled()=${{ cancelled() }} always()=${{ always() }}"
+          echo "RESULT cut needs.first-kept.result=${{ needs.first-kept.result }}"
           echo "RESULT cut outputs early='${{ needs.first-kept.outputs.early }}' late='${{ needs.first-kept.outputs.late }}'"
           echo "RESULT cut needs as JSON: $NEEDS"
+      - if: success()
+        run: echo "RESULT cut a step with success() runs"
+      - if: failure()
+        run: echo "RESULT cut a step with failure() runs"
+      - if: cancelled()
+        run: echo "RESULT cut a step with cancelled() runs"
+      - if: always()
+        run: echo "RESULT cut a step with always() runs"
   closing-eph:
     needs: [first-eph]
     if: always()
@@ -80,6 +88,14 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "RESULT cut closing job for first-eph started at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          echo "RESULT cut needs.first-eph.result=${{ needs.first-eph.result }} success()=${{ success() }} failure()=${{ failure() }} cancelled()=${{ cancelled() }} always()=${{ always() }}"
+          echo "RESULT cut needs.first-eph.result=${{ needs.first-eph.result }}"
           echo "RESULT cut outputs early='${{ needs.first-eph.outputs.early }}' late='${{ needs.first-eph.outputs.late }}'"
           echo "RESULT cut needs as JSON: $NEEDS"
+      - if: success()
+        run: echo "RESULT cut a step with success() runs"
+      - if: failure()
+        run: echo "RESULT cut a step with failure() runs"
+      - if: cancelled()
+        run: echo "RESULT cut a step with cancelled() runs"
+      - if: always()
+        run: echo "RESULT cut a step with always() runs"
