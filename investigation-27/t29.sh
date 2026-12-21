@@ -8,6 +8,8 @@
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 DOCKER_STATIC=${DOCKER_STATIC:-29.10.2}
+GVISOR_RELEASE=${GVISOR_RELEASE:-20261214}
+GVISOR_SHA512=0017f87e94d855d103158a2d506933ba9ea047010d3edeaba5c8e93a6813a18c5fdb0e9e6c98b9605d8e8377244a121a9937eb0aec4154b4fa6d3c3bef6c51fb
 USUAL_IMAGE=${USUAL_IMAGE:-mcr.microsoft.com/devcontainers/base:ubuntu-24.04}
 show_versions
 marker_setup
@@ -21,16 +23,18 @@ f=docker-$DOCKER_STATIC.tgz
 curl -fsSL -o "$DL/$f" "https://download.docker.com/linux/static/stable/x86_64/$f" || { echo "RESULT T29 download of $f FAILED"; exit 0; }
 echo "static package: $f sha256=$(sha256sum "$DL/$f" | cut -d' ' -f1)"
 
-log "T29 install gVisor (the two programs of the newest release, checked against the checksums next to them)"
+log "T29 install gVisor (the package of the release $GVISOR_RELEASE, checked against the fixed checksum)"
 G="$INV_ROOT/gvisor"; mkdir -p "$G"
-URL=https://storage.googleapis.com/gvisor/releases/release/latest/x86_64
+URL=https://storage.googleapis.com/gvisor/releases/release/$GVISOR_RELEASE/x86_64
 s=$(now)
-( cd "$G" && for p in runsc containerd-shim-runsc-v1; do curl -fsSL -O "$URL/$p" -O "$URL/$p.sha512" || exit 1; done && sha512sum -c runsc.sha512 containerd-shim-runsc-v1.sha512 ) 2>&1 | sed 's/^/    | /'
-[ -s "$G/runsc" ] || { echo "RESULT T29 download of gVisor FAILED"; exit 0; }
-sudo install -m 755 "$G/runsc" "$G/containerd-shim-runsc-v1" /usr/local/bin/
+command -v zstd >/dev/null 2>&1 || sudo apt-get install -y -qq zstd >/dev/null 2>&1
+curl -fsSL -o "$G/gvisor.tar.zstd" "$URL/gvisor.tar.zstd" || { echo "RESULT T29 download of gVisor FAILED"; exit 0; }
+echo "$GVISOR_SHA512  $G/gvisor.tar.zstd" | sha512sum -c - >/dev/null 2>&1 || { echo "RESULT T29 the checksum of the gVisor package does NOT match; it is not installed"; exit 0; }
+echo "the checksum of the gVisor package matches | size: $(du -h "$G/gvisor.tar.zstd" | cut -f1) | holds: $(tar --zstd -tf "$G/gvisor.tar.zstd" | head -8 | tr '\n' ' ')"
+sudo tar --zstd -xf "$G/gvisor.tar.zstd" -C /usr/local/bin
 echo "gVisor: $(runsc --version 2>&1 | tr '\n' ' ')"
 sudo /usr/local/bin/runsc install -- --net-raw --allow-packet-socket-write 2>&1 | sed 's/^/    | /'
-sudo systemctl restart docker
+sudo systemctl restart docker 2>/dev/null || sudo pkill -HUP -x dockerd
 for i in $(seq 1 40); do docker info >/dev/null 2>&1 && break; sleep 0.5; done
 echo "RESULT T29 install and restart of Docker: seconds=$(elapsed "$s") | the entry in the settings of Docker: $(sudo jq -c '.runtimes' /etc/docker/daemon.json 2>&1 | cut -c1-300)"
 echo "RESULT T29 docker-knows-the-runtime: $(docker info --format '{{range $k, $v := .Runtimes}}{{$k}} {{end}}' 2>&1)"
