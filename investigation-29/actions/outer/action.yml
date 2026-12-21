@@ -1,0 +1,82 @@
+name: "investigation test 29 outer"
+description: "A composite action that uses a second action in a step."
+inputs:
+  # passed on with a real value
+  prompt:
+    required: false
+    default: ""
+  claude_args:
+    required: false
+    default: ""
+  claude_code_oauth_token:
+    required: false
+  github_token:
+    required: false
+  # group A: declared here without a default, and passed on
+  trigger_phrase:
+    required: false
+  branch_prefix:
+    required: false
+  bot_id:
+    required: false
+  restrict_untrusted_prs:
+    required: false
+  classify_inline_comments:
+    required: false
+  allow_fork_prs:
+    required: false
+  # group B: declared here with the same default as the inner action, and passed on
+  label_trigger:
+    required: false
+    default: "claude"
+  bot_name:
+    required: false
+    default: "claude[bot]"
+  include_fix_links:
+    required: false
+    default: "true"
+  use_commit_signing:
+    required: false
+    default: "false"
+  # group C: use_sticky_comment, track_progress and display_report are not named here at all
+outputs:
+  conclusion:
+    value: ${{ steps.inner.outputs.conclusion }}
+  execution_file:
+    value: ${{ steps.inner.outputs.execution_file }}
+  session_id:
+    value: ${{ steps.inner.outputs.session_id }}
+runs:
+  using: "composite"
+  steps:
+    - name: outer, before
+      shell: bash
+      run: |
+        echo "OUTER before: GITHUB_ACTION_PATH=[$GITHUB_ACTION_PATH]"
+        echo "OUTER before: github.action_path=[${{ github.action_path }}]"
+    - name: inner
+      id: inner
+      uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+      env:
+        INV29_OUTER_VAR: "from-the-step-of-the-outer-action"
+      with:
+        prompt: ${{ inputs.prompt }}
+        claude_args: ${{ inputs.claude_args }}
+        claude_code_oauth_token: ${{ inputs.claude_code_oauth_token }}
+        github_token: ${{ inputs.github_token }}
+        trigger_phrase: ${{ inputs.trigger_phrase }}
+        branch_prefix: ${{ inputs.branch_prefix }}
+        bot_id: ${{ inputs.bot_id }}
+        restrict_untrusted_prs: ${{ inputs.restrict_untrusted_prs }}
+        classify_inline_comments: ${{ inputs.classify_inline_comments }}
+        allow_fork_prs: ${{ inputs.allow_fork_prs }}
+        label_trigger: ${{ inputs.label_trigger }}
+        bot_name: ${{ inputs.bot_name }}
+        include_fix_links: ${{ inputs.include_fix_links }}
+        use_commit_signing: ${{ inputs.use_commit_signing }}
+    - name: outer, after
+      if: always()
+      shell: bash
+      run: |
+        echo "OUTER after: GITHUB_ACTION_PATH=[$GITHUB_ACTION_PATH]"
+        echo "OUTER after: github.action_path=[${{ github.action_path }}]"
