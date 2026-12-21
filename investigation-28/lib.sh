@@ -210,3 +210,86 @@ stop_runner() {
   kill -0 "$pid" 2>/dev/null && kill_runner "$1"
   true
 }
+
+# ---- scale sets -------------------------------------------------------------
+
+# build_ssctl SRC  builds the test program for scale sets. The module check sums are in go.sum.
+build_ssctl() {
+  ( cd "$1/investigation-28/ssctl" && GOTOOLCHAIN=auto GOFLAGS=-mod=readonly go build -o "$STATE/ssctl" . ) || { say "SSCTL build failed"; return 1; }
+  say "SSCTL built go=$(cd "$1/investigation-28/ssctl" && GOTOOLCHAIN=auto go version | awk '{print $3}') client=$(awk '$1=="require" && $2 ~ /scaleset/ {print $3}' "$1/investigation-28/ssctl/go.mod")"
+  cat > "$STATE/spawn.sh" <<SPAWN
+#!/usr/bin/env bash
+. "$1/investigation-28/lib.sh"
+d=\$(new_runner_dir "\$1")
+cat | put_secret_file "\$d" .jit
+start_runner "\$d" "\$1" jit >/dev/null
+echo "started"
+SPAWN
+}
+
+# ss TAG args...  runs the test program once in the foreground (for list and delete)
+ss() {
+  APP_KEY="$SSKEY" APP_CLIENT_ID="$APP_ID" APP_INSTALLATION_ID="$INSTALLATION_ID" "$STATE/ssctl" --url "https://github.com/$ORG" --group "$GROUP_NAME_PUBLIC" "$@"
+}
+
+# ss_start TAG args...  starts one scale set in the background. Log: $STATE/ss-TAG.log, control folder: $STATE/ctl-TAG
+ss_start() {
+  local tag="$1"; shift
+  mkdir -p "$STATE/ctl-$tag"; rm -f "$STATE/ctl-$tag/stop"
+  APP_KEY="$SSKEY" APP_CLIENT_ID="$APP_ID" APP_INSTALLATION_ID="$INSTALLATION_ID" "$STATE/ssctl" --url "https://github.com/$ORG" --group "$GROUP_NAME_PUBLIC" \
+    --control "$STATE/ctl-$tag" --spawn "$STATE/spawn.sh" "$@" >> "$STATE/ss-$tag.log" 2>&1 &
+  echo $! > "$STATE/ss-$tag.pid"
+  say "SS start tag=$tag $*"
+}
+ss_ctl() { echo "$3" > "$STATE/ctl-$1/$2"; say "SS control tag=$1 $2=$3"; }
+ss_stop() {
+  local pid; pid=$(cat "$STATE/ss-$1.pid" 2>/dev/null) || return 0
+  echo 1 > "$STATE/ctl-$1/stop"
+  local end=$(( $(date +%s) + 75 ))
+  while kill -0 "$pid" 2>/dev/null && [ "$(date +%s)" -lt "$end" ]; do sleep 1; done
+  kill -0 "$pid" 2>/dev/null && { kill -INT "$pid"; sleep 5; }
+  say "SS stopped tag=$1"
+}
+ss_count() { grep -c -- "$2" "$STATE/ss-$1.log" 2>/dev/null || true; }
+# ss_wait TAG PATTERN COUNT SECONDS
+ss_wait() {
+  local end=$(( $(date +%s) + $4 ))
+  until [ "$(ss_count "$1" "$2")" -ge "$3" ]; do
+    [ "$(date +%s)" -ge "$end" ] && { say "WAIT ss-$1: no $3 x \"$2\" after $4 s"; return 1; }
+    sleep 2
+  done
+}
+ss_show() { echo "----- log of scale set $1"; sed 's/^/  | /' "$STATE/ss-$1.log"; echo "-----"; }
+show_all_runner_logs() {
+  local f
+  for f in "$STATE"/${NAME_PREFIX}*.log; do
+    [ -e "$f" ] || continue
+    echo "----- log of runner $(basename "$f" .log)"; grep -E 'Listening|Running job|completed with result|Exiting|error|Error' "$f" | sed 's/^/  | /'
+  done
+}
+
+# ---- a gate: a job on the gate runner waits until the host opens it ----------
+# start_gate_runner RUN TEST  -> a kept classic runner with the label investigation-28-TEST-gate-RUN
+start_gate_runner() {
+  local d; d=$(new_runner_dir gate)
+  sudo -u "$INNER_USER" mkdir -p "$INNER_HOME/gates"
+  register_classic "$d" "${NAME_PREFIX}$2-gate-$1" "${NAME_PREFIX}$2-gate-$1" "$GROUP_NAME_PUBLIC" || return 1
+  start_runner "$d" gate
+}
+open_gate() { sudo -u "$INNER_USER" touch "$INNER_HOME/gates/$1"; say "GATE $1 opened"; }
+
+# jobs_state PATTERN -> "name=status/conclusion@runner ..." of the jobs of this run whose name matches. Needs GH_TOKEN.
+jobs_state() {
+  curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$API/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+    | jq -r --arg p "$1" '[.jobs[] | select(.name|test($p)) | "\(.name)=\(.status)/\(.conclusion // "-")@\(.runner_name // "-")"] | sort | join(" ")'
+}
+# wait_jobs PATTERN COUNT SECONDS -> waits until COUNT jobs that match are completed
+wait_jobs() {
+  local end=$(( $(date +%s) + $3 )) n
+  while :; do
+    n=$(jobs_state "$1" | tr ' ' '\n' | grep -c '=completed/')
+    [ "$n" -ge "$2" ] && return 0
+    [ "$(date +%s)" -ge "$end" ] && { say "WAIT jobs \"$1\": only $n of $2 completed after $3 s"; return 1; }
+    sleep 5
+  done
+}

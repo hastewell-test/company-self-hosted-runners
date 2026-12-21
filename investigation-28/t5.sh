@@ -26,9 +26,10 @@ case "$GITHUB_JOB" in
   b2-link-container) echo "HOOK link left in place: $(ls -ld "$WS")";;
   b3-mount)     rm "$WS" && mv "$RW/kept-main" "$WS" && mkdir -p "$RW/swap-m" && sudo /usr/bin/mount --bind "$RW/swap-m" "$WS" && echo "HOOK mounted: $(findmnt -n -o SOURCE,TARGET "$WS")";;
   b4-mount-container) echo "HOOK mount left in place: $(findmnt -n -o SOURCE,TARGET "$WS")";;
-  b5-unmounted) sudo /usr/bin/umount "$WS" && echo "HOOK unmounted";;
-  c1-path|c2-path-container)
-                mkdir -p "$RW/alt-c" && echo "::internal-set-repo-path repoFullName=$GITHUB_REPOSITORY,workspaceRepo=true::$RW/alt-c" && echo "HOOK sent the path command for $RW/alt-c";;
+  b5-unmounted) cd / && sudo /usr/bin/umount "$WS" && echo "HOOK unmounted";;
+  c1-path)      mkdir -p "$RW/alt-c" && echo "::internal-set-repo-path repoFullName=$GITHUB_REPOSITORY,workspaceRepo=true::$RW/alt-c" && echo "HOOK sent the path command in the form with two colons for $RW/alt-c";;
+  c2-path-container)
+                mkdir -p "$RW/alt-c" && echo "##[internal-set-repo-path repoFullName=$GITHUB_REPOSITORY;workspaceRepo=true]$RW/alt-c" && echo "HOOK sent the path command in the form with brackets for $RW/alt-c";;
   *)            echo "HOOK nothing to do";;
 esac
 rc=$?
