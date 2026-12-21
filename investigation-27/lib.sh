@@ -231,3 +231,6 @@ if [ "${INV27_DRY:-0}" = 1 ]; then
   cc() { echo "CLAUDE-START $1 (dry run: not started)"; CC_RC=0; }
   need_credential() { echo "credential $1: not asked for (dry run)"; }
 fi
+# INV27_EXTRA_ENV_NAME names one more variable that is handed into the
+# container by its name. It is only for a dry run off the machine of a job.
+if [ -n "${INV27_EXTRA_ENV_NAME:-}" ]; then CC_ENV+=( -e "$INV27_EXTRA_ENV_NAME" ); fi
