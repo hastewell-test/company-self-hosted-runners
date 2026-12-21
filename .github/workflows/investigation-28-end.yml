@@ -1,0 +1,25 @@
+name: investigation-28-end
+on:
+  push:
+    branches: [investigation/28-runners]
+    paths:
+      - .github/workflows/investigation-28-end.yml
+      - investigation-28/end.sh
+      - investigation-28/trigger/end
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RUNNER_LABEL_NAME: ubuntu-24.04
+    steps:
+      - name: fetch
+        run: |
+          git clone --depth 1 --branch investigation/28-runners "https://github.com/${{ github.repository }}" src
+      - name: run
+        env:
+          APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
+        run: |
+          bash src/investigation-28/end.sh
