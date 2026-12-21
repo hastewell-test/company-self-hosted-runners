@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 source ./lib.sh
 
 IMAGE=${IMAGE:?the image of the dev container}
-WAYS=${WAYS:-"base A1root A1user A2 A3 A4 A5cp A5mount A6 B1 B2 B3run B3copy C1"}
+WAYS=${WAYS:-"base A1root A1user A2 A3 A4 A5cp A5mount A6 B1 B1node B2 B3run B3copy C1"}
 PASSES=${PASSES:-"none empty filled"}
 FEATURE_OFFICIAL=${FEATURE_OFFICIAL:-ghcr.io/anthropics/devcontainer-features/claude-code:1.0}
 KEY=$(image_key "$IMAGE")
@@ -25,7 +25,7 @@ echo "T2 and T3 started at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "image: $IMAGE | ways: $WAYS | passes: $PASSES | version of the program: $CC_VERSION"
 show_versions
 echo "user of the job: $(id)"
-if has_way B1 || has_way B2; then install_cli; fi
+if has_way B1 || has_way B1node || has_way B2; then install_cli; fi
 
 start_origin
 start_caches21
@@ -186,6 +186,16 @@ way_B1() { # the dev container CLI builds the feature of the makers on top of th
   version_step docker exec "$R" docker exec -u "$U" "$cid" sh -c 'claude --version' || return 1
 }
 
+way_B1node() { # as B1, with the Node.js feature of the dev container project added, as the message of the feature of the makers says
+  local ws="$WORK_ROOT/ws-$CUR/project" cid
+  mkdir -p "$ws/.devcontainer"
+  printf '{ "image": "%s", "features": { "ghcr.io/devcontainers/features/node:1": {}, "%s": {} } }\n' "$IMAGE" "$FEATURE_OFFICIAL" > "$ws/.devcontainer/devcontainer.json"
+  WAY_NOTE="the feature installs the newest version; the Node.js feature is added; build for the user number turned off"
+  step up env DOCKER_HOST="$(rsock "$R")" devcontainer up --workspace-folder "$ws" --update-remote-user-uid-default never --log-level debug || return 1
+  cid=$(cli_container "$ws")
+  version_step docker exec "$R" docker exec -u "$U" "$cid" bash -lc 'claude --version' || return 1
+}
+
 way_B2() { # the dev container CLI builds a feature of our own on top of the image
   local ws="$WORK_ROOT/ws-$CUR/project" cid f
   f="$ws/.devcontainer/claude-code-own"
@@ -272,12 +282,14 @@ after_way() { # way
     esac
   fi
   echo "requests of the Docker of the runner in this run, by address:"
-  docker logs "$R" 2>&1 | grep -F 'msg="do request"' | sed -E 's/.* url="?(https?:\/\/[^\/]+)\/.*/\1/' | sort | uniq -c | sed 's/^/    /' || true
+  docker logs "$R" 2>&1 | grep -F 'msg="do request"' | sed -E 's/.* url="?(https?:\/\/[^\/" ]+).*/\1/; t; s/.*span="([^"]*)".*/by the builder: \1/; t; s/.*/other/' | sort | uniq -c | sed 's/^/    /' || true
   endgroup
-  for n in add build up download; do
+  for n in add build download; do
     if [ -f "$OUT_DIR/${CUR}-${n}.txt" ]; then show_out "$OUT_DIR/${CUR}-${n}.txt" 45; fi
   done
   if [ -f "$OUT_DIR/${CUR}-up.txt" ]; then
+    echo "the last lines that the build steps printed:"
+    grep -E '(^|\] )#[0-9]+ [0-9]+\.[0-9]+ ' "$OUT_DIR/${CUR}-up.txt" | sed -E 's/^\[[^]]*\] //' | cut -c1-240 | sed 's/^/    /' | tail -n 45 || true
     echo "steps of the dev container CLI with their times:"
     grep -E 'Start: Run: docker|Stop \([0-9]+ ms\): Run: docker|userEnvProbe|Start: Resolving Features|Stop \([0-9]+ ms\): Resolving' "$OUT_DIR/${CUR}-up.txt" | cut -c1-240 | sed 's/^/    /' | tail -n 40 || true
   fi

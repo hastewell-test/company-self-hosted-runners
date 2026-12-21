@@ -21,7 +21,8 @@ DIND_IMAGE=${DIND_IMAGE:-docker:dind}
 CONF_ROOT=${CONF_ROOT:-/tmp/inv21/conf}
 LOG_ROOT=${LOG_ROOT:-/tmp/inv21/logs}
 # A folder of the job's machine that every runner sees at the same path.
-WORK_ROOT=${WORK_ROOT:-/tmp/inv21/work}
+# It must not lie under /tmp: the image of the runner puts its own /tmp over it.
+WORK_ROOT=${WORK_ROOT:-$HOME/inv21/work}
 # The Docker of a runner also listens at $SOCK_ROOT/<runner>/docker.sock on the job's machine.
 SOCK_ROOT=${SOCK_ROOT:-/tmp/inv21/sock}
 OUT_DIR=${OUT_DIR:-/tmp/inv21/out}

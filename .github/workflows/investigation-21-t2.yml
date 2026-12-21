@@ -20,7 +20,7 @@ jobs:
         include:
           - name: base-ubuntu
             image: mcr.microsoft.com/devcontainers/base:ubuntu
-            ways: base A1root A1user A2 A3 A4 A5cp A5mount A6 B1 B2 B3run B3copy C1
+            ways: base A1root A1user A2 A3 A4 A5cp A5mount A6 B1 B1node B2 B3run B3copy C1
     name: t2 ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
