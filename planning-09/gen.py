@@ -6,6 +6,7 @@ The same list of jobs runs on three kept runners, one after another on each:
   w   the step of the workflow does everything, and nothing puts the normal folder back
   wr  the same, and the last step of a job of a chain puts the normal folder back
   r   the step calls a command of the runner, and the runner puts the normal folder back before each job
+The first eight jobs of the list also run on two kept machines behind a runner scale set: sw (like w) and sr (like r).
 """
 import pathlib
 import sys
@@ -40,7 +41,7 @@ def run_step(name, lines, extra=""):
 
 
 def chain_step(v, chain):
-    if v == "r":
+    if v in ("r", "sr"):
         return run_step(f"name the chain {chain} (a command of the runner)", [f"planning-09-chain {chain}"])
     return run_step(f"name the chain {chain} (the step does everything)",
                     [f"sh -s {chain} <<'PLANNING09'"] + body("chain") + ["PLANNING09"])
@@ -72,7 +73,7 @@ def job(v, key, prev, steps, timeout=5, container=False):
     return out
 
 
-def jobs_for(v):
+def jobs_for(v, count=14):
     j = []
     # 01: no chain. The first job on the runner. It marks the normal folder.
     j.append(job(v, "01-n0", None, [probe_step("no-chain", [marker("")])]))
@@ -157,7 +158,7 @@ def jobs_for(v):
         ]),
         probe_step("after-the-internal-command", ['echo "RESULT job=$GITHUB_JOB github.workspace=${{ github.workspace }}"']),
     ]))
-    return "".join(j)
+    return "".join(j[:count])
 
 
 head = f"""# Written by planning-09/gen.py. Test of planning piece 09: a job names its chain in its first step.
@@ -185,8 +186,8 @@ jobs:
         env:
           APP_KEY: ${{{{ secrets.RUNNERS_APP_PRIVATE_KEY }}}}
         run: |
-          bash src/planning-09/host.sh "${{{{ github.run_id }}}}" 14-p1 2100
+          bash src/planning-09/host.sh "${{{{ github.run_id }}}}" 2100
 """
-out = head + "".join(jobs_for(v) for v in ("w", "wr", "r"))
+out = head + "".join(jobs_for(v) for v in ("w", "wr", "r")) + "".join(jobs_for(v, 8) for v in ("sw", "sr"))
 (here.parent / ".github" / "workflows" / "planning-09-chain.yml").write_text(out)
 print("written", len(out.splitlines()), "lines")

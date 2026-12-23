@@ -23,7 +23,7 @@ jobs:
         env:
           APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
         run: |
-          bash src/planning-09/host.sh "${{ github.run_id }}" 14-p1 2100
+          bash src/planning-09/host.sh "${{ github.run_id }}" 2100
   w-01-n0:
     runs-on: ["planning-09-w-${{ github.run_id }}"]
     timeout-minutes: 5
@@ -1388,3 +1388,419 @@ jobs:
           }
           probe after-the-internal-command
           echo "RESULT job=$GITHUB_JOB github.workspace=${{ github.workspace }}"
+  sw-01-n0:
+    runs-on: ["planning-09-sw-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: look (no-chain)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe no-chain
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+  sw-02-a1:
+    needs: [sw-01-n0]
+    if: always()
+    runs-on: ["planning-09-sw-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: name the chain alpha (the step does everything)
+        run: |
+          sh -s alpha <<'PLANNING09'
+          # Test of planning piece 09. Gives the job the working folder of the chain NAME.
+          # The working folder becomes a link to the folder of the chain. The normal folder is kept next to it.
+          set -eu
+          name="${1:-}"
+          case "$name" in ''|.*|*[!A-Za-z0-9._-]*) echo "CHAIN bad name"; exit 2;; esac
+          ws="${GITHUB_WORKSPACE:?}"
+          parent=$(dirname "$ws"); base=$(basename "$ws")
+          cd "$parent"
+          mkdir -p "_chains/$name"
+          if [ -L "$base" ]; then
+            echo "CHAIN the working folder was a link to $(readlink "$base")"
+            rm "$base"
+          elif [ -e "$base.normal" ]; then
+            echo "CHAIN conflict: a normal folder is kept aside and the working folder is no link"; exit 3
+          else
+            mv "$base" "$base.normal"
+          fi
+          ln -s "_chains/$name" "$base"
+          echo "CHAIN name=$name by=$(id -un 2>/dev/null || id -u) working_folder=$ws now_links_to=$(readlink "$base")"
+          PLANNING09
+      - name: look (script-after-the-first-step)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe script-after-the-first-step
+          touch "m-$GITHUB_JOB-before-checkout" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB-before-checkout" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB-before-checkout"
+      - name: the checkout action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: look (script-after-checkout)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe script-after-checkout
+          echo "RESULT job=$GITHUB_JOB git_top=$(git rev-parse --show-toplevel) git_head=$(git log -1 --format=%h)"
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+      - name: an action of the kind composite, from the fetched code
+        uses: ./planning-09/composite-action
+      - name: an action of the kind javascript
+        uses: hastewell-test/company-self-hosted-runners/planning-09/js-action@0a795bf5468562993ccb578ce32c3ff699647fd4
+      - name: an action that runs in a container
+        uses: hastewell-test/company-self-hosted-runners/planning-09/docker-action@0a795bf5468562993ccb578ce32c3ff699647fd4
+      - name: a step with a working directory of its own
+        working-directory: planning-09
+        run: |
+          echo "RESULT job=$GITHUB_JOB tag=working-directory pwd=$(pwd) real=$(pwd -P)"
+      - name: an expression that reads files
+        run: |
+          echo "RESULT job=$GITHUB_JOB tag=expression github.workspace=${{ github.workspace }} hash_of_the_marker=${{ hashFiles('m-*-a1') }}"
+          ls -lan | sed 's/^/  /'
+  sw-03-a2:
+    needs: [sw-02-a1]
+    if: always()
+    runs-on: ["planning-09-sw-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: name the chain alpha (the step does everything)
+        run: |
+          sh -s alpha <<'PLANNING09'
+          # Test of planning piece 09. Gives the job the working folder of the chain NAME.
+          # The working folder becomes a link to the folder of the chain. The normal folder is kept next to it.
+          set -eu
+          name="${1:-}"
+          case "$name" in ''|.*|*[!A-Za-z0-9._-]*) echo "CHAIN bad name"; exit 2;; esac
+          ws="${GITHUB_WORKSPACE:?}"
+          parent=$(dirname "$ws"); base=$(basename "$ws")
+          cd "$parent"
+          mkdir -p "_chains/$name"
+          if [ -L "$base" ]; then
+            echo "CHAIN the working folder was a link to $(readlink "$base")"
+            rm "$base"
+          elif [ -e "$base.normal" ]; then
+            echo "CHAIN conflict: a normal folder is kept aside and the working folder is no link"; exit 3
+          else
+            mv "$base" "$base.normal"
+          fi
+          ln -s "_chains/$name" "$base"
+          echo "CHAIN name=$name by=$(id -un 2>/dev/null || id -u) working_folder=$ws now_links_to=$(readlink "$base")"
+          PLANNING09
+      - name: look (same-chain)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe same-chain
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+  sw-04-b1:
+    needs: [sw-03-a2]
+    if: always()
+    runs-on: ["planning-09-sw-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: name the chain beta (the step does everything)
+        run: |
+          sh -s beta <<'PLANNING09'
+          # Test of planning piece 09. Gives the job the working folder of the chain NAME.
+          # The working folder becomes a link to the folder of the chain. The normal folder is kept next to it.
+          set -eu
+          name="${1:-}"
+          case "$name" in ''|.*|*[!A-Za-z0-9._-]*) echo "CHAIN bad name"; exit 2;; esac
+          ws="${GITHUB_WORKSPACE:?}"
+          parent=$(dirname "$ws"); base=$(basename "$ws")
+          cd "$parent"
+          mkdir -p "_chains/$name"
+          if [ -L "$base" ]; then
+            echo "CHAIN the working folder was a link to $(readlink "$base")"
+            rm "$base"
+          elif [ -e "$base.normal" ]; then
+            echo "CHAIN conflict: a normal folder is kept aside and the working folder is no link"; exit 3
+          else
+            mv "$base" "$base.normal"
+          fi
+          ln -s "_chains/$name" "$base"
+          echo "CHAIN name=$name by=$(id -un 2>/dev/null || id -u) working_folder=$ws now_links_to=$(readlink "$base")"
+          PLANNING09
+      - name: look (other-chain)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe other-chain
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+  sw-05-n1:
+    needs: [sw-04-b1]
+    if: always()
+    runs-on: ["planning-09-sw-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: look (no-chain)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe no-chain
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+  sw-06-a3:
+    needs: [sw-05-n1]
+    if: always()
+    runs-on: ["planning-09-sw-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: name the chain alpha (the step does everything)
+        run: |
+          sh -s alpha <<'PLANNING09'
+          # Test of planning piece 09. Gives the job the working folder of the chain NAME.
+          # The working folder becomes a link to the folder of the chain. The normal folder is kept next to it.
+          set -eu
+          name="${1:-}"
+          case "$name" in ''|.*|*[!A-Za-z0-9._-]*) echo "CHAIN bad name"; exit 2;; esac
+          ws="${GITHUB_WORKSPACE:?}"
+          parent=$(dirname "$ws"); base=$(basename "$ws")
+          cd "$parent"
+          mkdir -p "_chains/$name"
+          if [ -L "$base" ]; then
+            echo "CHAIN the working folder was a link to $(readlink "$base")"
+            rm "$base"
+          elif [ -e "$base.normal" ]; then
+            echo "CHAIN conflict: a normal folder is kept aside and the working folder is no link"; exit 3
+          else
+            mv "$base" "$base.normal"
+          fi
+          ln -s "_chains/$name" "$base"
+          echo "CHAIN name=$name by=$(id -un 2>/dev/null || id -u) working_folder=$ws now_links_to=$(readlink "$base")"
+          PLANNING09
+      - name: look (same-chain-later)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe same-chain-later
+          git status --short | head -8 | sed "s/^/  git: /"
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+  sw-07-c1:
+    needs: [sw-06-a3]
+    if: always()
+    runs-on: ["planning-09-sw-${{ github.run_id }}"]
+    timeout-minutes: 1
+    steps:
+      - name: name the chain alpha (the step does everything)
+        run: |
+          sh -s alpha <<'PLANNING09'
+          # Test of planning piece 09. Gives the job the working folder of the chain NAME.
+          # The working folder becomes a link to the folder of the chain. The normal folder is kept next to it.
+          set -eu
+          name="${1:-}"
+          case "$name" in ''|.*|*[!A-Za-z0-9._-]*) echo "CHAIN bad name"; exit 2;; esac
+          ws="${GITHUB_WORKSPACE:?}"
+          parent=$(dirname "$ws"); base=$(basename "$ws")
+          cd "$parent"
+          mkdir -p "_chains/$name"
+          if [ -L "$base" ]; then
+            echo "CHAIN the working folder was a link to $(readlink "$base")"
+            rm "$base"
+          elif [ -e "$base.normal" ]; then
+            echo "CHAIN conflict: a normal folder is kept aside and the working folder is no link"; exit 3
+          else
+            mv "$base" "$base.normal"
+          fi
+          ln -s "_chains/$name" "$base"
+          echo "CHAIN name=$name by=$(id -un 2>/dev/null || id -u) working_folder=$ws now_links_to=$(readlink "$base")"
+          PLANNING09
+      - name: look (before-the-cancel)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe before-the-cancel
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+      - name: sleep until the time limit cancels the job
+        run: |
+          sleep 900
+      - name: a step with always()
+        if: always()
+        run: |
+          echo "RESULT job=$GITHUB_JOB tag=always-step ran after the cancel"
+  sw-08-n2:
+    needs: [sw-07-c1]
+    if: always()
+    runs-on: ["planning-09-sw-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: look (no-chain-after-a-cancelled-job)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe no-chain-after-a-cancelled-job
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+  sr-01-n0:
+    runs-on: ["planning-09-sr-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: look (no-chain)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe no-chain
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+  sr-02-a1:
+    needs: [sr-01-n0]
+    if: always()
+    runs-on: ["planning-09-sr-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: name the chain alpha (a command of the runner)
+        run: |
+          planning-09-chain alpha
+      - name: look (script-after-the-first-step)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe script-after-the-first-step
+          touch "m-$GITHUB_JOB-before-checkout" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB-before-checkout" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB-before-checkout"
+      - name: the checkout action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: look (script-after-checkout)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe script-after-checkout
+          echo "RESULT job=$GITHUB_JOB git_top=$(git rev-parse --show-toplevel) git_head=$(git log -1 --format=%h)"
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+      - name: an action of the kind composite, from the fetched code
+        uses: ./planning-09/composite-action
+      - name: an action of the kind javascript
+        uses: hastewell-test/company-self-hosted-runners/planning-09/js-action@0a795bf5468562993ccb578ce32c3ff699647fd4
+      - name: an action that runs in a container
+        uses: hastewell-test/company-self-hosted-runners/planning-09/docker-action@0a795bf5468562993ccb578ce32c3ff699647fd4
+      - name: a step with a working directory of its own
+        working-directory: planning-09
+        run: |
+          echo "RESULT job=$GITHUB_JOB tag=working-directory pwd=$(pwd) real=$(pwd -P)"
+      - name: an expression that reads files
+        run: |
+          echo "RESULT job=$GITHUB_JOB tag=expression github.workspace=${{ github.workspace }} hash_of_the_marker=${{ hashFiles('m-*-a1') }}"
+          ls -lan | sed 's/^/  /'
+  sr-03-a2:
+    needs: [sr-02-a1]
+    if: always()
+    runs-on: ["planning-09-sr-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: name the chain alpha (a command of the runner)
+        run: |
+          planning-09-chain alpha
+      - name: look (same-chain)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe same-chain
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+  sr-04-b1:
+    needs: [sr-03-a2]
+    if: always()
+    runs-on: ["planning-09-sr-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: name the chain beta (a command of the runner)
+        run: |
+          planning-09-chain beta
+      - name: look (other-chain)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe other-chain
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+  sr-05-n1:
+    needs: [sr-04-b1]
+    if: always()
+    runs-on: ["planning-09-sr-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: look (no-chain)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe no-chain
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+  sr-06-a3:
+    needs: [sr-05-n1]
+    if: always()
+    runs-on: ["planning-09-sr-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: name the chain alpha (a command of the runner)
+        run: |
+          planning-09-chain alpha
+      - name: look (same-chain-later)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe same-chain-later
+          git status --short | head -8 | sed "s/^/  git: /"
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+  sr-07-c1:
+    needs: [sr-06-a3]
+    if: always()
+    runs-on: ["planning-09-sr-${{ github.run_id }}"]
+    timeout-minutes: 1
+    steps:
+      - name: name the chain alpha (a command of the runner)
+        run: |
+          planning-09-chain alpha
+      - name: look (before-the-cancel)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe before-the-cancel
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
+      - name: sleep until the time limit cancels the job
+        run: |
+          sleep 900
+      - name: a step with always()
+        if: always()
+        run: |
+          echo "RESULT job=$GITHUB_JOB tag=always-step ran after the cancel"
+  sr-08-n2:
+    needs: [sr-07-c1]
+    if: always()
+    runs-on: ["planning-09-sr-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: look (no-chain-after-a-cancelled-job)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe no-chain-after-a-cancelled-job
+          touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"

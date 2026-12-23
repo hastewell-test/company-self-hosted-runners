@@ -17,6 +17,8 @@ INNER_HOME="/home/inner"
 NAME_PREFIX="planning-09-"
 BASE_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 INNER_PATH="$BASE_PATH"
+INNER_UMASK="${INNER_UMASK:-022}"   # the file rights of what the runners write; the runs 1 and 2 had 000
+GROUP_ID_PUBLIC="3"          # the number of the runner group "member-hosted"
 
 ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 say() { echo "$(ts) $*"; }
@@ -28,6 +30,7 @@ prepare_machine() {
     sudo usermod -aG docker "$INNER_USER" || true
   fi
   say "MACHINE label=${RUNNER_LABEL_NAME:-unknown} image_os=${ImageOS:-?} image_version=${ImageVersion:-?} kernel=$(uname -r) arch=$(uname -m) vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null) cpus=$(nproc) mem_kb=$(awk '/MemTotal/{print $2}' /proc/meminfo)"
+  say "MACHINE umask_of_the_host_job=$(umask) umask_for_the_runners=$INNER_UMASK default_rights_on_the_home_of_the_inner_user=$(sudo getfacl -p "$INNER_HOME" 2>/dev/null | grep -c '^default' || true)"
   say "MACHINE docker_server=$(docker version --format '{{.Server.Version}}' 2>/dev/null) docker_client=$(docker version --format '{{.Client.Version}}' 2>/dev/null) outer_runner_user=$(id -un):$(id -u) inner_user=$INNER_USER:$(id -u $INNER_USER) inner_groups=$(id -Gn $INNER_USER | tr ' ' ',')"
 }
 
@@ -100,6 +103,7 @@ new_runner_dir() {
   sudo rm -rf "$d"
   sudo cp -a "$DIST" "$d"
   sudo chown -R "$INNER_USER:$INNER_USER" "$d"
+  if [ "$INNER_UMASK" != "000" ]; then sudo setfacl -R -b -k "$d" 2>/dev/null; sudo chmod -R go-w "$d"; fi
   echo "$d"
 }
 
@@ -108,7 +112,7 @@ as_inner() {
   local d="$1"; shift
   sudo -u "$INNER_USER" -H env -i HOME="$INNER_HOME" USER="$INNER_USER" LANG=C.UTF-8 \
     PATH="$INNER_PATH" \
-    bash -c 'cd "$0" && "$@"' "$d" "$@"
+    bash -c 'umask "$0"; cd "$1" && "${@:2}"' "$INNER_UMASK" "$d" "$@"
 }
 
 # put_secret_file DIR FILENAME  (content on stdin) -> a file only the inner user can read
@@ -177,3 +181,54 @@ show_folders() {
   sudo find "$1/_work" -maxdepth 4 -not -path '*/_actions/*' -not -path '*/_temp/*' -not -path '*/_tool/*' -not -path '*/.git/*' -printf '  %M %u:%g %P -> %l\n' | sed 's/ -> $//' | sort -k3
   sudo find "$1/_work/_PipelineMapping" -name '*.json' -exec cat {} \; 2>/dev/null | tr -d '\r' | sed 's/^/  tracking: /'
 }
+
+# ---- scale sets: a kept machine that gets a new registration for each job ----
+
+# build_ssctl SRC  builds the test program for scale sets. The module check sums are in go.sum.
+build_ssctl() {
+  ( cd "$1/planning-09/ssctl" && GOTOOLCHAIN=auto GOFLAGS=-mod=readonly go build -o "$STATE/ssctl" . ) || { say "SSCTL build failed"; return 1; }
+  say "SSCTL built go=$(cd "$1/planning-09/ssctl" && GOTOOLCHAIN=auto go version | awk '{print $3}') client=$(awk '$1=="require" && $2 ~ /scaleset/ {print $3}' "$1/planning-09/ssctl/go.mod")"
+}
+
+# put_spawn SRC TAG PATH  writes the script that starts the runner application for one job in the kept folder runners/TAG
+put_spawn() {
+  cat > "$STATE/spawn-$2.sh" <<SPAWN
+#!/usr/bin/env bash
+. "$1/planning-09/lib.sh"
+INNER_PATH="$3"
+d="\$INNER_HOME/runners/$2"
+# the runner application of the job before must have ended
+for i in \$(seq 1 60); do pgrep -u "\$INNER_USER" -f "runners/$2/bin/Runner.Listener" >/dev/null || break; sleep 1; done
+cat | put_secret_file "\$d" .jit
+echo "\$(ts) SPAWN name=\$1 waited=\${i}s kept_folder=\$d" >> "\$STATE/$2.log"
+( as_inner "\$d" bash -c 'export ACTIONS_RUNNER_INPUT_JITCONFIG="\$(cat .jit)"; rm -f .jit; exec ./run.sh' >> "\$STATE/$2.log" 2>&1 </dev/null & ) >/dev/null 2>&1
+echo "started"
+SPAWN
+}
+
+# ss_start TAG args...  starts one scale set in the background. Log: $STATE/ss-TAG.log, control folder: $STATE/ctl-TAG
+ss_start() {
+  local tag="$1"; shift
+  mkdir -p "$STATE/ctl-$tag"; rm -f "$STATE/ctl-$tag/stop"
+  APP_KEY="$SSKEY" APP_CLIENT_ID="$APP_ID" APP_INSTALLATION_ID="$INSTALLATION_ID" "$STATE/ssctl" --url "https://github.com/$ORG" --group-id "$GROUP_ID_PUBLIC" \
+    --control "$STATE/ctl-$tag" --spawn "$STATE/spawn-$tag.sh" "$@" >> "$STATE/ss-$tag.log" 2>&1 &
+  echo $! > "$STATE/ss-$tag.pid"
+  say "SS start tag=$tag $*"
+}
+ss_stop() {
+  local pid; pid=$(cat "$STATE/ss-$1.pid" 2>/dev/null) || return 0
+  echo 1 > "$STATE/ctl-$1/stop"
+  local end=$(( $(date +%s) + 75 ))
+  while kill -0 "$pid" 2>/dev/null && [ "$(date +%s)" -lt "$end" ]; do sleep 1; done
+  kill -0 "$pid" 2>/dev/null && { kill -INT "$pid"; sleep 5; }
+  say "SS stopped tag=$1"
+}
+# ss_wait TAG PATTERN SECONDS
+ss_wait() {
+  local end=$(( $(date +%s) + $3 ))
+  until grep -q -- "$2" "$STATE/ss-$1.log" 2>/dev/null; do
+    [ "$(date +%s)" -ge "$end" ] && { say "WAIT ss-$1: no \"$2\" after $3 s"; return 1; }
+    sleep 2
+  done
+}
+ss_show() { echo "----- log of scale set $1"; sed 's/^/  | /' "$STATE/ss-$1.log"; echo "-----"; }
