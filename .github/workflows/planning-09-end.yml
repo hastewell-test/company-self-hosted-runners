@@ -1,0 +1,26 @@
+# Test of planning piece 09, the end: checks that every runner of the test is gone. It reads each one by its number.
+name: planning-09-end
+on:
+  push:
+    branches: [planning/09-chain-from-a-step]
+    paths:
+      - .github/workflows/planning-09-end.yml
+      - planning-09/trigger/end
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RUNNER_LABEL_NAME: ubuntu-24.04
+    steps:
+      - name: fetch
+        run: |
+          git clone --depth 1 --branch planning/09-chain-from-a-step "https://github.com/${{ github.repository }}" src
+          git -C src log -1 --format='fetched commit %H'
+      - name: run
+        env:
+          APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
+        run: |
+          bash src/planning-09/end.sh
