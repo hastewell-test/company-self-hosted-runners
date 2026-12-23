@@ -107,7 +107,9 @@ chain() {
   while [ $ck -le "$cdepth" ]; do
     cname=$P-$cg-m$ck
     say "depth $ck, grants $cg: the machine $cname"
-    machine "$cxp" "$cname" "$cg" prepared "$cwork" "$cextra" || break
+    MBIP=; [ "${CHAIN_BIPS:-no}" = yes ] && MBIP=10.21$ck.0.1/24
+    machine "$cxp" "$cname" "$cg" prepared "$cwork" "$cextra" || { MBIP=; break; }
+    MBIP=
     cx=$MX; CN=$ck
     eval "CXP_$ck=\$cxp; CX_$ck=\$cx; CNAME_$ck=\$cname"
     give $BUSY "$cxp" "$cx"
@@ -261,6 +263,9 @@ gv_at() {
   uses "$gl runtime=$GOOD inside-gvisor" "$ggx" "$gx" $gc
   out=$($ggx run --rm --network=host $BUSY sh -c 'wget -q -T 10 -O /dev/null http://example.com/ && echo reached' 2>&1); echo "RESULT $gl the internet from a container of the own Docker (host network of the gVisor container): [$(echo "$out" | tail -n 1 | one 160)]"
   out=$($ggx run --rm $BUSY sh -c 'wget -q -T 10 -O /dev/null http://example.com/ && echo reached' 2>&1); echo "RESULT $gl the internet from a container of the own Docker (bridge network): [$(echo "$out" | tail -n 1 | one 160)]"
+  if [ -n "${GV_TARGETS:-}" ]; then
+    $ggx run --rm -e WHO="$gl-own-docker" -e TARGETS="$GV_TARGETS" $BUSY sh -c "$(net_script)" 2>&1
+  fi
   probe_run "$gl runtime=$GOOD from=root-of-the-gvisor-container" $gx exec -u 0 $gc
   probe_level "$gl runtime=$GOOD inside-gvisor" "$ggx"
   owners "gvisor-container" "$gx" $gc
@@ -270,6 +275,11 @@ mode_gvisor() {
   userns_setting
   gv_fetch || return 0
   gv_config
+  GV_TARGETS=
+  if [ "$WHERE" = runner ]; then
+    host_targets
+    GV_TARGETS=$HOST_TARGETS
+  fi
   CHAIN_LIGHT=yes
   chain privileged 2 gvisor
   k=1
@@ -282,6 +292,12 @@ mode_gvisor() {
   done
   chain_owners
   $X0 rm -f -v $P-privileged-m1 >/dev/null 2>&1
+  say "the same under a first machine with the smaller set of rights"
+  chain small 1 gvisor
+  if [ "$CN" = 1 ]; then
+    gv_at "gvisor-under-machine-1-with-small-grants" "$CX_1" "$CXP_1" "$CNAME_1" "$P-gvs1"
+  fi
+  $X0 rm -f -v $P-small-m1 >/dev/null 2>&1
 }
 
 # ---- the network. Only on a runner of GitHub, and only reachability. ----
@@ -290,8 +306,12 @@ mode_gvisor() {
 net_script() {
   cat <<'EOS'
 t() { # address port
-  r=$(nc -w 2 "$1" "$2" </dev/null 2>&1); rc=$?
-  if [ $rc = 0 ]; then echo open; else case "$r" in *refused*) echo refused ;; *imed*out*|"") echo no-answer ;; *nreachable*) echo unreachable ;; *) echo "failed($(echo "$r" | sed 's/.*: //' | cut -c1-30))" ;; esac; fi
+  s=$(cut -d" " -f1 /proc/uptime)
+  nc -w 2 "$1" "$2" </dev/null >/dev/null 2>&1; rc=$?
+  d=$(awk -v a="$s" -v b="$(cut -d" " -f1 /proc/uptime)" 'BEGIN { printf "%.1f", b - a }')
+  if [ $rc = 0 ]; then echo open
+  elif awk -v d="$d" 'BEGIN { exit !(d < 1.5) }'; then echo "closed (refused after $d s)"
+  else echo "no-answer (after $d s)"; fi
 }
 gw=$(ip route show default 2>/dev/null | awk '{ print $3 }' | head -n 1)
 echo "REACH $WHO own-address=[$(ip -4 -o addr show 2>/dev/null | awk '$2 != "lo" { print $2 "=" $4 }' | tr '\n' ' ')] gateway=$gw dns=[$(grep nameserver /etc/resolv.conf | awk '{ print $2 }' | tr '\n' ' ')]"
@@ -303,40 +323,56 @@ done
 echo "REACH $WHO own-gateway ($gw) port 22: $(t "$gw" 22) | port 18001: $(t "$gw" 18001) | port 18002: $(t "$gw" 18002)"
 EOS
 }
-mode_network() {
-  userns_setting
+host_targets() {
   HOST_IP=$(ip -4 route get 1.1.1.1 | awk '{ for (i = 1; i <= NF; i++) if ($i == "src") print $(i + 1) }' | head -n 1)
   HOST_GW=$(ip route show default | awk '{ print $3 }' | head -n 1)
   BR0=$($X0 network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null)
+  HOST_TARGETS="machine-of-the-job-port-18001=$HOST_IP:18001 machine-of-the-job-port-18002=$HOST_IP:18002 machine-of-the-job-ssh=$HOST_IP:22 bridge-of-the-Docker-of-level-0-port-18001=$BR0:18001 bridge-of-the-Docker-of-level-0-port-18002=$BR0:18002 gateway-of-the-local-network=$HOST_GW:53 cloud-metadata=169.254.169.254:80 azure-host-services=168.63.129.16:80"
+}
+net_round() {
+  nl=$1
+  chain privileged "$DEPTH"
+  TARGETS=$HOST_TARGETS
+  k=1
+  while [ $k -le "$CN" ]; do
+    eval "nxp=\$CXP_$k; nname=\$CNAME_$k; nx=\$CX_$k"
+    maddr=$($nxp inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$nname" 2>/dev/null)
+    mbr=$($nx network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null)
+    $nxp exec -d "$nname" nc -lk -p 1900$k -e /bin/true
+    sleep 1
+    self=$($nxp exec "$nname" sh -c "nc -w 2 127.0.0.1 1900$k </dev/null >/dev/null 2>&1 && echo yes || echo no")
+    echo "FACT $nl machine $k ($nname): its address on the level below=$maddr, the bridge of its own Docker=$mbr, a listener at its top level on all addresses at port 1900$k (it answers at the machine itself: $self)"
+    TARGETS="$TARGETS machine-$k-top-level=$maddr:1900$k"
+    k=$((k + 1))
+  done
+  TARGETS="$TARGETS slirp-gateway-port-19001=10.0.2.2:19001 slirp-gateway-port-19002=10.0.2.2:19002 slirp-gateway-port-19003=10.0.2.2:19003 slirp-gateway-port-18001=10.0.2.2:18001"
+  say "$nl: from a container of level 0 (for comparison)"
+  $X0 run --rm -e WHO="$nl level-0" -e TARGETS="$TARGETS" $BUSY sh -c "$(net_script)" 2>&1
+  k=1
+  while [ $k -le "$CN" ]; do
+    eval "nx=\$CX_$k"
+    say "$nl: from a container of the Docker of machine $k"
+    $nx run --rm -e WHO="$nl docker-of-machine-$k" -e TARGETS="$TARGETS" $BUSY sh -c "$(net_script)" 2>&1
+    k=$((k + 1))
+  done
+  $X0 rm -f -v $P-privileged-m1 >/dev/null 2>&1
+}
+mode_network() {
+  userns_setting
+  host_targets
   mkdir -p "$TMPD/www"; echo control-answer > "$TMPD/www/index.html"
   ( cd "$TMPD/www" && nohup python3 -m http.server 18001 --bind 0.0.0.0 >/dev/null 2>&1 & )
   ( cd "$TMPD/www" && nohup python3 -m http.server 18002 --bind 127.0.0.1 >/dev/null 2>&1 & )
   sleep 1
   echo "FACT the machine of the job: address=$HOST_IP gateway-of-its-network=$HOST_GW bridge-of-its-Docker=$BR0 | a listener on all addresses at port 18001, a listener only on 127.0.0.1 at port 18002, and its own SSH at port 22"
   CHAIN_LIGHT=yes
-  chain privileged "$DEPTH"
-  TARGETS="machine-of-the-job-port-18001=$HOST_IP:18001 machine-of-the-job-ssh=$HOST_IP:22 bridge-of-the-Docker-of-level-0-port-18001=$BR0:18001 bridge-of-the-Docker-of-level-0-port-18002=$BR0:18002 gateway-of-the-local-network=$HOST_GW:53 cloud-metadata=169.254.169.254:80 azure-host-services=168.63.129.16:80"
-  k=1
-  while [ $k -le "$CN" ]; do
-    eval "nxp=\$CXP_$k; nname=\$CNAME_$k"
-    maddr=$($nxp inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$nname" 2>/dev/null)
-    $nxp exec -d "$nname" sh -c "mkdir -p /tmp/www && echo machine-$k > /tmp/www/index.html && httpd -f -p 1900$k -h /tmp/www"
-    echo "FACT machine $k ($nname): address=$maddr, a listener at its top level on all addresses at port 1900$k"
-    TARGETS="$TARGETS machine-$k-top-level=$maddr:1900$k"
-    k=$((k + 1))
-  done
-  TARGETS="$TARGETS slirp-gateway-port-19001=10.0.2.2:19001 slirp-gateway-port-19002=10.0.2.2:19002 slirp-gateway-port-19003=10.0.2.2:19003 slirp-gateway-port-18001=10.0.2.2:18001 slirp-gateway-port-18002=10.0.2.2:18002"
-  sleep 1
-  say "from a container of level 0 (for comparison)"
-  $X0 run --rm -e WHO=level-0 -e TARGETS="$TARGETS" $BUSY sh -c "$(net_script)" 2>&1
-  k=1
-  while [ $k -le "$CN" ]; do
-    eval "nx=\$CX_$k"
-    say "from a container of the Docker of machine $k"
-    $nx run --rm -e WHO=docker-of-machine-$k -e TARGETS="$TARGETS" $BUSY sh -c "$(net_script)" 2>&1
-    k=$((k + 1))
-  done
-  $X0 rm -f -v $P-privileged-m1 >/dev/null 2>&1
+  say "round 1: every Docker keeps its usual addresses (each level uses 172.17.0.0/16 again)"
+  CHAIN_BIPS=no
+  net_round same-addresses
+  say "round 2: the Docker of machine k gets the addresses 10.21k.0.0/24, so that no two levels share addresses"
+  CHAIN_BIPS=yes
+  net_round own-addresses
+  CHAIN_BIPS=no
   pkill -f 'http.server 1800' >/dev/null 2>&1
 }
 

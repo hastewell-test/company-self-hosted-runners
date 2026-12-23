@@ -52,6 +52,7 @@ machine() {
   MX="$mxp exec -i -e DOCKER_HOST=$SOCK $mname docker"
   cmd="dockerd --host=$SOCK"
   [ "$mextra" = gvisor ] && cmd="$cmd --config-file=/etc/$P/daemon.json"
+  [ -n "${MBIP:-}" ] && cmd="$cmd --bip=$MBIP"
   ms=$(now)
   if ! out=$($mxp create --name "$mname" $LABELS $GR -e DOCKER_TLS_CERTDIR= -v "$mw1:/work" -v "$mw2:/work-open" $ROOTLESS $cmd 2>&1); then
     echo "RESULT machine=$mname grants=$mgr ranges=$mrg ready=no step=create error=[$(echo "$out" | one 400)]"; return 1
