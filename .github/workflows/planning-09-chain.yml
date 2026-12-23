@@ -83,6 +83,7 @@ jobs:
           }
           probe script-after-checkout
           echo "RESULT job=$GITHUB_JOB git_top=$(git rev-parse --show-toplevel) git_head=$(git log -1 --format=%h)"
+          echo "RESULT job=$GITHUB_JOB tag=credential settings_of_the_checkout_action_that_git_finds_here=$(git config --name-only --get-regexp "^http\..*extraheader$" | wc -l) remote_can_be_read=$(git ls-remote --heads origin >/dev/null 2>&1 && echo yes || echo no)"
           touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
       - name: an action of the kind composite, from the fetched code
         uses: ./planning-09/composite-action
@@ -480,6 +481,22 @@ jobs:
           }
           probe after-the-internal-command
           echo "RESULT job=$GITHUB_JOB github.workspace=${{ github.workspace }}"
+  w-15-g1:
+    needs: [w-14-p1]
+    if: always()
+    runs-on: ["planning-09-w-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: the checkout action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: look (no-chain-with-checkout)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe no-chain-with-checkout
+          echo "RESULT job=$GITHUB_JOB tag=credential settings_of_the_checkout_action_that_git_finds_here=$(git config --name-only --get-regexp "^http\..*extraheader$" | wc -l) remote_can_be_read=$(git ls-remote --heads origin >/dev/null 2>&1 && echo yes || echo no)"
   wr-01-n0:
     runs-on: ["planning-09-wr-${{ github.run_id }}"]
     timeout-minutes: 5
@@ -539,6 +556,7 @@ jobs:
           }
           probe script-after-checkout
           echo "RESULT job=$GITHUB_JOB git_top=$(git rev-parse --show-toplevel) git_head=$(git log -1 --format=%h)"
+          echo "RESULT job=$GITHUB_JOB tag=credential settings_of_the_checkout_action_that_git_finds_here=$(git config --name-only --get-regexp "^http\..*extraheader$" | wc -l) remote_can_be_read=$(git ls-remote --heads origin >/dev/null 2>&1 && echo yes || echo no)"
           touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
       - name: an action of the kind composite, from the fetched code
         uses: ./planning-09/composite-action
@@ -1072,6 +1090,22 @@ jobs:
           }
           probe after-the-internal-command
           echo "RESULT job=$GITHUB_JOB github.workspace=${{ github.workspace }}"
+  wr-15-g1:
+    needs: [wr-14-p1]
+    if: always()
+    runs-on: ["planning-09-wr-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: the checkout action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: look (no-chain-with-checkout)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe no-chain-with-checkout
+          echo "RESULT job=$GITHUB_JOB tag=credential settings_of_the_checkout_action_that_git_finds_here=$(git config --name-only --get-regexp "^http\..*extraheader$" | wc -l) remote_can_be_read=$(git ls-remote --heads origin >/dev/null 2>&1 && echo yes || echo no)"
   r-01-n0:
     runs-on: ["planning-09-r-${{ github.run_id }}"]
     timeout-minutes: 5
@@ -1111,6 +1145,7 @@ jobs:
           }
           probe script-after-checkout
           echo "RESULT job=$GITHUB_JOB git_top=$(git rev-parse --show-toplevel) git_head=$(git log -1 --format=%h)"
+          echo "RESULT job=$GITHUB_JOB tag=credential settings_of_the_checkout_action_that_git_finds_here=$(git config --name-only --get-regexp "^http\..*extraheader$" | wc -l) remote_can_be_read=$(git ls-remote --heads origin >/dev/null 2>&1 && echo yes || echo no)"
           touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
       - name: an action of the kind composite, from the fetched code
         uses: ./planning-09/composite-action
@@ -1388,6 +1423,22 @@ jobs:
           }
           probe after-the-internal-command
           echo "RESULT job=$GITHUB_JOB github.workspace=${{ github.workspace }}"
+  r-15-g1:
+    needs: [r-14-p1]
+    if: always()
+    runs-on: ["planning-09-r-${{ github.run_id }}"]
+    timeout-minutes: 5
+    steps:
+      - name: the checkout action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: look (no-chain-with-checkout)
+        run: |
+          probe() {
+            ws="$GITHUB_WORKSPACE"
+            echo "RESULT job=$GITHUB_JOB tag=$1 runner=$RUNNER_NAME user=$(id -un 2>/dev/null || id -u) GITHUB_WORKSPACE=$ws pwd=$(pwd) real=$(pwd -P) link=$( [ -L "$ws" ] && readlink "$ws" || echo no-link) content=[$(ls -A | tr '\n' ' ')]"
+          }
+          probe no-chain-with-checkout
+          echo "RESULT job=$GITHUB_JOB tag=credential settings_of_the_checkout_action_that_git_finds_here=$(git config --name-only --get-regexp "^http\..*extraheader$" | wc -l) remote_can_be_read=$(git ls-remote --heads origin >/dev/null 2>&1 && echo yes || echo no)"
   sw-01-n0:
     runs-on: ["planning-09-sw-${{ github.run_id }}"]
     timeout-minutes: 5
@@ -1447,6 +1498,7 @@ jobs:
           }
           probe script-after-checkout
           echo "RESULT job=$GITHUB_JOB git_top=$(git rev-parse --show-toplevel) git_head=$(git log -1 --format=%h)"
+          echo "RESULT job=$GITHUB_JOB tag=credential settings_of_the_checkout_action_that_git_finds_here=$(git config --name-only --get-regexp "^http\..*extraheader$" | wc -l) remote_can_be_read=$(git ls-remote --heads origin >/dev/null 2>&1 && echo yes || echo no)"
           touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
       - name: an action of the kind composite, from the fetched code
         uses: ./planning-09/composite-action
@@ -1685,6 +1737,7 @@ jobs:
           }
           probe script-after-checkout
           echo "RESULT job=$GITHUB_JOB git_top=$(git rev-parse --show-toplevel) git_head=$(git log -1 --format=%h)"
+          echo "RESULT job=$GITHUB_JOB tag=credential settings_of_the_checkout_action_that_git_finds_here=$(git config --name-only --get-regexp "^http\..*extraheader$" | wc -l) remote_can_be_read=$(git ls-remote --heads origin >/dev/null 2>&1 && echo yes || echo no)"
           touch "m-$GITHUB_JOB" && echo "RESULT job=$GITHUB_JOB wrote m-$GITHUB_JOB" || echo "RESULT job=$GITHUB_JOB could not write m-$GITHUB_JOB"
       - name: an action of the kind composite, from the fetched code
         uses: ./planning-09/composite-action

@@ -11,7 +11,7 @@ set -u
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 . "$SRC/planning-09/lib.sh"
 RUN="$1"; WAIT="${2:-1800}"
-CLASSIC="w wr r"; CLASSIC_LAST="14-p1"
+CLASSIC="w wr r"; CLASSIC_LAST="15-g1"
 SETS="${3-sw sr}"; SETS_LAST="08-n2"
 prepare_machine
 mint_token || exit 1

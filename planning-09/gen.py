@@ -36,6 +36,10 @@ PROBE = [
 ]
 
 
+# Does git, in a later step, still find the credential that the checkout action stored for it? Only the number of settings is printed.
+CREDENTIAL = 'echo "RESULT job=$GITHUB_JOB tag=credential settings_of_the_checkout_action_that_git_finds_here=$(git config --name-only --get-regexp "^http\\..*extraheader$" | wc -l) remote_can_be_read=$(git ls-remote --heads origin >/dev/null 2>&1 && echo yes || echo no)"'
+
+
 def run_step(name, lines, extra=""):
     return f"      - name: {name}\n{extra}        run: |\n{ind(lines, 10)}\n"
 
@@ -73,7 +77,7 @@ def job(v, key, prev, steps, timeout=5, container=False):
     return out
 
 
-def jobs_for(v, count=14):
+def jobs_for(v, count=15):
     j = []
     # 01: no chain. The first job on the runner. It marks the normal folder.
     j.append(job(v, "01-n0", None, [probe_step("no-chain", [marker("")])]))
@@ -84,6 +88,7 @@ def jobs_for(v, count=14):
         f"      - name: the checkout action\n        uses: {CHECKOUT}\n",
         probe_step("script-after-checkout", [
             'echo "RESULT job=$GITHUB_JOB git_top=$(git rev-parse --show-toplevel) git_head=$(git log -1 --format=%h)"',
+            CREDENTIAL,
             marker("")]),
         "      - name: an action of the kind composite, from the fetched code\n        uses: ./planning-09/composite-action\n",
         f"      - name: an action of the kind javascript\n        uses: {REPO}/planning-09/js-action@{sha}\n",
@@ -157,6 +162,11 @@ def jobs_for(v, count=14):
             'echo "##[internal-set-repo-path repoFullName=$GITHUB_REPOSITORY;workspaceRepo=true]$RUNNER_WORKSPACE/alt"',
         ]),
         probe_step("after-the-internal-command", ['echo "RESULT job=$GITHUB_JOB github.workspace=${{ github.workspace }}"']),
+    ]))
+    # 15: no chain, with the checkout action: the control for the credential line of job 02
+    j.append(job(v, "15-g1", "14-p1", [
+        f"      - name: the checkout action\n        uses: {CHECKOUT}\n",
+        probe_step("no-chain-with-checkout", [CREDENTIAL]),
     ]))
     return "".join(j[:count])
 
