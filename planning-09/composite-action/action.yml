@@ -1,0 +1,9 @@
+name: planning-09-composite-action
+description: A test action of the kind composite. It prints where it works.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        echo "RESULT job=$GITHUB_JOB tag=composite pwd=$(pwd) real=$(pwd -P) action_path=$GITHUB_ACTION_PATH action_path_real=$(cd "$GITHUB_ACTION_PATH" && pwd -P)"
+        touch "m-$GITHUB_JOB-composite" && echo "RESULT job=$GITHUB_JOB tag=composite wrote m-$GITHUB_JOB-composite"

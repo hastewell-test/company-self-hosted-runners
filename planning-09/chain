@@ -1,0 +1,20 @@
+#!/bin/sh
+# Test of planning piece 09. Gives the job the working folder of the chain NAME.
+# The working folder becomes a link to the folder of the chain. The normal folder is kept next to it.
+set -eu
+name="${1:-}"
+case "$name" in ''|.*|*[!A-Za-z0-9._-]*) echo "CHAIN bad name"; exit 2;; esac
+ws="${GITHUB_WORKSPACE:?}"
+parent=$(dirname "$ws"); base=$(basename "$ws")
+cd "$parent"
+mkdir -p "_chains/$name"
+if [ -L "$base" ]; then
+  echo "CHAIN the working folder was a link to $(readlink "$base")"
+  rm "$base"
+elif [ -e "$base.normal" ]; then
+  echo "CHAIN conflict: a normal folder is kept aside and the working folder is no link"; exit 3
+else
+  mv "$base" "$base.normal"
+fi
+ln -s "_chains/$name" "$base"
+echo "CHAIN name=$name by=$(id -un 2>/dev/null || id -u) working_folder=$ws now_links_to=$(readlink "$base")"

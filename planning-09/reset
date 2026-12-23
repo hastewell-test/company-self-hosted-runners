@@ -1,0 +1,13 @@
+#!/bin/sh
+# Test of planning piece 09. Puts the normal working folder back.
+set -eu
+ws="${GITHUB_WORKSPACE:?}"
+parent=$(dirname "$ws"); base=$(basename "$ws")
+cd "$parent"
+if [ -L "$base" ]; then
+  was=$(readlink "$base"); rm "$base"
+  if [ -d "$base.normal" ]; then mv "$base.normal" "$base"; else mkdir "$base"; fi
+  echo "RESET job=${GITHUB_JOB:-?} by=$(id -un 2>/dev/null || id -u) the working folder was a link to $was, the normal folder is back"
+else
+  echo "RESET job=${GITHUB_JOB:-?} by=$(id -un 2>/dev/null || id -u) the working folder is the normal folder, nothing to do"
+fi

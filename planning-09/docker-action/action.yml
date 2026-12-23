@@ -1,0 +1,5 @@
+name: planning-09-docker-action
+description: A test action that runs in a container. It prints what it finds in its working folder.
+runs:
+  using: docker
+  image: Dockerfile
