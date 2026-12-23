@@ -35,7 +35,7 @@ one() { tr '\n' ' ' | tr -s ' ' | cut -c1-"${1:-300}"; }
 give() { $2 save "$1" | $3 load >/dev/null 2>&1 || echo "NOTE could not hand $1 to the next level"; }
 
 # sizeof "X": how many user numbers a container of this level holds.
-sizeof() { $1 run --rm $BUSY awk '{ s += $3 } END { print s }' /proc/self/uid_map 2>/dev/null; }
+sizeof() { $1 run --rm $LABELS $BUSY awk '{ s += $3 } END { print s }' /proc/self/uid_map 2>/dev/null; }
 
 # machine "XPREV" NAME GRANTS RANGES WORK [extra]
 #   GRANTS  privileged | small
@@ -177,7 +177,7 @@ probe2() { # LABEL "X" NAME
 
 # kmods LABEL: the kernel modules that are loaded, as a count and a check sum.
 kmods() {
-  m=$($X0 run --rm $BUSY cat /proc/modules 2>/dev/null | awk '{ print $1 }' | sort)
+  m=$($X0 run --rm $LABELS $BUSY cat /proc/modules 2>/dev/null | awk '{ print $1 }' | sort)
   echo "KMODS $1 count=$(echo "$m" | grep -c .) sum=$(echo "$m" | sha256sum | cut -c1-16)"
   echo "$m" > "$TMPD/kmods-$1.txt"
 }

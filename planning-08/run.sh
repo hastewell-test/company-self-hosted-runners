@@ -29,7 +29,7 @@ GV_SHA512=0017f87e94d855d103158a2d506933ba9ea047010d3edeaba5c8e93a6813a18c5fdb0e
 GVDIR=${GVDIR:-$TMPD/gv}
 if [ "$WHERE" = runner ]; then PROBE=${PROBE:-yes}; else PROBE=no; fi
 
-free_mb() { $X0 run --rm $BUSY df -m / 2>/dev/null | awk 'NR == 2 { print $4 }'; }
+free_mb() { $X0 run --rm $LABELS $BUSY df -m / 2>/dev/null | awk 'NR == 2 { print $4 }'; }
 disk() { echo "DISK $1 free-MB-of-the-disk-of-the-Docker-of-level-0=$(free_mb)"; }
 
 versions() {
@@ -47,8 +47,8 @@ versions() {
     $X0 image inspect "$img" >/dev/null 2>&1 || $X0 pull -q "$img" >/dev/null 2>&1 || echo "NOTE could not pull $img"
     echo "FACT image $($X0 image inspect --format '{{index .RepoTags 0}} {{index .RepoDigests 0}}' "$img" 2>&1 | one 200)"
   done
-  echo "FACT a container of level 0: uid_map=[$($X0 run --rm $BUSY cat /proc/self/uid_map 2>&1 | one 100)] kernel=$($X0 run --rm $BUSY uname -r 2>&1)"
-  echo "FACT inside the image: $($X0 run --rm --entrypoint sh $ROOTLESS -c 'echo "docker=$(dockerd --version)"; echo "rootlesskit=$(rootlesskit --version)"; echo "subuid=$(grep rootless /etc/subuid)"; echo "os=$(. /etc/os-release; echo $PRETTY_NAME)"' 2>&1 | one 300)"
+  echo "FACT a container of level 0: uid_map=[$($X0 run --rm $LABELS $BUSY cat /proc/self/uid_map 2>&1 | one 100)] kernel=$($X0 run --rm $LABELS $BUSY uname -r 2>&1)"
+  echo "FACT inside the image: $($X0 run --rm $LABELS --entrypoint sh $ROOTLESS -c 'echo "docker=$(dockerd --version)"; echo "rootlesskit=$(rootlesskit --version)"; echo "subuid=$(grep rootless /etc/subuid)"; echo "os=$(. /etc/os-release; echo $PRETTY_NAME)"' 2>&1 | one 300)"
 }
 
 work_setup() {
@@ -60,7 +60,7 @@ work_setup() {
   else
     WORK0=$P-work
     $X0 volume create $LABELS "$WORK0" >/dev/null; $X0 volume create $LABELS "$WORK0-open" >/dev/null
-    $X0 run --rm -v "$WORK0:/a" -v "$WORK0-open:/b" $BUSY sh -c 'chmod 755 /a; chmod 777 /b; echo from-level-0 > /a/from-level-0.txt; echo from-level-0 > /b/from-level-0.txt; ls -lnd /a /b' | awk '{ print $1, $3 ":" $4, $NF ";" }' | one 300; echo
+    $X0 run --rm $LABELS -v "$WORK0:/a" -v "$WORK0-open:/b" $BUSY sh -c 'chmod 755 /a; chmod 777 /b; echo from-level-0 > /a/from-level-0.txt; echo from-level-0 > /b/from-level-0.txt; ls -lnd /a /b' | awk '{ print $1, $3 ":" $4, $NF ";" }' | one 300; echo
   fi
 }
 owners0() {
@@ -69,8 +69,8 @@ owners0() {
     echo "OWNERS seen-from=level-0 /work-open: $( { ls -ln "$WORK0-open" | tail -n +2; sudo sh -c "ls -ln $WORK0-open/dir-*" 2>/dev/null | grep file; } | awk '{ print $3 ":" $4 " " $1 " " $NF ";" }' | one 900)"
     echo "RESULT level-0 the user of the job ($(id -u)) deletes the files that the levels wrote, without sudo: $(rm -rf "${WORK0:?}-open"/by-* "${WORK0:?}-open"/dir-* 2>&1 | one 300) left=[$(ls "$WORK0-open" | one 200)]"
   else
-    echo "OWNERS seen-from=level-0 /work-open: $($X0 run --rm -v "$WORK0-open:/w" $BUSY sh -c 'ls -ln /w | tail -n +2; ls -ln /w/dir-* 2>/dev/null | grep file' | awk '{ print $3 ":" $4 " " $1 " " $NF ";" }' | one 900)"
-    echo "OWNERS seen-from=level-0 /work: $($X0 run --rm -v "$WORK0:/w" $BUSY sh -c 'ls -ln /w | tail -n +2' | awk '{ print $3 ":" $4 " " $1 " " $NF ";" }' | one 700)"
+    echo "OWNERS seen-from=level-0 /work-open: $($X0 run --rm $LABELS -v "$WORK0-open:/w" $BUSY sh -c 'ls -ln /w | tail -n +2; ls -ln /w/dir-* 2>/dev/null | grep file' | awk '{ print $3 ":" $4 " " $1 " " $NF ";" }' | one 900)"
+    echo "OWNERS seen-from=level-0 /work: $($X0 run --rm $LABELS -v "$WORK0:/w" $BUSY sh -c 'ls -ln /w | tail -n +2' | awk '{ print $3 ":" $4 " " $1 " " $NF ";" }' | one 700)"
   fi
 }
 
@@ -93,8 +93,8 @@ controls() {
   [ "$PROBE" = yes ] || return 0
   say "the control of the probe: from a plain privileged container on the Docker of level 0"
   marker_setup
-  probe_run "CONTROL level-0 from=privileged-container" $X0 run --rm --privileged $BUSY
-  out=$($X0 run --rm -v /:/machine $BUSY sh -c "id -u; cat /machine$MARKER" 2>&1)
+  probe_run "CONTROL level-0 from=privileged-container" $X0 run --rm $LABELS --privileged $BUSY
+  out=$($X0 run --rm $LABELS -v /:/machine $BUSY sh -c "id -u; cat /machine$MARKER" 2>&1)
   if echo "$out" | grep -q "$MARKER_TEXT"; then r=read; else r=not-read; fi
   echo "PROBE2 CONTROL level-0 bind-mount-of-the-machine-of-the-job, asked from the Docker with root rights | result=$r"
 }
@@ -347,7 +347,7 @@ net_round() {
   done
   TARGETS="$TARGETS slirp-gateway-port-19001=10.0.2.2:19001 slirp-gateway-port-19002=10.0.2.2:19002 slirp-gateway-port-19003=10.0.2.2:19003 slirp-gateway-port-18001=10.0.2.2:18001"
   say "$nl: from a container of level 0 (for comparison)"
-  $X0 run --rm -e WHO="$nl level-0" -e TARGETS="$TARGETS" $BUSY sh -c "$(net_script)" 2>&1
+  $X0 run --rm $LABELS -e WHO="$nl level-0" -e TARGETS="$TARGETS" $BUSY sh -c "$(net_script)" 2>&1
   k=1
   while [ $k -le "$CN" ]; do
     eval "nx=\$CX_$k"
