@@ -407,16 +407,17 @@ mode_ways23() {
   kget "way-2 the ordinary user (1000) on the runner 1" m2user $X0 exec -u 1000 $P-m1
   kget "way-2 the other ordinary user (1002) on the runner 1" m2user $X0 exec -u 1002 $P-m1
   kget "way-2-comparison root directly on the runner 1" m2root $X0 exec -u 0 $P-m1
+  if [ "$MGR" = privileged ]; then KGR=--privileged; KL="full rights"; else KGR="--cap-add ALL --security-opt seccomp=unconfined"; KL="all capabilities and seccomp=unconfined"; fi
   for m in 1 2; do
     eval "kx=\$MX$m"
     $kx rm -f $P-k >/dev/null 2>&1
-    $kx run -d --name $P-k --privileged --user 0 --entrypoint sh $ROOTLESS -c 'apk add --no-cache keyutils >/dev/null 2>&1; exec sleep 3600' >/dev/null 2>&1
+    $kx run -d --name $P-k $KGR --user 0 --entrypoint sh $ROOTLESS -c 'apk add --no-cache keyutils >/dev/null 2>&1; exec sleep 3600' >/dev/null 2>&1
   done
   sleep 6
   kput c2root $MX2 exec -u 0 $P-k
-  kget "CONTROL way-3 root in a container with full rights of the Docker of the runner 2, a second process" c2root $MX2 exec -u 0 $P-k
-  kget "way-3 root in a container with full rights of the Docker of the runner 1" c2root $MX1 exec -u 0 $P-k
-  kget "way-3 root in a container with full rights of the Docker of the runner 1" m2user $MX1 exec -u 0 $P-k
+  kget "CONTROL way-3 root in a container with $KL of the Docker of the runner 2, a second process" c2root $MX2 exec -u 0 $P-k
+  kget "way-3 root in a container with $KL of the Docker of the runner 1" c2root $MX1 exec -u 0 $P-k
+  kget "way-3 root in a container with $KL of the Docker of the runner 1" m2user $MX1 exec -u 0 $P-k
   $X0 rm -f -v $P-m1 $P-m2 $P-s >/dev/null 2>&1
 }
 
