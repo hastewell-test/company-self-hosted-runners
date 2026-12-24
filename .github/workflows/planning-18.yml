@@ -1,0 +1,35 @@
+name: planning test 18 - the arrangements inside the wall
+
+on:
+  push:
+    branches:
+      - planning/18-arrangements-inside-the-wall
+    paths:
+      - .github/workflows/planning-18.yml
+      - planning-18/**
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.mode }} with ${{ matrix.grants }} on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-24.04, ubuntu-latest]
+        mode: [way1, ways23, claude]
+        grants: [privileged, small]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: fetch the branch
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+      - name: run
+        env:
+          RUNNER_LABEL: ${{ matrix.runner }}
+          OGR: ${{ matrix.grants }}
+          RGR: ${{ matrix.grants }}
+          MGR: ${{ matrix.grants }}
+          DGR: ${{ matrix.grants }}
+        run: sh planning-18/run.sh ${{ matrix.mode }}
