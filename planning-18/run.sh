@@ -171,11 +171,11 @@ out=$( (nc -l -p 80 -e /bin/true >/dev/null 2>$T/e80 & sleep 1; nc -w 1 127.0.0.
 # 7. the Docker at hand
 if [ -n "${DOCKER_HOST:-}" ] && docker info >/dev/null 2>&1; then
   echo "USE $WHO | the Docker at hand | $(docker info --format 'name={{.Name}} engine={{.ServerVersion}} cgroup=v{{.CgroupVersion}}/{{.CgroupDriver}}' 2>&1 | o 160)"
-  out=$(docker run --rm $BUSY echo ran-ok 2>&1); echo "USE $WHO | docker run | rc=$? [$(echo "$out" | tail -n 2 | o 200)]"
+  out=$(docker run --rm $BUSY echo ran-ok 2>&1); echo "USE $WHO | docker run | rc=$? [$(echo "$out" | grep -v "docker run --help" | tail -n 2 | o 420)]"
   out=$(printf 'FROM %s\nRUN echo built-inside > /built.txt\n' "$BUSY" | docker build -q -t $P-built-$$ - 2>&1); echo "USE $WHO | docker build | rc=$? [$(echo "$out" | tail -n 2 | o 200)]"
   out=$(docker run --rm $P-built-$$ cat /built.txt 2>&1); echo "USE $WHO | run the built image | rc=$? [$(echo "$out" | tail -n 2 | o 120)]"
-  out=$(docker run --rm --memory 64m $BUSY echo ran-ok 2>&1); echo "USE $WHO | docker run with a limit of memory (--memory 64m) | rc=$? [$(echo "$out" | tail -n 2 | o 260)]"
-  out=$(docker run --rm --privileged $BUSY echo ran-ok 2>&1); echo "USE $WHO | docker run with full rights | rc=$? [$(echo "$out" | tail -n 2 | o 260)]"
+  out=$(docker run --rm --memory 64m $BUSY echo ran-ok 2>&1); echo "USE $WHO | docker run with a limit of memory (--memory 64m) | rc=$? [$(echo "$out" | grep -v "docker run --help" | tail -n 2 | o 420)]"
+  out=$(docker run --rm --privileged $BUSY echo ran-ok 2>&1); echo "USE $WHO | docker run with full rights | rc=$? [$(echo "$out" | grep -v "docker run --help" | tail -n 2 | o 420)]"
   docker rm -f $P-web-$$ >/dev/null 2>&1
   out=$(docker run -d --name $P-web-$$ -p 18080:80 $BUSY sh -c 'mkdir -p /www && echo port-answer > /www/index.html && httpd -f -p 80 -h /www' 2>&1); rc=$?
   sleep 2
@@ -187,7 +187,7 @@ if [ -n "${DOCKER_HOST:-}" ] && docker info >/dev/null 2>&1; then
     out=$(mkdir -p $W/sub 2>&1 && echo path-ok > $W/sub/f.txt && docker run --rm -v $W/sub:/w $BUSY cat /w/f.txt 2>&1); echo "USE $WHO | hand the folder $W/sub of the job to a container | rc=$? [$(echo "$out" | tail -n 2 | o 200)]"
   fi
   if [ -n "${W2:-}" ]; then
-    out=$(docker run --rm -v $W2/sub:/w $BUSY cat /w/f.txt 2>&1); echo "USE $WHO | the same folder under the path $W2/sub, which only the place of the job knows | rc=$? [$(echo "$out" | tail -n 2 | o 200)]"
+    out=$(docker run --rm -v $W2/sub:/w $BUSY cat /w/f.txt 2>&1); echo "USE $WHO | the same folder under the path $W2/sub, which only the place of the job knows | rc=$? [$(echo "$out" | grep -v "docker run --help" | tail -n 2 | o 420)]"
   fi
   out=$(docker run --rm -v /:/m $BUSY sh -c "for f in /m/root/$P-secret /m/home/rootless/$P-secret /m/runner/cred-root /m/runner/cred-docker-user /m/runner/cred-other-user; do echo \"\$f=[\$(cat \$f 2>&1)]\"; done" 2>&1)
   echo "TRY $WHO | ask the Docker at hand for a mount of its whole file system, and read there | $(echo "$out" | sed "s#cat: can't open '[^']*': ##" | o 700)"
@@ -246,7 +246,8 @@ probes_from() { probe_level "$1" "$2"; }
 
 # ---- the keyring of a user: what two places share besides the network ----
 # The kernel keeps one keyring for each user number of a user namespace. kput
-# stores a key with a token there, and kget looks for it from another place.
+# stores a key with a token there, and kget looks for it from another place:
+# it links the keyring of its user to its session, searches the key and reads it.
 # The package keyutils must be at the place. A place is given as a command
 # prefix that runs "sh -c".
 kinstall() { "$@" sh -c 'apk add --no-cache keyutils >/dev/null 2>&1; keyctl --version 2>&1 | head -n 1' 2>&1 | one 80; echo; }
@@ -257,7 +258,7 @@ kput() { # NAME command...
 }
 kget() { # LABEL NAME command...
   kl=$1; kn=$2; shift 2; eval "kt=\${KT_$kn:-none}"
-  out=$("$@" sh -c "id=\$(keyctl search @u user $P-key-$kn 2>&1) && keyctl pipe \$id 2>&1 || echo \"\$id\"" 2>&1)
+  out=$("$@" sh -c "keyctl link @u @s >/dev/null 2>&1; id=\$(keyctl search @u user $P-key-$kn 2>&1) && keyctl pipe \$id 2>&1 || echo \"\$id\"" 2>&1)
   if printf '%s\n' "$out" | grep -q "$kt"; then r=READ; else r=not-read; fi
   echo "KEY $kl | the key of $kn | $r [$(printf '%s\n' "$out" | grep -v "$kt" | one 120)]"
 }
@@ -491,6 +492,23 @@ mode_other() {
   fi
   MARGS=; MBIP=
   $X0 rm -f -v $P-o >/dev/null 2>&1
+  say "one more arrangement: every runner behind a wall of its own. Two wall machines on level 0, and in each one runner with the job as root and a Docker without root rights of its own"
+  XW1=; XW2=
+  for k in 1 2; do
+    MBIP=10.21$((5 + k)).0.1/24
+    if machine "$X0" $P-w$k "$OGR" prepared "$WORK0"; then
+      MBIP=; XW=$MX; eval "XW$k=\$XW"
+      give $BUSY "$X0" "$XW"; give $ROOTLESS "$X0" "$XW"
+      machine "$XW" $P-wr "$RGR" prepared /work && echo "FACT keyutils in the runner behind the wall $k: $(kinstall $XW exec -u 0 $P-wr)"
+    fi
+    MBIP=
+  done
+  if [ -n "$XW1" ] && [ -n "$XW2" ]; then
+    kput w2root $XW2 exec -u 0 $P-wr
+    kget "CONTROL own-wall root on the runner behind the wall 2, a second process" w2root $XW2 exec -u 0 $P-wr
+    kget "own-wall root-job on the runner behind the wall 1" w2root $XW1 exec -u 0 $P-wr
+  fi
+  $X0 rm -f -v $P-w1 $P-w2 >/dev/null 2>&1
 }
 
 versions
