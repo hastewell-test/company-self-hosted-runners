@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-22.04, ubuntu-24.04, ubuntu-latest]
-        mode: [way1, ways23, claude]
+        mode: [way1, ways23, claude, other]
         grants: [privileged, small]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30

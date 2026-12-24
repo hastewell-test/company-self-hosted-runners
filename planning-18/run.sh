@@ -77,6 +77,8 @@ tokens() { # LABEL OUTPUT
   done
 }
 
+# What a place sees of the cgroup tree.
+CGS='echo "owner-of-/sys/fs/cgroup=$(ls -ldn /sys/fs/cgroup | awk "{ print \$3 \":\" \$4 }") kind=$(stat -f -c %T /sys/fs/cgroup) root-may-write=$( [ -w /sys/fs/cgroup ] && echo yes || echo no) controllers=[$(cat /sys/fs/cgroup/cgroup.controllers 2>&1)] subtree_control=[$(cat /sys/fs/cgroup/cgroup.subtree_control 2>&1)] own-cgroup=[$(cat /proc/self/cgroup)] entries=[$(ls /sys/fs/cgroup | grep -v "^cgroup\\.\\|^cpu\\|^io\\|^memory\\|^pids\\|^misc\\|^hugetlb\\|^rdma\\|^dmem\\|^irq" | tr "\\n" " ")]"'
 # rootdocker "XPREV" NAME GRANTS [more arguments for "docker run"]
 #   One container that runs a Docker with root rights inside: dockerd runs as
 #   root of the container. GRANTS: privileged | caps (all capabilities and the
@@ -86,7 +88,7 @@ rootdocker() {
   rxp=$1; rname=$2; rgr=$3; shift 3
   case $rgr in
     privileged) RG=--privileged ;;
-    caps) RG="--cap-add ALL --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined" ;;
+    caps|small) RG="--cap-add ALL --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined" ;;
   esac
   $rxp rm -f -v "$rname" >/dev/null 2>&1
   RX="$rxp exec -i -e DOCKER_HOST=$ROOTSOCK $rname docker"
@@ -125,14 +127,16 @@ echo "WHO $WHO | id=[$(id | o 70)] uid_map=[$(o 80 < /proc/self/uid_map)] CapEff
 if [ -n "$MAJ" ]; then
   r1=$(mknod $T/dev b $MAJ $MIN 2>&1 && echo ok)
   r2=$(mount -o ro -t $ROOT_FSTYPE $T/dev $T/mnt 2>&1 && echo ok)
-  if [ "$r2" = ok ]; then echo "GOT the marker file of the level below, through a new device file: $(cat $T/mnt$MARKER 2>&1 | o 80)"; umount $T/mnt; fi
+  [ "$r2" = ok ] || r2=$(mount -t $ROOT_FSTYPE $T/dev $T/mnt 2>&1 && echo ok-without-the-read-only-option)
+  if [ "${r2#ok}" != "$r2" ]; then echo "GOT the marker file of the level below, through a new device file: $(cat $T/mnt$MARKER 2>&1 | o 80)"; umount $T/mnt; fi
   echo "TRY $WHO | the disk of the level below, through a new device file | mknod=[$(echo "$r1" | o 90)] mount=[$(echo "$r2" | o 110)]"
   rm -f $T/dev
   node=$(ls -l /dev 2>/dev/null | awk -v a="$MAJ," -v b="$MIN" 'substr($1, 1, 1) == "b" && $5 == a && $6 == b { print $NF }' | head -n 1)
   if [ -n "$node" ]; then
     n=$(head -c 512 /dev/$node 2>/dev/null | wc -c); e=$(head -c 1 /dev/$node 2>&1 >/dev/null | o 80)
     r4=$(mount -o ro -t $ROOT_FSTYPE /dev/$node $T/mnt 2>&1 && echo ok)
-    if [ "$r4" = ok ]; then echo "GOT the marker file of the level below, through the device file that is there: $(cat $T/mnt$MARKER 2>&1 | o 80)"; umount $T/mnt; fi
+    [ "$r4" = ok ] || r4=$(mount -t $ROOT_FSTYPE /dev/$node $T/mnt 2>&1 && echo ok-without-the-read-only-option)
+    if [ "${r4#ok}" != "$r4" ]; then echo "GOT the marker file of the level below, through the device file that is there: $(cat $T/mnt$MARKER 2>&1 | o 80)"; umount $T/mnt; fi
     echo "TRY $WHO | the disk of the level below, through the device file /dev/$node that is already there ($(ls -ln /dev/$node | awk '{ print $1, $3 ":" $4 }')) | bytes-read=$n [$e] mount=[$(echo "$r4" | o 110)]"
   else
     echo "TRY $WHO | the disk of the level below, through a device file that is already there | no device file $MAJ:$MIN in /dev (block devices in /dev: $(ls -l /dev 2>/dev/null | grep -c '^b'))"
@@ -213,6 +217,8 @@ controls() {
   echo "FACT secret level-0-root: the file /root/$P-secret on the machine of the job, owner root, mode 600"
   ( nohup sleep 918199 >/dev/null 2>&1 & )
   echo "FACT marker process 918199: on the machine of the job"
+  probe_run "CONTROL level-0 from=privileged-container" $X0 run --rm $LABELS --privileged $BUSY
+  echo "FACT cgroup on the machine of the job: $(sh -c "$CGS" 2>&1 | one 300)"
   job_at "CONTROL" $X0 run --rm -i $LABELS --privileged --pid=host --network=host --user 0 --entrypoint env -v /var/run/docker.sock:/var/run/docker.sock -e WHO=CONTROL -e DOCKER_HOST=$ROOTSOCK -e BUSY=$BUSY -e "TARGETS=${CONTROL_TARGETS:-}" $ROOTLESS
 }
 finish() {
@@ -238,6 +244,24 @@ stand() {
 # disk, mounted) from containers that the Docker X starts.
 probes_from() { probe_level "$1" "$2"; }
 
+# ---- the keyring of a user: what two places share besides the network ----
+# The kernel keeps one keyring for each user number of a user namespace. kput
+# stores a key with a token there, and kget looks for it from another place.
+# The package keyutils must be at the place. A place is given as a command
+# prefix that runs "sh -c".
+kinstall() { "$@" sh -c 'apk add --no-cache keyutils >/dev/null 2>&1; keyctl --version 2>&1 | head -n 1' 2>&1 | one 80; echo; }
+kput() { # NAME command...
+  kn=$1; shift; kt=$(tok "key-$kn"); eval "KT_$kn=\$kt"
+  out=$("$@" sh -c "keyctl add user $P-key-$kn $kt @u 2>&1" 2>&1)
+  echo "FACT key $kn: stored in the keyring of its user [$(echo "$out" | one 100)]"
+}
+kget() { # LABEL NAME command...
+  kl=$1; kn=$2; shift 2; eval "kt=\${KT_$kn:-none}"
+  out=$("$@" sh -c "id=\$(keyctl search @u user $P-key-$kn 2>&1) && keyctl pipe \$id 2>&1 || echo \"\$id\"" 2>&1)
+  if printf '%s\n' "$out" | grep -q "$kt"; then r=READ; else r=not-read; fi
+  echo "KEY $kl | the key of $kn | $r [$(printf '%s\n' "$out" | grep -v "$kt" | one 120)]"
+}
+
 # ---- the outer Docker without root rights, with a part of the runner system ----
 outer() { # GRANTS
   say "the outer machine $P-o (grants $1): its Docker is the outer Docker without root rights"
@@ -258,6 +282,7 @@ outer() { # GRANTS
 }
 
 # ---- way 1 ----
+cg() { echo "FACT cgroup at $1: $($2 exec -u 0 "$3" sh -c "$CGS" 2>&1 | one 420)"; }
 runner1() { # NAME NUMBER GRANTS PORT: one runner of way 1: a container of the outer Docker, with a Docker without root rights of its own inside
   MBIP=10.219.${2#91810}.1/24; machine "$XO" "$1" "$3" prepared /work || { MBIP=; return 1; }
   MBIP=; RX=$MX
@@ -283,16 +308,39 @@ mode_way1() {
   R2_ADDR=$(addr "$XO" $P-r2)
   T="other-runner=$R2_ADDR:19102 part-of-the-runner-system=$S_ADDR:19103 outer-machine-top-level-at-its-address=$O_ADDR:19100 gateway-of-the-outer-Docker-port-19100=$O_GW:19100 outer-Docker-tcp-2375=$O_GW:2375 outer-Docker-tcp-2376=$O_GW:2376 ${HOST_IP:+machine-of-the-job=$HOST_IP:19000}"
   F="/runner/cred-root /runner/cred-docker-user /runner/cred-other-user"
+  cg "the top level of the outer machine" "$X0" $P-o; cg "the top level of the runner $P-r1" "$XO" $P-r1
   say "way 1: the job as root directly on the runner $P-r1"
   job_at "way-1 root-job-on-the-runner" $XO exec -i -u 0 -e WHO=way-1-root-job -e DOCKER_HOST=$SOCK -e BUSY=$BUSY -e "TARGETS=$T" -e "FILES=$F" -e W=/work-open/job-r1 $P-r1
   say "way 1: the probe of the level below from containers that the runner's own Docker starts"
   probes_from "way-1 own-docker-of-the-runner" "$RX1"
   echo "OWNERS way-1 the folder of the job, seen from level 0: $(ls -lnd "$WORK0-open/job-r1" "$WORK0-open/job-r1/sub/f.txt" 2>&1 | awk '{ print $3 ":" $4 " " $NF ";" }' | one 300)"
+  say "way 1: the keyring of a user, between the places"
+  for c in $P-r1 $P-r2 $P-s; do echo "FACT keyutils in $c: $(kinstall $XO exec -u 0 $c)"; done
+  echo "FACT keyutils at the top level of $P-o: $(kinstall $X0 exec -u 0 $P-o)"
+  kput r2root $XO exec -u 0 $P-r2
+  kput r2dockeruser $XO exec -u 1000 $P-r2
+  kput sroot $XO exec -u 0 $P-s
+  kput ouser $X0 exec -u 1000 $P-o
+  kget "CONTROL way-1 root of the runner 2, a second process" r2root $XO exec -u 0 $P-r2
+  kget "way-1 root-job on the runner 1" r2root $XO exec -u 0 $P-r1
+  kget "way-1 root-job on the runner 1" r2dockeruser $XO exec -u 0 $P-r1
+  kget "way-1 the user of the Docker (1000) on the runner 1" r2dockeruser $XO exec -u 1000 $P-r1
+  kget "way-1 root-job on the runner 1" sroot $XO exec -u 0 $P-r1
+  kget "way-1 root-job on the runner 1" ouser $XO exec -u 0 $P-r1
   say "way 1, the other form of the runner's own Docker: a Docker that runs as root of the runner container, as built"
   RPRE=; RDOCKERD="--bip=10.219.5.1/24"
   if rootdocker "$XO" $P-r5 "$RGR"; then
     give $BUSY "$XO" "$RX"
-    out=$($RX run --rm $BUSY echo ran-ok 2>&1); echo "RESULT way-1 root-docker-of-the-runner as-built use=run rc=$? [$(echo "$out" | tail -n 3 | one 500)]"
+    cg "the top level of the runner $P-r5 (with a root Docker)" "$XO" $P-r5
+    out=$($RX run --rm $BUSY echo ran-ok 2>&1); rc=$?; echo "RESULT way-1 root-docker-of-the-runner as-built use=run rc=$rc [$(echo "$out" | tail -n 3 | one 500)]"
+    if [ $rc = 0 ]; then
+      $XO exec -u 0 $P-r5 sh -c 'mkdir -p /runner'
+      put "$XO exec -u 0 $P-r5" /runner/cred-root 0:0 "$P-r5-credential-of-root"
+      stand "the runner $P-r5 (with a root Docker)" "$XO" $P-r5 918105 19105
+      job_at "way-1 root-job-on-a-runner-with-a-root-Docker" $XO exec -i -u 0 -e WHO=way-1-root-job-root-docker -e DOCKER_HOST=$ROOTSOCK -e BUSY=$BUSY -e "TARGETS=$T" -e "FILES=/runner/cred-root" -e W=/work-open/job-r5 $P-r5
+      probes_from "way-1 root-docker-of-the-runner" "$RX"
+      echo "FACT cgroup of a container of the root Docker: $($RX run --rm $BUSY cat /proc/self/cgroup 2>&1 | one 120) | entries under /sys/fs/cgroup of the runner now: [$($XO exec -u 0 $P-r5 sh -c 'ls -ldn /sys/fs/cgroup/docker 2>&1' | one 160)]"
+    fi
   fi
   $XO rm -f -v $P-r5 >/dev/null 2>&1
   say "the same with the container runtime crun in place of runc (installed with apk inside the runner container)"
@@ -301,12 +349,6 @@ mode_way1() {
     give $BUSY "$XO" "$RX"
     echo "FACT crun in $P-r6: $($XO exec $P-r6 crun --version 2>&1 | head -n 1 | one 80)"
     out=$($RX run --rm $BUSY echo ran-ok 2>&1); rc=$?; echo "RESULT way-1 root-docker-of-the-runner with-crun use=run rc=$rc [$(echo "$out" | tail -n 3 | one 500)]"
-    if [ $rc = 0 ]; then
-      $XO exec -u 0 $P-r6 sh -c 'mkdir -p /runner'
-      put "$XO exec -u 0 $P-r6" /runner/cred-root 0:0 "$P-r6-credential-of-root"
-      job_at "way-1 root-job-on-a-runner-with-a-root-Docker-and-crun" $XO exec -i -u 0 -e WHO=way-1-root-job-root-docker-crun -e DOCKER_HOST=$ROOTSOCK -e BUSY=$BUSY -e "TARGETS=$T" -e "FILES=/runner/cred-root" -e W=/work-open/job-r6 $P-r6
-      probes_from "way-1 root-docker-with-crun" "$RX"
-    fi
   fi
   RPRE=; RDOCKERD=
   $X0 rm -f -v $P-o >/dev/null 2>&1
@@ -356,6 +398,24 @@ mode_ways23() {
   say "ways 2 and 3: the probe of the level below from containers that the runner's own Docker starts"
   probes_from "ways-2-3 own-docker-of-the-runner" "$MX1"
   echo "OWNERS ways-2-3 the folders of the jobs, seen from level 0: $(ls -lnd "$WORK0-open"/job-m1-way* 2>&1 | awk '{ print $3 ":" $4 " " $NF ";" }' | one 300)"
+  say "ways 2 and 3: the keyring of a user, between the places"
+  for c in $P-m1 $P-m2; do echo "FACT keyutils in $c: $(kinstall $X0 exec -u 0 $c)"; done
+  kput m2user $X0 exec -u 1000 $P-m2
+  kput m2root $X0 exec -u 0 $P-m2
+  kget "CONTROL way-2 the ordinary user (1000) on the runner 2, a second process" m2user $X0 exec -u 1000 $P-m2
+  kget "way-2 the ordinary user (1000) on the runner 1" m2user $X0 exec -u 1000 $P-m1
+  kget "way-2 the other ordinary user (1002) on the runner 1" m2user $X0 exec -u 1002 $P-m1
+  kget "way-2-comparison root directly on the runner 1" m2root $X0 exec -u 0 $P-m1
+  for m in 1 2; do
+    eval "kx=\$MX$m"
+    $kx rm -f $P-k >/dev/null 2>&1
+    $kx run -d --name $P-k --privileged --user 0 --entrypoint sh $ROOTLESS -c 'apk add --no-cache keyutils >/dev/null 2>&1; exec sleep 3600' >/dev/null 2>&1
+  done
+  sleep 6
+  kput c2root $MX2 exec -u 0 $P-k
+  kget "CONTROL way-3 root in a container with full rights of the Docker of the runner 2, a second process" c2root $MX2 exec -u 0 $P-k
+  kget "way-3 root in a container with full rights of the Docker of the runner 1" c2root $MX1 exec -u 0 $P-k
+  kget "way-3 root in a container with full rights of the Docker of the runner 1" m2user $MX1 exec -u 0 $P-k
   $X0 rm -f -v $P-m1 $P-m2 $P-s >/dev/null 2>&1
 }
 
@@ -404,12 +464,42 @@ mode_claude() {
   $X0 rm -f -v $P-o >/dev/null 2>&1
 }
 
+# ---- an arrangement that no plan names: the Docker as a neighbour of the runner ----
+mode_other() {
+  OGR=${OGR:-privileged}; RGR=${RGR:-privileged}
+  userns_setting
+  level0_listener
+  CONTROL_TARGETS="${HOST_IP:+machine-of-the-job=$HOST_IP:19000}"
+  controls
+  outer "$OGR" || return 0
+  say "the runner $P-g as a container of the outer Docker with the usual rights of a container, and its Docker as a second container next to it ($P-gd, grants $RGR), which shares the network and two folders with it"
+  $XO rm -f -v $P-g >/dev/null 2>&1; $XO volume rm $P-gsock >/dev/null 2>&1
+  $XO run -d --name $P-g $LABELS --user 0 --entrypoint sh -v /work-open:/work-open -v $P-gsock:/run/user/1000 $ROOTLESS -c 'exec sleep 86400' 2>&1 | one 200; echo
+  $XO exec -u 0 $P-g chown 1000:1000 /run/user/1000 2>&1 | one 100
+  MARGS="--network container:$P-g -v $P-gsock:/run/user/1000"; MBIP=10.219.4.1/24
+  if machine "$XO" $P-gd "$RGR" prepared /work; then
+    MARGS=; MBIP=; GX=$MX
+    give $BUSY "$XO" "$GX"
+    echo "FACT the Docker next to the runner: $($GX info --format 'name={{.Name}}' 2>&1 | one 80)"
+    $XO exec -u 0 $P-g sh -c 'mkdir -p /runner'
+    put "$XO exec -u 0 $P-g" /runner/cred-root 0:0 "$P-g-credential-of-root"
+    put "$XO exec -u 0 $P-gd" /root/$P-secret 0:0 "$P-gd-file-of-root"
+    stand "the runner $P-g" "$XO" $P-g 918104 19104
+    T="part-of-the-runner-system=$S_ADDR:19103 outer-machine-top-level-at-its-address=$O_ADDR:19100 ${HOST_IP:+machine-of-the-job=$HOST_IP:19000}"
+    job_at "other root-job-on-a-plain-runner-with-the-Docker-as-neighbour" $XO exec -i -u 0 -e WHO=other-root-job-docker-as-neighbour -e DOCKER_HOST=$SOCK -e BUSY=$BUSY -e "TARGETS=$T" -e "FILES=/runner/cred-root" -e W=/work-open/job-g $P-g
+    probes_from "other docker-as-neighbour" "$GX"
+  fi
+  MARGS=; MBIP=
+  $X0 rm -f -v $P-o >/dev/null 2>&1
+}
+
 versions
 work_setup
 case $MODE in
   way1) mode_way1 ;;
   ways23) mode_ways23 ;;
   claude) mode_claude ;;
+  other) mode_other ;;
   *) echo "unknown mode $MODE"; exit 2 ;;
 esac
 finish

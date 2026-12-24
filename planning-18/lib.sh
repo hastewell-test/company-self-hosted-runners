@@ -1,4 +1,4 @@
-# planning test 18: shared helpers. Read with ". lib.sh" from run.sh. A copy of the helpers of planning test 08 (planning-08/lib.sh on its branch), changed only in the two names of the piece.
+# planning test 18: shared helpers. Read with ". lib.sh" from run.sh. A copy of the helpers of planning test 08 (planning-08/lib.sh on its branch), changed in the two names of the piece and in one place: machine() takes more arguments for "docker create" from the variable MARGS.
 # Written for a plain POSIX shell (dash on a runner of GitHub, the shell of
 # BusyBox in a container with the Docker client), so no arrays and no bashisms.
 #
@@ -54,7 +54,7 @@ machine() {
   [ "$mextra" = gvisor ] && cmd="$cmd --config-file=/etc/$P/daemon.json"
   [ -n "${MBIP:-}" ] && cmd="$cmd --bip=$MBIP"
   ms=$(now)
-  if ! out=$($mxp create --name "$mname" $LABELS $GR -e DOCKER_TLS_CERTDIR= -v "$mw1:/work" -v "$mw2:/work-open" $ROOTLESS $cmd 2>&1); then
+  if ! out=$($mxp create --name "$mname" $LABELS $GR ${MARGS:-} -e DOCKER_TLS_CERTDIR= -v "$mw1:/work" -v "$mw2:/work-open" $ROOTLESS $cmd 2>&1); then
     echo "RESULT machine=$mname grants=$mgr ranges=$mrg ready=no step=create error=[$(echo "$out" | one 400)]"; return 1
   fi
   size=$(sizeof "$mxp")
