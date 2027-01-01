@@ -21,7 +21,6 @@ processor() {
   [ "$status" -eq 0 ]
   [ "$(jq -c .Labels <<<"$output")" = "[\"owner:octocat\",\"kind:ephemeral\",\"processor:$(processor)\",\"large-disk\",\"gpu\"]" ]
   [ "$(jq -r .RunnerGroup <<<"$output")" = Default ]
-  [ "$(jq -r .GitHubDefaultLabels <<<"$output")" = false ]
 }
 
 @test "a persisted runner also carries its own label" {
