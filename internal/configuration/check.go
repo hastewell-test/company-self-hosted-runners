@@ -1,0 +1,318 @@
+package configuration
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/distribution/reference"
+)
+
+// DefaultRunnerGroup is the runner group when an organization names none.
+const DefaultRunnerGroup = "Default"
+
+// ReservedLabelWords are the words of the labels that the runner system makes
+// itself. A free label may not start with one of them and a colon.
+var ReservedLabelWords = []string{"owner", "kind", "processor", "runner"}
+
+// maxLabelLength is the longest label that GitHub takes.
+const maxLabelLength = 256
+
+func (f fileForm) check(folder string) (Configuration, error) {
+	var c Configuration
+	var err error
+	if c.GitHub, err = f.GitHub.check(folder); err != nil {
+		return Configuration{}, err
+	}
+	if c.Runners, err = f.Runners.check(); err != nil {
+		return Configuration{}, err
+	}
+	if c.Slots, err = f.Slots.check(); err != nil {
+		return Configuration{}, err
+	}
+	if c.Computer, err = f.Computer.check(); err != nil {
+		return Configuration{}, err
+	}
+	if c.Cache, err = f.Cache.check(folder); err != nil {
+		return Configuration{}, err
+	}
+	return c, nil
+}
+
+func (g *gitHubForm) check(folder string) (GitHub, error) {
+	if g == nil {
+		return GitHub{}, errors.New("the setting \"github\" is missing")
+	}
+	var out GitHub
+	switch {
+	case g.Organization != nil && g.Repository != nil:
+		return GitHub{}, errors.New("\"github\" takes either \"organization\" or \"repository\", not both")
+	case g.Organization != nil:
+		if err := checkLogin(*g.Organization); err != nil {
+			return GitHub{}, fmt.Errorf("\"github.organization\": %w", err)
+		}
+		out.Organization = *g.Organization
+		out.RunnerGroup = DefaultRunnerGroup
+		if g.RunnerGroup != nil {
+			if strings.TrimSpace(*g.RunnerGroup) == "" {
+				return GitHub{}, errors.New("\"github.runner-group\" is empty")
+			}
+			out.RunnerGroup = *g.RunnerGroup
+		}
+	case g.Repository != nil:
+		repository, err := parseRepository(*g.Repository)
+		if err != nil {
+			return GitHub{}, fmt.Errorf("\"github.repository\": %w", err)
+		}
+		out.Repository = repository
+		if g.RunnerGroup != nil {
+			return GitHub{}, errors.New("\"github.runner-group\" exists only with \"github.organization\"")
+		}
+	default:
+		return GitHub{}, errors.New("\"github\" needs \"organization\" or \"repository\"")
+	}
+	if g.App == nil {
+		return GitHub{}, errors.New("the setting \"github.app\" is missing")
+	}
+	if g.App.ClientID == nil || strings.TrimSpace(*g.App.ClientID) == "" {
+		return GitHub{}, errors.New("the setting \"github.app.client-id\" is missing")
+	}
+	out.App.ClientID = *g.App.ClientID
+	keyFile, err := requiredPath(g.App.PrivateKeyFile, "github.app.private-key-file", folder)
+	if err != nil {
+		return GitHub{}, err
+	}
+	out.App.PrivateKeyFile = keyFile
+	return out, nil
+}
+
+func (r runnersForm) check() (Runners, error) {
+	var out Runners
+	if r.Owner != nil {
+		if err := checkLogin(*r.Owner); err != nil {
+			return Runners{}, fmt.Errorf("\"runners.owner\": %w", err)
+		}
+		out.Owner = *r.Owner
+	}
+	for _, label := range r.Labels {
+		if err := checkFreeLabel(label); err != nil {
+			return Runners{}, fmt.Errorf("\"runners.labels\": %w", err)
+		}
+	}
+	out.Labels = r.Labels
+	if r.GitHubDefaultLabels != nil {
+		out.GitHubDefaultLabels = *r.GitHubDefaultLabels
+	}
+	return out, nil
+}
+
+func (s *slotsForm) check() (Slots, error) {
+	if s == nil {
+		return Slots{}, errors.New("the setting \"slots\" is missing")
+	}
+	if s.Ephemeral == nil {
+		return Slots{}, errors.New("the setting \"slots.ephemeral\" is missing")
+	}
+	if *s.Ephemeral < 0 {
+		return Slots{}, errors.New("\"slots.ephemeral\" cannot be negative")
+	}
+	out := Slots{Ephemeral: *s.Ephemeral}
+	seen := map[string]bool{}
+	for i, slot := range s.Persisted {
+		if slot.Name == nil || strings.TrimSpace(*slot.Name) == "" {
+			return Slots{}, fmt.Errorf("\"slots.persisted\", entry %d: the setting \"name\" is missing", i+1)
+		}
+		name := *slot.Name
+		// The name becomes the label "runner:<name>", which only this runner carries.
+		if err := checkLabelText("runner:" + name); err != nil {
+			return Slots{}, fmt.Errorf("\"slots.persisted\", name %q: %w", name, err)
+		}
+		key := strings.ToLower(name) // GitHub treats labels without case
+		if seen[key] {
+			return Slots{}, fmt.Errorf("\"slots.persisted\": the name %q is given twice; each persisted runner needs its own name", name)
+		}
+		seen[key] = true
+		out.Persisted = append(out.Persisted, PersistedSlot{Name: name})
+	}
+	return out, nil
+}
+
+func (c computerForm) check() (Computer, error) {
+	var out Computer
+	if c.StartWithComputer != nil {
+		out.StartWithComputer = *c.StartWithComputer
+	}
+	if c.Limits.Processors != nil {
+		if *c.Limits.Processors <= 0 {
+			return Computer{}, errors.New("\"computer.limits.processors\" must be more than 0")
+		}
+		out.Limits.Processors = *c.Limits.Processors
+	}
+	if c.Limits.Memory != nil {
+		size, err := parseSize(*c.Limits.Memory)
+		if err != nil {
+			return Computer{}, fmt.Errorf("\"computer.limits.memory\": %w", err)
+		}
+		out.Limits.MemoryBytes = size
+	}
+	return out, nil
+}
+
+func (c cacheForm) check(folder string) (Cache, error) {
+	var out Cache
+	if c.Size != nil {
+		size, err := parseSize(*c.Size)
+		if err != nil {
+			return Cache{}, fmt.Errorf("\"cache.size\": %w", err)
+		}
+		out.SizeBytes = size
+	}
+	registries := map[string]bool{}
+	for i, login := range c.Logins {
+		where := fmt.Sprintf("\"cache.logins\", entry %d", i+1)
+		if login.Registry == nil || strings.TrimSpace(*login.Registry) == "" {
+			return Cache{}, fmt.Errorf("%s: the setting \"registry\" is missing", where)
+		}
+		registry := *login.Registry
+		if strings.ContainsAny(registry, "/ ") {
+			return Cache{}, fmt.Errorf("%s: %q is not a registry host", where, registry)
+		}
+		if registries[strings.ToLower(registry)] {
+			return Cache{}, fmt.Errorf("\"cache.logins\": the registry %q has more than one login", registry)
+		}
+		registries[strings.ToLower(registry)] = true
+		if login.Username == nil || strings.TrimSpace(*login.Username) == "" {
+			return Cache{}, fmt.Errorf("%s: the setting \"username\" is missing", where)
+		}
+		tokenFile, err := requiredPath(login.TokenFile, "token-file", folder)
+		if err != nil {
+			return Cache{}, fmt.Errorf("%s: %w", where, err)
+		}
+		out.Logins = append(out.Logins, Login{Registry: registry, Username: *login.Username, TokenFile: tokenFile})
+	}
+	for i, image := range c.NamedImages.Fetched {
+		fetched, err := image.check()
+		if err != nil {
+			return Cache{}, fmt.Errorf("\"cache.named-images.fetched\", entry %d: %w", i+1, err)
+		}
+		out.NamedImages.Fetched = append(out.NamedImages.Fetched, fetched)
+	}
+	for i, image := range c.NamedImages.Built {
+		built, err := image.check(folder)
+		if err != nil {
+			return Cache{}, fmt.Errorf("\"cache.named-images.built\", entry %d: %w", i+1, err)
+		}
+		out.NamedImages.Built = append(out.NamedImages.Built, built)
+	}
+	return out, nil
+}
+
+func (f fetchedImageForm) check() (FetchedImage, error) {
+	if f.Name == nil || strings.TrimSpace(*f.Name) == "" {
+		return FetchedImage{}, errors.New("the setting \"name\" is missing")
+	}
+	named, err := reference.ParseNormalizedNamed(*f.Name)
+	if err != nil {
+		return FetchedImage{}, fmt.Errorf("%q is not an image name: %w", *f.Name, err)
+	}
+	out := FetchedImage{Name: named.Name()}
+	tagged, hasTag := named.(reference.Tagged)
+	digested, hasDigest := named.(reference.Digested)
+	switch {
+	case hasTag && hasDigest:
+		return FetchedImage{}, fmt.Errorf("%q names a tag and a digest; give one version only", *f.Name)
+	case hasTag:
+		out.Version = tagged.Tag()
+	case hasDigest:
+		out.Version = digested.Digest().String()
+	}
+	return out, nil
+}
+
+func (b builtImageForm) check(folder string) (BuiltImage, error) {
+	if b.Name == nil || strings.TrimSpace(*b.Name) == "" {
+		return BuiltImage{}, errors.New("the setting \"name\" is missing")
+	}
+	name := *b.Name
+	// The name of a built image must start with a registry host, so that it
+	// never means a public image of Docker Hub without the person writing it.
+	named, err := reference.ParseNamed(name)
+	if err != nil {
+		if errors.Is(err, reference.ErrNameNotCanonical) {
+			return BuiltImage{}, fmt.Errorf("%q must start with a registry host, such as \"registry.example.com/\" or \"docker.io/\"", name)
+		}
+		return BuiltImage{}, fmt.Errorf("%q is not an image name: %w", name, err)
+	}
+	if _, ok := named.(reference.NamedTagged); ok {
+		return BuiltImage{}, fmt.Errorf("%q is named with a version; a built image is named without one", name)
+	}
+	if _, ok := named.(reference.Digested); ok {
+		return BuiltImage{}, fmt.Errorf("%q is named with a version; a built image is named without one", name)
+	}
+	recipe, err := requiredPath(b.Recipe, "recipe", folder)
+	if err != nil {
+		return BuiltImage{}, err
+	}
+	return BuiltImage{Name: named.Name(), Recipe: recipe}, nil
+}
+
+// checkLogin checks the form of a GitHub login of a user or an organization.
+func checkLogin(login string) error {
+	if login == "" {
+		return errors.New("it is empty")
+	}
+	for _, r := range login {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
+			return fmt.Errorf("%q is not a GitHub login", login)
+		}
+	}
+	return nil
+}
+
+func parseRepository(text string) (Repository, error) {
+	owner, name, found := strings.Cut(text, "/")
+	if !found || name == "" || strings.Contains(name, "/") {
+		return Repository{}, fmt.Errorf("%q must be written as \"owner/name\"", text)
+	}
+	if err := checkLogin(owner); err != nil {
+		return Repository{}, err
+	}
+	return Repository{Owner: owner, Name: name}, nil
+}
+
+func checkFreeLabel(label string) error {
+	if err := checkLabelText(label); err != nil {
+		return err
+	}
+	lower := strings.ToLower(label)
+	for _, word := range ReservedLabelWords {
+		if strings.HasPrefix(lower, word+":") {
+			return fmt.Errorf("the label %q starts with %q, which the runner system uses for the labels it makes", label, word+":")
+		}
+	}
+	return nil
+}
+
+// checkLabelText checks what GitHub takes as a label.
+func checkLabelText(label string) error {
+	switch {
+	case strings.TrimSpace(label) == "":
+		return errors.New("a label is empty")
+	case strings.Contains(label, ","):
+		return fmt.Errorf("the label %q holds a comma", label)
+	case len(label) > maxLabelLength:
+		return fmt.Errorf("the label %q is longer than %d characters", label, maxLabelLength)
+	}
+	return nil
+}
+
+func requiredPath(value *string, setting, folder string) (string, error) {
+	if value == nil || strings.TrimSpace(*value) == "" {
+		return "", fmt.Errorf("the setting %q is missing", setting)
+	}
+	if filepath.IsAbs(*value) {
+		return filepath.Clean(*value), nil
+	}
+	return filepath.Join(folder, *value), nil
+}
