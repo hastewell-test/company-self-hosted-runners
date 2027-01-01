@@ -90,7 +90,7 @@ runner_is() { # <id> <online|offline|absent>
 }
 
 @test "a persisted runner that is made to take no new jobs carries no label any more" {
-  name=$(unique_name persisted)
+  name=$(unique_name no-new-jobs)
   run driver register-persisted "$file" "$name" "$record" "$BATS_TEST_TMPDIR/token"
   mapfile -t arguments < <(jq -r '.arguments[]' <<<"$output")
   folder=$(runner_folder "$name")
