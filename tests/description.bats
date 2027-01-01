@@ -42,8 +42,7 @@ processor() {
   file=$( { minimal_configuration; printf 'runners:\n  github-default-labels: true\n'; } | write_configuration)
   run driver describe "$file" ephemeral
   [ "$status" -eq 0 ]
-  [ "$(jq -r .GitHubDefaultLabels <<<"$output")" = true ]
-  [ "$(jq -r .GitHubProcessorLabel <<<"$output")" = "$(processor | tr a-z A-Z)" ]
+  [ "$(jq -c '.Labels[-3:]' <<<"$output")" = "[\"self-hosted\",\"Linux\",\"$(processor | tr a-z A-Z)\"]" ]
 }
 
 @test "at a repository, the runners have no runner group" {

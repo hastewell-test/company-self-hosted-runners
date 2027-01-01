@@ -4,7 +4,8 @@
 // The labels that the runner system makes are a word and a value joined by a
 // colon: "owner:<login>", "kind:ephemeral" or "kind:persisted",
 // "processor:x64" or "processor:arm64", and for each persisted runner
-// "runner:<its name>". The free labels of the person come after them.
+// "runner:<its name>". The free labels of the person come after them, and
+// GitHub's default labels when the setting asks for them.
 package description
 
 import (
@@ -29,12 +30,6 @@ type Description struct {
 	Labels []string
 	// RunnerGroup is empty when the runners are registered at a repository.
 	RunnerGroup string
-	// GitHubDefaultLabels says whether the runner also carries the default
-	// labels of GitHub ("self-hosted", the operating system, the processor).
-	GitHubDefaultLabels bool
-	// GitHubProcessorLabel is GitHub's own default label for the processor
-	// kind, "X64" or "ARM64".
-	GitHubProcessorLabel string
 }
 
 // Describer makes the descriptions of the runners from the configuration.
@@ -68,7 +63,7 @@ func OwnLabel(name string) string {
 	return "runner:" + name
 }
 
-// describe puts the labels together: the made labels first, then the free ones.
+// describe puts the labels together.
 func (d Describer) describe(kind Kind, name string) Description {
 	var labels []string
 	if owner := d.configuration.Runners.Owner; owner != "" {
@@ -79,12 +74,10 @@ func (d Describer) describe(kind Kind, name string) Description {
 		labels = append(labels, OwnLabel(name))
 	}
 	labels = append(labels, d.configuration.Runners.Labels...)
-	return Description{
-		Labels:               labels,
-		RunnerGroup:          d.configuration.GitHub.RunnerGroup,
-		GitHubDefaultLabels:  d.configuration.Runners.GitHubDefaultLabels,
-		GitHubProcessorLabel: strings.ToUpper(d.processor),
+	if d.configuration.Runners.GitHubDefaultLabels {
+		labels = append(labels, "self-hosted", "Linux", strings.ToUpper(d.processor))
 	}
+	return Description{Labels: labels, RunnerGroup: d.configuration.GitHub.RunnerGroup}
 }
 
 // processorLabel gives GitHub's name for a processor kind of Go.

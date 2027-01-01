@@ -71,7 +71,7 @@ func (r *Registrar) RegisterEphemeral(ctx context.Context, name string, d descri
 	request := github.CreateJITConfigRequest{
 		Name:          name,
 		RunnerGroupID: groupID,
-		Labels:        labelsForGitHub(d),
+		Labels:        d.Labels,
 	}
 	var config *github.JITRunnerConfig
 	if r.place.Repository.IsSet() {
@@ -88,6 +88,10 @@ func (r *Registrar) RegisterEphemeral(ctx context.Context, name string, d descri
 // RegisterPersisted gives what registers a persisted runner with the given
 // name. The update of the runner application is off, because the runner system
 // brings the newest one itself. GitHub turns it off for an ephemeral runner.
+//
+// The runner application never adds GitHub's default labels by itself, because
+// GitHub would keep those as read-only, and TakeNoNewJobs could not remove
+// them. The description holds them when the setting asks for them.
 func (r *Registrar) RegisterPersisted(ctx context.Context, name string, d description.Description) (Persisted, error) {
 	var token *github.RegistrationToken
 	var err error
@@ -104,13 +108,11 @@ func (r *Registrar) RegisterPersisted(ctx context.Context, name string, d descri
 		"--url", r.url(),
 		"--name", name,
 		"--labels", strings.Join(d.Labels, ","),
+		"--no-default-labels",
 		"--disableupdate",
 	}
 	if d.RunnerGroup != "" {
 		arguments = append(arguments, "--runnergroup", d.RunnerGroup)
-	}
-	if !d.GitHubDefaultLabels {
-		arguments = append(arguments, "--no-default-labels")
 	}
 	return Persisted{Token: token.GetToken(), Arguments: arguments}, nil
 }
@@ -266,16 +268,6 @@ func (r *Registrar) url() string {
 		return "https://github.com/" + r.place.Repository.String()
 	}
 	return "https://github.com/" + r.place.Organization
-}
-
-// labelsForGitHub adds GitHub's default labels when the setting asks for them.
-// The registration step of the runner application adds them by itself; a
-// just-in-time runner gets only the labels that the request names.
-func labelsForGitHub(d description.Description) []string {
-	if !d.GitHubDefaultLabels {
-		return d.Labels
-	}
-	return append([]string{"self-hosted", "Linux", d.GitHubProcessorLabel}, d.Labels...)
 }
 
 // fromGitHub takes from GitHub's answer what the runner system uses.

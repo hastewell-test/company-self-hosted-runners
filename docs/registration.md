@@ -20,6 +20,8 @@ A stop waits for the running jobs, and no new job may start meanwhile.
 
 For a persisted runner, the runner system removes all of its labels on GitHub. A job finds a runner only through labels, so GitHub gives this runner no new job, and the job that it has goes on. When that job has ended, the registration can be removed.
 
+GitHub's own default labels could not be removed if the runner application added them, because GitHub keeps those as read-only. So the runner system names them itself, like every other label, when the setting asks for them.
+
 An ephemeral runner needs no such step, because it never takes a second job. One that still waits is removed at once. GitHub refuses to remove a runner that has a job, so a job that came in the same moment is not lost.
 
 ## After a hard stop

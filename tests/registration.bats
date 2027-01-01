@@ -93,7 +93,8 @@ runner_is() { # <id> <online|offline|absent>
   [ "$(driver find "$file" "$name" | jq -r '.runner.ID')" = "$id" ]
 }
 
-@test "a persisted runner that is made to take no new jobs carries no label any more" {
+@test "a persisted runner that is made to take no new jobs carries no label any more, also no default label of GitHub" {
+  sed -i 's/^runners:$/&\n  github-default-labels: true/' "$file"
   name=$(unique_name no-new-jobs)
   run driver register-persisted "$file" "$name" "$record" "$BATS_TEST_TMPDIR/token"
   mapfile -t arguments < <(jq -r '.arguments[]' <<<"$output")
@@ -101,6 +102,8 @@ runner_is() { # <id> <online|offline|absent>
   (cd "$folder" && ACTIONS_RUNNER_INPUT_TOKEN="$(cat "$BATS_TEST_TMPDIR/token")" ./config.sh "${arguments[@]}" >"$folder.config.log" 2>&1)
   id=$(driver find "$file" "$name" | jq -r '.runner.ID')
   driver set-id "$file" "$name" "$record" "$id"
+  run driver get "$file" "$id"
+  jq -e '.runner.Labels | index("self-hosted") != null and index("Linux") != null' <<<"$output"
   run driver take-no-new-jobs "$file" "$id"
   [ "$status" -eq 0 ]
   run driver get "$file" "$id"
