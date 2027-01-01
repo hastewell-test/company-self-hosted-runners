@@ -1,187 +1,214 @@
 #!/usr/bin/env bats
-# Registering the runners on GitHub: both kinds register with their labels,
-# a persisted runner comes back as itself, a runner is made to take no new
-# jobs and is removed, and a start cleans what a hard stop left behind.
+# Registering the runners on GitHub: both kinds register for one job with their
+# labels, a persisted runner registers anew on the same machine, a start cleans
+# what a hard stop left behind, and no runner of somebody else is removed.
 
 load helpers
 load github
 
+# setup_file builds the test driver and the machine of the runners once.
 setup_file() {
   require_github
   build_driver
-  download_runner
+  build_basic_environment
 }
 
+# teardown_file removes the image of the machine.
+teardown_file() {
+  remove_basic_environment
+}
+
+# setup makes a configuration with one slot of each kind, and two records: ours
+# and the one of another runner system.
 setup() {
   require_github
-  record="$BATS_TEST_TMPDIR/record"
-  mkdir -p "$record"
-  file=$(github_configuration < <(printf 'runners:\n  owner: test-owner\n  labels: [test-free]\nslots:\n  ephemeral: 1\n  persisted:\n    - name: %s\n' "$(unique_name persisted)") | write_configuration)
+  slot="test-${GITHUB_RUN_ID:-local}-$(uname -m)-$BATS_TEST_NUMBER"
+  file=$(github_configuration < <(printf 'runners:\n  owner: test-owner\n  labels: [test-free]\nslots:\n  ephemeral: 1\n  persisted:\n    - name: %s\n' "$slot") | write_configuration)
+  ours="$BATS_TEST_TMPDIR/ours"
+  others="$BATS_TEST_TMPDIR/others"
+  mkdir -p "$ours" "$others"
+  : > "$BATS_TEST_TMPDIR/registered"
+  : > "$BATS_TEST_TMPDIR/machines"
 }
 
+# teardown removes the machines and the runners of the test, also after a
+# failure.
 teardown() {
-  for pid_file in "$BATS_FILE_TMPDIR"/runners/*.pid; do
-    [ -e "$pid_file" ] && stop_runner "${pid_file%.pid}"
-  done
-  # Remove every runner that this test registered, also after a failure.
-  for entry in $(jq -r '.[] | "\(.name)"' "$record/registered-runners.json" 2>/dev/null); do
-    id=$(driver find "$file" "$entry" | jq -r '.runner.ID')
-    [ "$id" != 0 ] && driver remove "$file" "$id" || true
-  done
-  for extra in "${extra_runners[@]}"; do driver remove "$file" "$extra" || true; done
+  local machine record name
+  while read -r machine; do docker rm --force "$machine" >/dev/null; done < "$BATS_TEST_TMPDIR/machines"
+  while read -r record name; do
+    jq -e --arg n "$name" 'any(.[]; .name == $n)' "$record/registered-runners.json" >/dev/null || continue
+    driver remove "$file" "$record" "$name"
+  done < "$BATS_TEST_TMPDIR/registered"
 }
 
-runner_is() { # <id> <online|offline|absent>
-  local answer
-  answer=$(driver get "$file" "$1") || return 1
-  case "$2" in
-    online) jq -e '.found and .runner.Online' <<<"$answer" >/dev/null ;;
-    offline) jq -e '.found and (.runner.Online | not)' <<<"$answer" >/dev/null ;;
-    absent) jq -e '.found | not' <<<"$answer" >/dev/null ;;
-  esac
+# register <record> ephemeral | persisted <slot> registers a runner. It sets
+# $name to its name, and $jit to the file with its configuration.
+register() {
+  local record=$1
+  shift
+  jit=$(mktemp "$BATS_TEST_TMPDIR/jit-XXXXXX")
+  name=$(driver register "$file" "$record" "$jit" "$@" | jq -r .name)
+  [ -n "$name" ]
+  echo "$record $name" >> "$BATS_TEST_TMPDIR/registered"
 }
 
-@test "an ephemeral runner registers just in time with its labels and comes online" {
-  name=$(unique_name ephemeral)
-  run driver register-ephemeral "$file" "$name" "$record" "$BATS_TEST_TMPDIR/jit"
-  [ "$status" -eq 0 ]
-  id=$(jq -r .id <<<"$output")
-  [ "$(jq -r '.[0].id' "$record/registered-runners.json")" = "$id" ]
-  [ "$(jq -r '.[0].kind' "$record/registered-runners.json")" = ephemeral ]
+# start_machine starts a machine in which no runner runs yet, and sets $machine
+# to its name.
+start_machine() {
+  machine=$(docker run --detach "$IMAGE" sleep infinity)
+  echo "$machine" >> "$BATS_TEST_TMPDIR/machines"
+}
 
+# start_runner <machine> <file> starts GitHub's runner application in a machine
+# with the configuration in the file.
+start_runner() {
+  docker exec --detach "$1" ./run.sh --jitconfig "$(cat "$2")"
+}
+
+# on_github <name> prints a runner as GitHub lists it, and nothing when GitHub
+# does not list it.
+on_github() {
+  driver runners-on-github "$file" | jq -c --arg n "$1" '.[]? | select(.name == $n)'
+}
+
+# is_online <name> says whether GitHub lists the runner as online.
+is_online() {
+  [ "$(on_github "$1" | jq -r .status)" = online ]
+}
+
+# record_holds <record> <names as JSON> says whether the record holds these
+# runners and no other.
+record_holds() {
+  [ "$(jq -c '[.[]?.name] | sort' "$1/registered-runners.json")" = "$(jq -c sort <<<"$2")" ]
+}
+
+# labels_of <name> prints the labels of a runner on GitHub, in order.
+labels_of() {
+  on_github "$1" | jq -c '[.labels[].name] | sort'
+}
+
+@test "an ephemeral runner registers for one job, with its labels and no update, and is removed" {
+  register "$ours" ephemeral
+  [[ "$name" == ephemeral-* ]]
+  [ "$(jq -r '.[0].id' "$ours/registered-runners.json")" = "$(on_github "$name" | jq -r .id)" ]
   # GitHub does not write down that the update of such a runner is off.
-  settings=$(base64 -d "$BATS_TEST_TMPDIR/jit" | jq -r '.[".runner"]' | base64 -d)
+  settings=$(base64 -d "$jit" | jq -r '.[".runner"]' | base64 -d)
   [ "$(jq -r .DisableUpdate <<<"$settings")" = True ]
+  [ "$(jq -r .Ephemeral <<<"$settings")" = True ]
+  [ "$(labels_of "$name")" = "$(jq -nc --arg p "processor:$(processor)" '["owner:test-owner","kind:ephemeral",$p,"test-free"] | sort')" ]
 
-  folder=$(runner_folder "$name")
-  start_runner "$folder" --jitconfig "$(cat "$BATS_TEST_TMPDIR/jit")"
-  wait_until 120 runner_is "$id" online
-
-  run driver get "$file" "$id"
-  labels=$(jq -c '.runner.Labels | sort' <<<"$output")
-  expected=$(jq -nc --arg p "processor:$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')" '["owner:test-owner","kind:ephemeral",$p,"test-free"] | sort')
-  [ "$labels" = "$expected" ]
-
-  run driver remove "$file" "$id"
-  [ "$status" -eq 0 ]
-  runner_is "$id" absent
-  run driver remove "$file" "$id"
-  [ "$status" -eq 0 ]
-}
-
-@test "a persisted runner registers with its own label and comes back as the same runner" {
-  name=$(unique_name persisted)
-  run driver register-persisted "$file" "$name" "$record" "$BATS_TEST_TMPDIR/token"
-  [ "$status" -eq 0 ]
-  mapfile -t arguments < <(jq -r '.arguments[]' <<<"$output")
-  [[ " ${arguments[*]} " == *" --disableupdate "* ]]
-  [[ " ${arguments[*]} " == *" --no-default-labels "* ]]
-
-  folder=$(runner_folder "$name")
-  (cd "$folder" && ACTIONS_RUNNER_INPUT_TOKEN="$(cat "$BATS_TEST_TMPDIR/token")" ./config.sh "${arguments[@]}" >"$folder.config.log" 2>&1)
-  id=$(driver find "$file" "$name" | jq -r '.runner.ID')
-  driver set-id "$file" "$name" "$record" "$id"
-  start_runner "$folder"
-  wait_until 120 runner_is "$id" online
-  run driver get "$file" "$id"
-  jq -e --arg own "runner:$name" '.runner.Labels | index($own)' <<<"$output"
-
-  # A stop and a new start with the kept registration files give the same runner.
-  stop_runner "$folder"
-  start_runner "$folder"
-  wait_until 120 runner_is "$id" online
-  [ "$(driver find "$file" "$name" | jq -r '.runner.ID')" = "$id" ]
-}
-
-@test "a persisted runner that is made to take no new jobs carries no label any more, also no default label of GitHub" {
-  sed -i 's/^runners:$/&\n  github-default-labels: true/' "$file"
-  name=$(unique_name no-new-jobs)
-  run driver register-persisted "$file" "$name" "$record" "$BATS_TEST_TMPDIR/token"
-  mapfile -t arguments < <(jq -r '.arguments[]' <<<"$output")
-  folder=$(runner_folder "$name")
-  (cd "$folder" && ACTIONS_RUNNER_INPUT_TOKEN="$(cat "$BATS_TEST_TMPDIR/token")" ./config.sh "${arguments[@]}" >"$folder.config.log" 2>&1)
-  id=$(driver find "$file" "$name" | jq -r '.runner.ID')
-  driver set-id "$file" "$name" "$record" "$id"
-  run driver get "$file" "$id"
-  jq -e '.runner.Labels | index("self-hosted") != null and index("Linux") != null' <<<"$output"
-  run driver take-no-new-jobs "$file" "$id"
-  [ "$status" -eq 0 ]
-  run driver get "$file" "$id"
-  [ "$(jq -c '.runner.Labels' <<<"$output")" = null ]
-  run driver has-job "$file" "$id"
+  start_machine
+  start_runner "$machine" "$jit"
+  wait_until 120 is_online "$name"
+  run driver has-job "$file" "$ours" "$name"
   [ "$(jq -r '."has-job"' <<<"$output")" = false ]
+
+  run driver remove "$file" "$ours" "$name"
+  [ "$status" -eq 0 ]
+  [ -z "$(on_github "$name")" ]
+  record_holds "$ours" '[]'
+}
+
+@test "a persisted runner registers anew on the same machine, which keeps its files" {
+  register "$ours" persisted "$slot"
+  [[ "$name" == "$slot"-* ]]
+  first=$name
+  start_machine
+  start_runner "$machine" "$jit"
+  wait_until 120 is_online "$first"
+  labels_of "$first" | jq -e --arg own "runner:$slot" 'index($own) != null and index("kind:persisted") != null'
+  docker exec "$machine" sh -c 'mkdir -p _work && echo kept > _work/left-by-a-job'
+
+  docker restart --time 0 "$machine" >/dev/null
+  driver remove "$file" "$ours" "$first"
+  register "$ours" persisted "$slot"
+  [ "$name" != "$first" ]
+  start_runner "$machine" "$jit"
+  wait_until 120 is_online "$name"
+  labels_of "$name" | jq -e --arg own "runner:$slot" 'index($own) != null'
+  [ "$(docker exec "$machine" cat _work/left-by-a-job)" = kept ]
+}
+
+@test "both kinds carry GitHub's default labels when the setting asks for them" {
+  sed -i 's/^runners:$/&\n  github-default-labels: true/' "$file"
+  register "$ours" ephemeral
+  labels_of "$name" | jq -e --arg p "$(processor | tr a-z A-Z)" 'index("self-hosted") != null and index("Linux") != null and index($p) != null'
+  register "$ours" persisted "$slot"
+  labels_of "$name" | jq -e --arg p "$(processor | tr a-z A-Z)" 'index("self-hosted") != null and index("Linux") != null and index($p) != null'
 }
 
 @test "both kinds register in the runner group that the configuration names" {
   sed -i "s#^  organization: .*#&\n  runner-group: $TEST_RUNNER_GROUP#" "$file"
-  ephemeral=$(unique_name group-ephemeral)
-  run driver register-ephemeral "$file" "$ephemeral" "$record" "$BATS_TEST_TMPDIR/jit"
-  [ "$status" -eq 0 ]
-  persisted=$(unique_name group-persisted)
-  run driver register-persisted "$file" "$persisted" "$record" "$BATS_TEST_TMPDIR/token"
-  [ "$status" -eq 0 ]
-  mapfile -t arguments < <(jq -r '.arguments[]' <<<"$output")
-  folder=$(runner_folder "$persisted")
-  (cd "$folder" && ACTIONS_RUNNER_INPUT_TOKEN="$(cat "$BATS_TEST_TMPDIR/token")" ./config.sh "${arguments[@]}" >"$folder.config.log" 2>&1)
-
+  register "$ours" ephemeral
+  ephemeral=$name
+  register "$ours" persisted "$slot"
   run driver runners-of-group "$file" "$TEST_RUNNER_GROUP"
   [ "$status" -eq 0 ]
-  jq -e --arg e "$ephemeral" --arg p "$persisted" 'index($e) != null and index($p) != null' <<<"$output"
+  jq -e --arg e "$ephemeral" --arg p "$name" 'index($e) != null and index($p) != null' <<<"$output"
 }
 
 @test "a runner group that the organization does not have is refused" {
   sed -i "s#^  organization: .*#&\n  runner-group: no-such-group#" "$file"
-  run driver register-ephemeral "$file" "$(unique_name no-group)" "$record" "$BATS_TEST_TMPDIR/jit"
+  run driver register "$file" "$ours" "$BATS_TEST_TMPDIR/jit" ephemeral
   [ "$status" -eq 1 ]
   [[ "$output" == *'has no runner group "no-such-group"'* ]]
 }
 
-@test "a start removes the ephemeral runners that a hard stop left, and keeps the live ones" {
-  left=$(unique_name left-behind)
-  run driver register-ephemeral "$file" "$left" "$record" "$BATS_TEST_TMPDIR/jit-left"
-  left_id=$(jq -r .id <<<"$output")
-  alive=$(unique_name alive)
-  run driver register-ephemeral "$file" "$alive" "$record" "$BATS_TEST_TMPDIR/jit-alive"
-  alive_id=$(jq -r .id <<<"$output")
-  folder=$(runner_folder "$alive")
-  start_runner "$folder" --jitconfig "$(cat "$BATS_TEST_TMPDIR/jit-alive")"
-  wait_until 120 runner_is "$alive_id" online
-  # An entry whose registration never reached GitHub.
-  jq '. + [{"name":"never-registered","kind":"ephemeral","id":0}]' "$record/registered-runners.json" > "$record/new" && mv "$record/new" "$record/registered-runners.json"
-
-  run driver remove-leftovers "$file" "$record" "$alive"
-  [ "$status" -eq 0 ]
-  runner_is "$left_id" absent
-  runner_is "$alive_id" online
-  [ "$(jq -c '[.[].name]' <<<"$output")" = "[\"$alive\"]" ]
-
-  # After a hard stop, GitHub still shows a dead runner as online for a while.
-  run driver remove-leftovers "$file" "$record"
-  [ "$status" -eq 0 ]
-  runner_is "$alive_id" absent
-  [ "$(jq length <<<"$output")" -eq 0 ]
+@test "a runner that GitHub refuses leaves nothing in the record" {
+  many=$(seq -s, -f 'label-%g' 101)
+  sed -i "s/labels: .*/labels: [$many]/" "$file"
+  run driver register "$file" "$ours" "$BATS_TEST_TMPDIR/jit" ephemeral
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'registering the runner'* ]]
+  record_holds "$ours" '[]'
 }
 
-@test "a persisted runner is refused when another runner carries its own label" {
-  name=$(unique_name persisted)
-  other_record="$BATS_TEST_TMPDIR/other"
-  mkdir -p "$other_record"
-  # A runner of "another runner system" that carries the same own label.
-  other=$(unique_name other)
-  run driver register-persisted "$file" "$name" "$other_record" "$BATS_TEST_TMPDIR/token"
-  mapfile -t arguments < <(jq -r '.arguments[]' <<<"$output")
-  arguments=("${arguments[@]/#$name/$other}")
-  folder=$(runner_folder "$other")
-  (cd "$folder" && ACTIONS_RUNNER_INPUT_TOKEN="$(cat "$BATS_TEST_TMPDIR/token")" ./config.sh "${arguments[@]}" >"$folder.config.log" 2>&1)
-  extra_runners=("$(driver find "$file" "$other" | jq -r '.runner.ID')")
+@test "a start removes the runners of both kinds that a hard stop left, and keeps the live ones" {
+  register "$ours" ephemeral
+  left=$name
+  register "$ours" persisted "$slot"
+  dead=$name
+  start_machine
+  start_runner "$machine" "$jit"
+  wait_until 120 is_online "$dead"
+  register "$ours" ephemeral
+  alive=$name
+  # A hard stop came right after GitHub had registered a runner, or before.
+  register "$ours" ephemeral
+  without_id=$name
+  jq --arg n "$without_id" --arg place "${TEST_ORGANIZATION,,}" 'map(if .name == $n then .id = 0 end) + [{"name":"never-registered","place":$place,"id":0}]' \
+    "$ours/registered-runners.json" > "$ours/changed"
+  mv "$ours/changed" "$ours/registered-runners.json"
 
-  run driver check-own-labels "$file" "$record"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"already carries the label \"runner:$name\""* ]]
-
-  # The same runner is no obstacle when it is in the runner system's own record.
-  jq -n --arg n "$other" '[{"name":$n,"kind":"persisted","id":0}]' > "$record/registered-runners.json"
-  run driver check-own-labels "$file" "$record"
+  run driver remove-leftovers "$file" "$ours" "$alive"
   [ "$status" -eq 0 ]
-  rm "$record/registered-runners.json"
+  [ -z "$(on_github "$left")" ]
+  [ -z "$(on_github "$without_id")" ]
+  # GitHub still shows a dead runner as online for a while.
+  [ -z "$(on_github "$dead")" ]
+  [ -n "$(on_github "$alive")" ]
+  record_holds "$ours" "[\"$alive\"]"
+}
+
+@test "a start removes no runner of somebody else" {
+  register "$others" ephemeral
+  id=$(on_github "$name" | jq .id)
+  # The same id under another name, and the same runner at another place.
+  jq -n --argjson id "$id" --arg n "$name" --arg place "${TEST_ORGANIZATION,,}" \
+    '[{"name":"another-name","place":$place,"id":$id}, {"name":$n,"place":"another-place","id":$id}]' > "$ours/registered-runners.json"
+  run driver remove-leftovers "$file" "$ours"
+  [ "$status" -eq 0 ]
+  [ -n "$(on_github "$name")" ]
+  record_holds "$ours" '[]'
+}
+
+@test "a persisted runner is refused when a runner of somebody else carries its own label" {
+  register "$others" persisted "$slot"
+  run driver check-own-labels "$file" "$ours"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"already carries the label \"runner:$slot\""* ]]
+  # A runner that the record holds is no stranger.
+  run driver check-own-labels "$file" "$others"
+  [ "$status" -eq 0 ]
 }

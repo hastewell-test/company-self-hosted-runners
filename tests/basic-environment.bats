@@ -4,15 +4,17 @@
 
 load helpers
 
+# setup_file builds the image once for all tests.
 setup_file() {
-  export IMAGE="basic-environment:test-$$"
-  docker build --quiet --tag "$IMAGE" "$(repository_root)/images/basic-environment" >/dev/null
+  build_basic_environment
 }
 
+# teardown_file removes the image.
 teardown_file() {
-  docker image rm --force "$IMAGE" >/dev/null 2>&1 || true
+  remove_basic_environment
 }
 
+# in_image runs a command in a container of the image.
 in_image() {
   docker run --rm --entrypoint "" "$IMAGE" "$@"
 }

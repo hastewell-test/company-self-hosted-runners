@@ -4,6 +4,7 @@
 
 load helpers
 
+# setup_file builds the test driver once for all tests.
 setup_file() {
   build_driver
 }
@@ -90,18 +91,33 @@ YAML
   [ "$(jq -r .GitHub.App.PrivateKeyFile <<<"$output")" = /secrets/key.pem ]
 }
 
-@test "an unknown setting stops the start and is named" {
+@test "an unknown setting stops the start and is named in the words of the person" {
   file=$( { minimal_configuration; echo "colour: blue"; } | write_configuration)
   run driver configuration "$file"
   [ "$status" -eq 1 ]
-  [[ "$output" == *'field colour not found'* ]]
+  [[ "$output" == *'there is no setting "colour" at this place'* ]]
 }
 
 @test "a misspelled setting inside a section stops the start" {
   file=$(minimal_configuration | sed 's/client-id/clientid/' | write_configuration)
   run driver configuration "$file"
   [ "$status" -eq 1 ]
-  [[ "$output" == *'field clientid not found'* ]]
+  [[ "$output" == *'there is no setting "clientid" at this place'* ]]
+}
+
+@test "a setting in a wrong form stops the start and says what the setting takes" {
+  file=$( { minimal_configuration; printf 'runners:\n  labels: large\n'; } | write_configuration)
+  run driver configuration "$file"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'this setting takes a list, not "large"'* ]]
+  file=$( { minimal_configuration; printf 'runners:\n  github-default-labels: 7\n'; } | write_configuration)
+  run driver configuration "$file"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'this setting takes true or false, not "7"'* ]]
+  file=$( { minimal_configuration; printf 'runners:\n  owner: [a]\n'; } | write_configuration)
+  run driver configuration "$file"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'this setting takes a text' ]]
 }
 
 @test "an empty file, a missing file and a second document are refused" {
@@ -162,6 +178,12 @@ YAML
     [ "$status" -eq 1 ]
     [[ "$output" == *'which the runner system uses for the labels it makes'* ]]
   done
+  for label in ' kind:persisted' '\tkind:persisted' 'kind:persisted '; do
+    file=$( { minimal_configuration; printf 'runners:\n  labels: ["%s"]\n' "$label"; } | write_configuration)
+    run driver configuration "$file"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'starts or ends with a space'* ]]
+  done
   file=$( { minimal_configuration; printf 'runners:\n  labels: ["ownership", "gpu:large"]\n'; } | write_configuration)
   run driver configuration "$file"
   [ "$status" -eq 0 ]
@@ -192,6 +214,10 @@ YAML
   run driver configuration "$file"
   [ "$status" -eq 1 ]
   [[ "$output" == *'cannot be negative'* ]]
+  file=$(minimal_configuration | sed 's/ephemeral: 1/ephemeral: 2.5/' | write_configuration)
+  run driver configuration "$file"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'"2.5" is not a whole number'* ]]
   file=$( { minimal_configuration; printf '  persisted:\n    - name: build-1\n    - name: Build-1\n'; } | write_configuration)
   run driver configuration "$file"
   [ "$status" -eq 1 ]
@@ -236,7 +262,7 @@ YAML
     [ "$status" -eq 1 ]
     [[ "$output" == *'must start with a registry host'* ]]
   done
-  for name in docker.io/acme/tool docker.io/tool localhost:5000/tool registry.acme.internal/tool; do
+  for name in docker.io/acme/tool docker.io/tool index.docker.io/acme/tool localhost:5000/tool registry.acme.internal/tool; do
     file=$( { minimal_configuration; printf 'cache:\n  named-images:\n    built:\n      - {name: %s, recipe: Dockerfile}\n' "$name"; } | write_configuration)
     run driver configuration "$file"
     [ "$status" -eq 0 ]

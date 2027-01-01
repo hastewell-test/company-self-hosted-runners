@@ -4,15 +4,9 @@
 
 load helpers
 
+# setup_file builds the test driver once for all tests.
 setup_file() {
   build_driver
-}
-
-processor() {
-  case "$(uname -m)" in
-    x86_64) echo x64 ;;
-    aarch64) echo arm64 ;;
-  esac
 }
 
 @test "an ephemeral runner carries owner, kind and processor, then the free labels" {

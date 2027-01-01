@@ -1,5 +1,11 @@
 package configuration
 
+import (
+	"fmt"
+
+	"go.yaml.in/yaml/v3"
+)
+
 // fileForm is the configuration file as the person writes it. A pointer is
 // nil when the setting is not in the file. A list that is not in the file is
 // empty.
@@ -30,8 +36,20 @@ type runnersForm struct {
 }
 
 type slotsForm struct {
-	Ephemeral *int                `yaml:"ephemeral"`
+	Ephemeral *wholeNumber        `yaml:"ephemeral"`
 	Persisted []persistedSlotForm `yaml:"persisted"`
+}
+
+// wholeNumber is a number that the file must write as a whole number. The YAML
+// reader alone would cut 2.5 to 2 without a message.
+type wholeNumber int
+
+// UnmarshalYAML reads the number and refuses everything else.
+func (w *wholeNumber) UnmarshalYAML(node *yaml.Node) error {
+	if node.ShortTag() != "!!int" {
+		return fmt.Errorf("line %d: %q is not a whole number", node.Line, node.Value)
+	}
+	return node.Decode((*int)(w))
 }
 
 type persistedSlotForm struct {

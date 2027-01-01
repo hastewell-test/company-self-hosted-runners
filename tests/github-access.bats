@@ -5,10 +5,12 @@
 load helpers
 load github
 
+# setup_file builds the test driver once for all tests.
 setup_file() {
   build_driver
 }
 
+# setup stops a test that has no access to GitHub.
 setup() {
   require_github
 }
@@ -24,11 +26,12 @@ setup() {
   [ "$expires" -le $((now + 3600)) ]
 }
 
-@test "the token may read the runners of the organization" {
+@test "a token is used until it ends, and then renewed" {
   file=$(github_configuration < <(printf 'slots:\n  ephemeral: 1\n') | write_configuration)
-  run driver list "$file"
+  run driver renewal "$file"
   [ "$status" -eq 0 ]
-  jq -e 'type == "array" or . == null' <<<"$output"
+  [ "$(jq -r .holds <<<"$output")" = 1 ]
+  [ "$(jq -r .ended <<<"$output")" = 2 ]
 }
 
 @test "a file that holds no key is refused with a clear message" {

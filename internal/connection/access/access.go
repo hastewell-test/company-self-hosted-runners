@@ -1,13 +1,14 @@
-// Package githubaccess holds the key of the app for the runners and makes
+// Package access holds the key of the app for the runners and makes
 // short-lived tokens from it.
 //
 // The key and the tokens stay inside the runner system. No runner and no job
-// gets them: a runner gets only what registers that one runner.
-package githubaccess
+// gets them.
+package access
 
 import (
 	"context"
 	"crypto/rsa"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -75,6 +76,9 @@ func (a *Access) Token() (*oauth2.Token, error) {
 	if err != nil {
 		return nil, fmt.Errorf("getting a token of the app's installation at %s: %w", a.placeName(), err)
 	}
+	if token.GetToken() == "" || token.GetExpiresAt().IsZero() {
+		return nil, errors.New("GitHub answered without a token or without its end")
+	}
 	return &oauth2.Token{
 		AccessToken: token.GetToken(),
 		TokenType:   "Bearer",
@@ -102,6 +106,9 @@ func (a *Access) installationID(ctx context.Context, apps *github.Client) (int64
 	}
 	if err != nil {
 		return 0, fmt.Errorf("finding the installation of the app at %s: %w", a.placeName(), err)
+	}
+	if installation.GetID() == 0 {
+		return 0, fmt.Errorf("GitHub answered without the id of the installation at %s", a.placeName())
 	}
 	return installation.GetID(), nil
 }

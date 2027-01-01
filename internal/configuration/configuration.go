@@ -13,6 +13,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -140,11 +142,54 @@ func parse(data []byte, folder string) (Configuration, error) {
 		if errors.Is(err, io.EOF) {
 			return Configuration{}, errors.New("the configuration file is empty")
 		}
-		return Configuration{}, fmt.Errorf("the configuration file is not valid: %w", err)
+		return Configuration{}, fmt.Errorf("the configuration file is not valid: %w", inWordsOfThePerson(err))
 	}
 	var extra yaml.Node
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return Configuration{}, errors.New("the configuration file must hold one document only")
 	}
 	return file.check(folder)
+}
+
+// The two messages of the YAML reader that name the types of this program.
+var (
+	unknownSetting = regexp.MustCompile(`field (\S+) not found in type \S+`)
+	wrongForm      = regexp.MustCompile("cannot unmarshal !!\\S+(?: `(.*)`)? into (\\S+)")
+)
+
+// inWordsOfThePerson puts the messages of the YAML reader into words that do
+// not need this program to be understood.
+func inWordsOfThePerson(err error) error {
+	var typeError *yaml.TypeError
+	if !errors.As(err, &typeError) {
+		return err
+	}
+	var messages []string
+	for _, message := range typeError.Errors {
+		message = unknownSetting.ReplaceAllString(message, `there is no setting "$1" at this place`)
+		if parts := wrongForm.FindStringSubmatch(message); parts != nil {
+			inWords := "this setting takes " + formOf(parts[2])
+			if parts[1] != "" {
+				inWords += fmt.Sprintf(", not %q", parts[1])
+			}
+			message = strings.Replace(message, parts[0], inWords, 1)
+		}
+		messages = append(messages, message)
+	}
+	return errors.New(strings.Join(messages, "; "))
+}
+
+// formOf names what a setting of the given type takes.
+func formOf(goType string) string {
+	switch {
+	case strings.HasPrefix(goType, "[]"):
+		return "a list"
+	case goType == "bool":
+		return "true or false"
+	case goType == "float64" || goType == "int":
+		return "a number"
+	case goType == "string":
+		return "a text"
+	}
+	return "settings of its own"
 }

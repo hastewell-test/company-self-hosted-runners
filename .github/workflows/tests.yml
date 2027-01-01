@@ -33,7 +33,6 @@ jobs:
           TEST_ORGANIZATION: ${{ github.repository_owner }}
           TEST_APP_CLIENT_ID: Iv23li9P2PDyIGoTQ0xm
           TEST_RUNNER_GROUP: member-hosted
-          GITHUB_TOKEN: ${{ github.token }}
         run: |
           umask 077
           export TEST_APP_KEY_FILE="$RUNNER_TEMP/app-key.pem"

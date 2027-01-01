@@ -4,6 +4,8 @@ The runner system offers runners for the jobs of GitHub workflows, on a computer
 
 There are two kinds of runners. An ephemeral runner takes one job and is then gone, and a fresh one takes its place. A persisted runner is kept and takes job after job, like a computer that stays.
 
+The program that starts the runners is not part of this repository yet. What is here reads and checks the configuration, registers the runners on GitHub, and builds the environment that they run in.
+
 ## What you need on GitHub
 
 The runner system registers its runners with the key of a GitHub App. The app is installed at the place where the runners appear, and it needs one permission there:
