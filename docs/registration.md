@@ -32,7 +32,7 @@ Removing the labels of a runner would not be enough. A job can also ask only for
 
 When the computer loses power, GitHub goes on listing the runners for a while. To find them again, the runner system keeps its own record. It writes a runner into the record before it registers it, and it waits until the disk holds the record. So a hard stop leaves no runner out.
 
-At the next start, the runner system removes the runners of its record that are no longer alive. It removes a runner only when its name, its id and its place are the ones of the record. So it never removes a runner of somebody else.
+At the next start, the runner system removes the runners of its record that are no longer alive. It removes a runner only when its name and its place are the ones of the record, and its id too when the record has one. So it never removes a runner of somebody else.
 
 When the configuration names another place than before, the runner system leaves the runners of the old place alone. GitHub removes such a runner by itself when it was not connected for a day.
 

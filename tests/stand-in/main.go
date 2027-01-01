@@ -4,8 +4,8 @@
 //
 // It knows one organization with one runner group and one runner, which has
 // the id 1 and the name of the last registration. Its arguments are how it
-// answers a registration, whether the runner has a job, and the file of the
-// record. It keeps a copy of the record as it was when a registration came in.
+// answers a registration, the state of the runner, and the file of the record.
+// An unlisted runner is missing in the list, and GitHub knows it by its id. It keeps a copy of the record as it was when a registration came in.
 // It prints its address and answers until it is ended.
 package main
 
@@ -21,7 +21,7 @@ import (
 // standIn holds how it answers, and the runner that it lists.
 type standIn struct {
 	registration string // "good", "no-answer", "failure" or "empty"
-	busy         bool
+	state        string // "busy", "idle" or "unlisted"
 	recordFile   string
 	runnerName   string
 }
@@ -29,7 +29,7 @@ type standIn struct {
 // main starts to listen and prints the address.
 func main() {
 	if len(os.Args) != 4 {
-		fmt.Fprintln(os.Stderr, "usage: stand-in good | no-answer | failure | empty  busy | idle  <file of the record>")
+		fmt.Fprintln(os.Stderr, "usage: stand-in good | no-answer | failure | empty  busy | idle | unlisted  <file of the record>")
 		os.Exit(1)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -38,7 +38,7 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("http://%s/\n", listener.Addr())
-	s := &standIn{registration: os.Args[1], busy: os.Args[2] == "busy", recordFile: os.Args[3]}
+	s := &standIn{registration: os.Args[1], state: os.Args[2], recordFile: os.Args[3]}
 	fmt.Fprintln(os.Stderr, http.Serve(listener, s))
 }
 
@@ -49,11 +49,15 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusOK, map[string]any{"total_count": 1, "runner_groups": []any{map[string]any{"id": 1, "name": "Default"}}})
 	case strings.HasSuffix(r.URL.Path, "/generate-jitconfig"):
 		s.register(w, r)
-	case r.Method == http.MethodDelete && s.busy:
+	case r.Method == http.MethodDelete && s.state == "busy":
 		answer(w, http.StatusUnprocessableEntity, map[string]any{"message": "the runner is running a job"})
 	case r.Method == http.MethodDelete:
 		s.runnerName = ""
 		w.WriteHeader(http.StatusNoContent)
+	case strings.HasSuffix(r.URL.Path, "/runners/1") && s.runnerName != "":
+		answer(w, http.StatusOK, s.runner())
+	case !strings.HasSuffix(r.URL.Path, "/runners"):
+		answer(w, http.StatusNotFound, map[string]any{"message": "Not Found"})
 	default:
 		answer(w, http.StatusOK, map[string]any{"runners": s.runners()})
 	}
@@ -82,16 +86,21 @@ func (s *standIn) register(w http.ResponseWriter, r *http.Request) {
 	case "empty":
 		answer(w, http.StatusCreated, map[string]any{})
 	default:
-		answer(w, http.StatusCreated, map[string]any{"runner": s.runners()[0], "encoded_jit_config": "configuration"})
+		answer(w, http.StatusCreated, map[string]any{"runner": s.runner(), "encoded_jit_config": "configuration"})
 	}
 }
 
 // runners lists the one runner, when there is one.
 func (s *standIn) runners() []any {
-	if s.runnerName == "" {
+	if s.runnerName == "" || s.state == "unlisted" {
 		return []any{}
 	}
-	return []any{map[string]any{"id": 1, "name": s.runnerName, "status": "online", "busy": s.busy}}
+	return []any{s.runner()}
+}
+
+// runner gives the one runner.
+func (s *standIn) runner() map[string]any {
+	return map[string]any{"id": 1, "name": s.runnerName, "status": "online", "busy": s.state == "busy"}
 }
 
 // answer sends an answer as JSON.

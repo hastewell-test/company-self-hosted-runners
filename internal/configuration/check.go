@@ -24,6 +24,9 @@ const (
 	RunnerLabel    = "runner:"
 )
 
+// madeLabels holds all of them.
+var madeLabels = []string{OwnerLabel, KindLabel, ProcessorLabel, RunnerLabel}
+
 // maxSlotNameLength is the longest name of a persisted slot, in characters. A
 // runner name on GitHub has at most 64, and a hyphen and 26 random characters
 // come after the name of the slot.
@@ -323,7 +326,7 @@ func checkFreeLabel(label string) error {
 		return err
 	}
 	lower := strings.ToLower(label)
-	for _, start := range []string{OwnerLabel, KindLabel, ProcessorLabel, RunnerLabel} {
+	for _, start := range madeLabels {
 		if strings.HasPrefix(lower, start) {
 			return fmt.Errorf("the label %q starts with %q, which the runner system uses for the labels it makes", label, start)
 		}

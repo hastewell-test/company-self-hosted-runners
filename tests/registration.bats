@@ -19,10 +19,11 @@ teardown_file() {
 }
 
 # setup makes a configuration with one slot of each kind, and two records: ours
-# and the one of another runner system.
+# and the one of another runner system. The name of the slot has a capital
+# letter, because a runner is found by its name as GitHub keeps it.
 setup() {
   require_github
-  slot="test-${GITHUB_RUN_ID:-local}-$(uname -m)-$BATS_TEST_NUMBER"
+  slot="Test-${GITHUB_RUN_ID:-local}-$(uname -m)-$BATS_TEST_NUMBER"
   file=$(github_configuration < <(printf 'runners:\n  owner: test-owner\n  labels: [test-free]\nslots:\n  ephemeral: 1\n  persisted:\n    - name: %s\n' "$slot") | write_configuration)
   ours="$BATS_TEST_TMPDIR/ours"
   others="$BATS_TEST_TMPDIR/others"
@@ -66,6 +67,12 @@ start_runner() {
   docker exec --detach "$1" ./run.sh --jitconfig "$(cat "$2")"
 }
 
+# setting_of_runner <setting> prints a setting of the runner application from the
+# configuration in $jit.
+setting_of_runner() {
+  base64 -d "$jit" | jq -r '.[".runner"]' | base64 -d | jq -r --arg s "$1" '.[$s]'
+}
+
 # on_github <name> prints a runner as GitHub lists it, and nothing when GitHub
 # does not list it.
 on_github() {
@@ -93,9 +100,8 @@ labels_of() {
   [[ "$name" == ephemeral-* ]]
   [ "$(jq -r '.[0].id' "$ours/registered-runners.json")" = "$(on_github "$name" | jq -r .id)" ]
   # GitHub does not write down that the update of such a runner is off.
-  settings=$(base64 -d "$jit" | jq -r '.[".runner"]' | base64 -d)
-  [ "$(jq -r .DisableUpdate <<<"$settings")" = True ]
-  [ "$(jq -r .Ephemeral <<<"$settings")" = True ]
+  [ "$(setting_of_runner DisableUpdate)" = True ]
+  [ "$(setting_of_runner Ephemeral)" = True ]
   [ "$(labels_of "$name")" = "$(jq -nc --arg p "processor:$(processor)" '["owner:test-owner","kind:ephemeral",$p,"test-free"] | sort')" ]
 
   start_machine
@@ -113,6 +119,7 @@ labels_of() {
 @test "a persisted runner registers anew on the same machine, which keeps its files" {
   register "$ours" persisted "$slot"
   [[ "$name" == "$slot"-* ]]
+  [ "$(setting_of_runner Ephemeral)" = True ]
   first=$name
   start_machine
   start_runner "$machine" "$jit"

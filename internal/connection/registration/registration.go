@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"iter"
 	"net/http"
 	"strings"
 
@@ -25,6 +26,9 @@ import (
 // randomLength is the number of random characters in the name of a runner. The
 // longest name of a slot leaves room for them.
 const randomLength = 26
+
+// aPage is the largest page of a list that GitHub gives.
+var aPage = github.ListOptions{PerPage: 100}
 
 // JustInTime is what starts one runner for one job.
 type JustInTime struct {
@@ -57,6 +61,10 @@ func New(client *github.Client, place configuration.GitHub, folder string) (*Reg
 }
 
 // Register registers a runner for one job.
+//
+// When it fails and it is not clear whether GitHub registered the runner, the
+// name comes back with the error, and the runner stays in the record. Remove
+// takes it away once GitHub answers again.
 func (r *Registrar) Register(ctx context.Context, d description.Description) (JustInTime, error) {
 	groupID, err := r.runnerGroupID(ctx, d.RunnerGroup)
 	if err != nil {
@@ -74,20 +82,20 @@ func (r *Registrar) Register(ctx context.Context, d description.Description) (Ju
 		if isRefusal(err) {
 			return JustInTime{}, errors.Join(err, r.record.delete(name))
 		}
-		return JustInTime{}, err
+		return JustInTime{Name: name}, err
 	}
 	if config.GetRunner().GetID() == 0 || config.GetEncodedJITConfig() == "" {
-		return JustInTime{}, fmt.Errorf("registering the runner %q: GitHub answered without its id or its configuration", name)
+		return JustInTime{Name: name}, fmt.Errorf("registering the runner %q: GitHub answered without its id or its configuration", name)
 	}
 	if err := r.record.setID(name, config.GetRunner().GetID()); err != nil {
-		return JustInTime{}, err
+		return JustInTime{Name: name}, err
 	}
 	return JustInTime{Name: name, Config: config.GetEncodedJITConfig()}, nil
 }
 
 // HasJob says whether a runner that this Registrar registered has a job now.
 func (r *Registrar) HasJob(ctx context.Context, name string) (bool, error) {
-	e, err := r.record.get(name)
+	e, err := r.entryHere(name)
 	if err != nil {
 		return false, err
 	}
@@ -103,7 +111,7 @@ func (r *Registrar) HasJob(ctx context.Context, name string) (bool, error) {
 // runner whose job has ended: GitHub has removed that one already, and Remove
 // takes it out of the record.
 func (r *Registrar) Remove(ctx context.Context, name string) error {
-	e, err := r.record.get(name)
+	e, err := r.entryHere(name)
 	if err != nil {
 		return err
 	}
@@ -157,11 +165,10 @@ func (r *Registrar) CheckOwnLabels(ctx context.Context, slotNames []string) erro
 	for _, name := range slotNames {
 		slotOfLabel[strings.ToLower(description.OwnLabel(name))] = name
 	}
-	runners, err := r.allOnGitHub(ctx)
-	if err != nil {
-		return err
-	}
-	for _, runner := range runners {
+	for runner, err := range r.listed(ctx, &github.ListRunnersOptions{ListOptions: aPage}) {
+		if err != nil {
+			return fmt.Errorf("listing the runners: %w", err)
+		}
 		if r.isOurs(runner) {
 			continue
 		}
@@ -176,8 +183,21 @@ func (r *Registrar) CheckOwnLabels(ctx context.Context, slotNames []string) erro
 
 // isOurs says whether the record holds a runner that GitHub lists at the place.
 func (r *Registrar) isOurs(runner *github.Runner) bool {
-	e, err := r.record.get(runner.GetName())
-	return err == nil && e.Place == r.placeName() && e.fits(runner)
+	e, err := r.entryHere(runner.GetName())
+	return err == nil && e.fits(runner)
+}
+
+// entryHere gives the entry with the given name, and refuses an entry of
+// another place.
+func (r *Registrar) entryHere(name string) (entry, error) {
+	e, err := r.record.get(name)
+	if err != nil {
+		return entry{}, err
+	}
+	if e.Place != r.placeName() {
+		return entry{}, fmt.Errorf("the runner %q is registered at %s, and not at %s", name, e.Place, r.placeName())
+	}
+	return e, nil
 }
 
 // createConfig asks GitHub for the configuration of one runner for one job.
@@ -192,15 +212,24 @@ func (r *Registrar) createConfig(ctx context.Context, request github.CreateJITCo
 	return config, err
 }
 
-// lookUp gives the runner of an entry as GitHub lists it, and nil when GitHub
-// lists none that fits the entry.
+// lookUp gives the runner of an entry from GitHub, and nil when GitHub has none
+// that fits the entry. It asks by the id, because the list of GitHub could be
+// behind, and by the name only when the record has no id.
 func (r *Registrar) lookUp(ctx context.Context, e entry) (*github.Runner, error) {
-	options := &github.ListRunnersOptions{Name: &e.Name}
-	runners, _, err := r.onePage(ctx, options)
-	if err != nil {
-		return nil, fmt.Errorf("looking for the runner %q: %w", e.Name, err)
+	if e.ID != 0 {
+		runner, err := r.byID(ctx, e.ID)
+		if err != nil && !isStatus(err, http.StatusNotFound) {
+			return nil, fmt.Errorf("looking for the runner %q: %w", e.Name, err)
+		}
+		if err != nil || !e.fits(runner) {
+			return nil, nil
+		}
+		return runner, nil
 	}
-	for _, runner := range runners.Runners {
+	for runner, err := range r.listed(ctx, &github.ListRunnersOptions{Name: &e.Name}) {
+		if err != nil {
+			return nil, fmt.Errorf("looking for the runner %q: %w", e.Name, err)
+		}
 		if e.fits(runner) {
 			return runner, nil
 		}
@@ -208,29 +237,24 @@ func (r *Registrar) lookUp(ctx context.Context, e entry) (*github.Runner, error)
 	return nil, nil
 }
 
-// allOnGitHub gives every runner that GitHub lists at the place.
-func (r *Registrar) allOnGitHub(ctx context.Context) ([]*github.Runner, error) {
-	var all []*github.Runner
-	options := &github.ListRunnersOptions{ListOptions: github.ListOptions{PerPage: 100}}
-	for {
-		runners, response, err := r.onePage(ctx, options)
-		if err != nil {
-			return nil, fmt.Errorf("listing the runners: %w", err)
-		}
-		all = append(all, runners.Runners...)
-		if response.NextPage == 0 {
-			return all, nil
-		}
-		options.Page = response.NextPage
+// byID asks GitHub for the runner with the given id.
+func (r *Registrar) byID(ctx context.Context, id int64) (*github.Runner, error) {
+	var runner *github.Runner
+	var err error
+	if r.place.Repository.IsSet() {
+		runner, _, err = r.client.Actions.GetRunner(ctx, r.place.Repository.Owner, r.place.Repository.Name, id)
+	} else {
+		runner, _, err = r.client.Actions.GetOrganizationRunner(ctx, r.place.Organization, id)
 	}
+	return runner, err
 }
 
-// onePage gives one page of the runners that GitHub lists at the place.
-func (r *Registrar) onePage(ctx context.Context, options *github.ListRunnersOptions) (*github.Runners, *github.Response, error) {
+// listed goes through the runners that GitHub lists at the place.
+func (r *Registrar) listed(ctx context.Context, options *github.ListRunnersOptions) iter.Seq2[*github.Runner, error] {
 	if r.place.Repository.IsSet() {
-		return r.client.Actions.ListRunners(ctx, r.place.Repository.Owner, r.place.Repository.Name, options)
+		return r.client.Actions.ListRunnersIter(ctx, r.place.Repository.Owner, r.place.Repository.Name, options)
 	}
-	return r.client.Actions.ListOrganizationRunners(ctx, r.place.Organization, options)
+	return r.client.Actions.ListOrganizationRunnersIter(ctx, r.place.Organization, options)
 }
 
 // removeFromGitHub removes a runner from GitHub. A runner that is gone by then
@@ -257,22 +281,15 @@ func (r *Registrar) runnerGroupID(ctx context.Context, name string) (int64, erro
 	if r.place.Repository.IsSet() {
 		return 1, nil
 	}
-	options := &github.ListOrgRunnerGroupOptions{ListOptions: github.ListOptions{PerPage: 100}}
-	for {
-		groups, response, err := r.client.Actions.ListOrganizationRunnerGroups(ctx, r.place.Organization, options)
+	for group, err := range r.client.Actions.ListOrganizationRunnerGroupsIter(ctx, r.place.Organization, &github.ListOrgRunnerGroupOptions{ListOptions: aPage}) {
 		if err != nil {
 			return 0, fmt.Errorf("listing the runner groups: %w", err)
 		}
-		for _, group := range groups.RunnerGroups {
-			if group.GetName() == name {
-				return group.GetID(), nil
-			}
+		if group.GetName() == name {
+			return group.GetID(), nil
 		}
-		if response.NextPage == 0 {
-			return 0, fmt.Errorf("the organization %s has no runner group %q", r.place.Organization, name)
-		}
-		options.Page = response.NextPage
 	}
+	return 0, fmt.Errorf("the organization %s has no runner group %q", r.place.Organization, name)
 }
 
 // placeName names the place in the record, in lower case, because GitHub treats

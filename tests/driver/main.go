@@ -144,7 +144,7 @@ func (s *countingSource) Token() (*oauth2.Token, error) {
 }
 
 // register registers a runner, keeps its configuration in the file, and prints
-// its name.
+// its name. It also prints the name that comes back with an error.
 func register(ctx context.Context, c configuration.Configuration, arguments []string) error {
 	registrar, err := newRegistrar(c, arguments[0])
 	if err != nil {
@@ -156,6 +156,9 @@ func register(ctx context.Context, c configuration.Configuration, arguments []st
 	}
 	runner, err := registrar.Register(ctx, d)
 	if err != nil {
+		if runner.Name != "" {
+			return errors.Join(err, printJSON(map[string]string{"stays": runner.Name}))
+		}
 		return err
 	}
 	if err := os.WriteFile(arguments[1], []byte(runner.Config), 0o600); err != nil {
@@ -215,11 +218,14 @@ func runnersOnGitHub(ctx context.Context, c configuration.Configuration, _ []str
 	if err != nil {
 		return err
 	}
-	runners, _, err := client.Actions.ListOrganizationRunners(ctx, c.GitHub.Organization, &github.ListRunnersOptions{ListOptions: github.ListOptions{PerPage: 100}})
-	if err != nil {
-		return err
+	runners := []*github.Runner{}
+	for runner, err := range client.Actions.ListOrganizationRunnersIter(ctx, c.GitHub.Organization, nil) {
+		if err != nil {
+			return err
+		}
+		runners = append(runners, runner)
 	}
-	return printJSON(runners.Runners)
+	return printJSON(runners)
 }
 
 // runnersOfGroup prints the names of the runners in a runner group, asked from
