@@ -105,6 +105,30 @@ runner_is() { # <id> <online|offline|absent>
   [ "$(jq -r '."has-job"' <<<"$output")" = false ]
 }
 
+@test "both kinds register in the runner group that the configuration names" {
+  sed -i "s#^  organization: .*#&\n  runner-group: $TEST_RUNNER_GROUP#" "$file"
+  ephemeral=$(unique_name group-ephemeral)
+  run driver register-ephemeral "$file" "$ephemeral" "$record" "$BATS_TEST_TMPDIR/jit"
+  [ "$status" -eq 0 ]
+  persisted=$(unique_name group-persisted)
+  run driver register-persisted "$file" "$persisted" "$record" "$BATS_TEST_TMPDIR/token"
+  [ "$status" -eq 0 ]
+  mapfile -t arguments < <(jq -r '.arguments[]' <<<"$output")
+  folder=$(runner_folder "$persisted")
+  (cd "$folder" && ACTIONS_RUNNER_INPUT_TOKEN="$(cat "$BATS_TEST_TMPDIR/token")" ./config.sh "${arguments[@]}" >"$folder.config.log" 2>&1)
+
+  run driver runners-of-group "$file" "$TEST_RUNNER_GROUP"
+  [ "$status" -eq 0 ]
+  jq -e --arg e "$ephemeral" --arg p "$persisted" 'index($e) != null and index($p) != null' <<<"$output"
+}
+
+@test "a runner group that the organization does not have is refused" {
+  sed -i "s#^  organization: .*#&\n  runner-group: no-such-group#" "$file"
+  run driver register-ephemeral "$file" "$(unique_name no-group)" "$record" "$BATS_TEST_TMPDIR/jit"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'has no runner group "no-such-group"'* ]]
+}
+
 @test "a start removes the ephemeral runners that a hard stop left, and keeps the live ones" {
   left=$(unique_name left-behind)
   run driver register-ephemeral "$file" "$left" "$record" "$BATS_TEST_TMPDIR/jit-left"

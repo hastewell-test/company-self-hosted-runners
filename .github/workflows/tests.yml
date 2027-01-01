@@ -32,6 +32,7 @@ jobs:
           APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
           TEST_ORGANIZATION: ${{ github.repository_owner }}
           TEST_APP_CLIENT_ID: Iv23li9P2PDyIGoTQ0xm
+          TEST_RUNNER_GROUP: member-hosted
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           umask 077

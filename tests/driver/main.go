@@ -13,6 +13,8 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/google/go-github/v94/github"
+
 	"github.com/hastewell/company-self-hosted-runners/internal/configuration"
 	"github.com/hastewell/company-self-hosted-runners/internal/description"
 	"github.com/hastewell/company-self-hosted-runners/internal/githubaccess"
@@ -73,6 +75,12 @@ func withGitHub(ctx context.Context, c configuration.Configuration, command stri
 	client, err := access.Client()
 	if err != nil {
 		return err
+	}
+	if command == "runners-of-group" { // <name of the group>
+		if err := needs(rest, 1); err != nil {
+			return err
+		}
+		return runnersOfGroup(ctx, client, c.GitHub.Organization, rest[0])
 	}
 	registrar := registration.New(client, c.GitHub)
 	describer, err := description.NewDescriber(c)
@@ -203,6 +211,29 @@ func byID(ctx context.Context, registrar *registration.Registrar, command string
 	default:
 		return registrar.TakeNoNewJobs(ctx, id)
 	}
+}
+
+// runnersOfGroup prints the names of the runners in a runner group of the
+// organization, asked from GitHub without the code under test.
+func runnersOfGroup(ctx context.Context, client *github.Client, organization, name string) error {
+	groups, _, err := client.Actions.ListOrganizationRunnerGroups(ctx, organization, nil)
+	if err != nil {
+		return err
+	}
+	names := []string{}
+	for _, group := range groups.RunnerGroups {
+		if group.GetName() != name {
+			continue
+		}
+		runners, _, err := client.Actions.ListRunnerGroupRunners(ctx, organization, group.GetID(), &github.ListOptions{PerPage: 100})
+		if err != nil {
+			return err
+		}
+		for _, runner := range runners.Runners {
+			names = append(names, runner.GetName())
+		}
+	}
+	return printJSON(names)
 }
 
 func openAndAdd(folder, name string, kind description.Kind) (*registration.Record, error) {
