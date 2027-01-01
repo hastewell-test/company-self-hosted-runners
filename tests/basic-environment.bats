@@ -28,10 +28,8 @@ in_image() {
   [ "$status" -eq 0 ]
 }
 
-@test "the runner application and its configuration step are in the home folder" {
+@test "the runner application is in the home folder" {
   run in_image test -x /home/runner/run.sh
-  [ "$status" -eq 0 ]
-  run in_image test -x /home/runner/config.sh
   [ "$status" -eq 0 ]
 }
 

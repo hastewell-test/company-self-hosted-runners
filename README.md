@@ -76,7 +76,7 @@ A setting that the runner system does not know stops the start with a message th
 | `runners.labels` | Labels of your own | The runners carry only the labels that the runner system makes |
 | `runners.github-default-labels` | Whether the runners also carry GitHub's default labels: `self-hosted`, the operating system and the kind of processor | `false` |
 | `slots.ephemeral` | The number of ephemeral runners. There must be at least one slot of either kind. | The start stops |
-| `slots.persisted` | One entry with a `name` for each persisted runner | There is no persisted runner |
+| `slots.persisted` | One entry with a `name` for each persisted runner. A name has at most 37 characters and none of `"/:<>\*?` or the vertical bar. | There is no persisted runner |
 | `computer.start-with-computer` | Whether the runner system starts again when the computer starts | `false` |
 | `computer.limits.processors` | The number of processors that the whole runner system may use | No limit |
 | `computer.limits.memory` | The memory that the whole runner system may use | No limit |

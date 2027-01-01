@@ -39,3 +39,5 @@ When the configuration names another place than before, the runner system leaves
 ## Each persisted runner has a label of its own
 
 A workflow can send a job to one certain persisted runner with the label `runner:<name>`. GitHub does not keep a label unique. So at the start, the runner system looks for a runner outside its record that already carries the label, and refuses to start when it finds one.
+
+This check finds only a runner that GitHub lists at that moment. A persisted runner of another computer is not listed while that computer is off, or for the moment between two of its jobs. So give each persisted runner at one place its own name, also over several computers.

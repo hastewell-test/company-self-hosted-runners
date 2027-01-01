@@ -264,8 +264,12 @@ func descriptionOf(c configuration.Configuration, kind []string) (description.De
 	return description.Description{}, errors.New("a runner is named with: ephemeral | persisted <slot>")
 }
 
-// newClient makes a client of GitHub with the key of the configuration.
+// newClient makes a client of GitHub with the key of the configuration. When
+// STAND_IN holds an address, it makes a client of the stand-in with no key.
 func newClient(c configuration.Configuration) (*github.Client, error) {
+	if address := os.Getenv("STAND_IN"); address != "" {
+		return github.NewClient(github.WithURLs(&address, nil))
+	}
 	a, err := access.New(c.GitHub)
 	if err != nil {
 		return nil, err

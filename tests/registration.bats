@@ -138,6 +138,13 @@ labels_of() {
   labels_of "$name" | jq -e --arg p "$(processor | tr a-z A-Z)" 'index("self-hosted") != null and index("Linux") != null and index($p) != null'
 }
 
+@test "GitHub takes the longest name that a slot may have" {
+  sed -i "s/$slot/$(printf 'x%.0s' $(seq 37))/" "$file"
+  register "$ours" persisted "$(printf 'x%.0s' $(seq 37))"
+  [ "${#name}" -eq 64 ]
+  [ -n "$(on_github "$name")" ]
+}
+
 @test "both kinds register in the runner group that the configuration names" {
   sed -i "s#^  organization: .*#&\n  runner-group: $TEST_RUNNER_GROUP#" "$file"
   register "$ours" ephemeral
@@ -208,6 +215,10 @@ labels_of() {
   run driver check-own-labels "$file" "$ours"
   [ "$status" -eq 1 ]
   [[ "$output" == *"already carries the label \"runner:$slot\""* ]]
+  # A runner with the name of an entry and another id is a stranger too.
+  jq '.[0].id = 1' "$others/registered-runners.json" > "$ours/registered-runners.json"
+  run driver check-own-labels "$file" "$ours"
+  [ "$status" -eq 1 ]
   # A runner that the record holds is no stranger.
   run driver check-own-labels "$file" "$others"
   [ "$status" -eq 0 ]

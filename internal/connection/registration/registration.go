@@ -22,6 +22,10 @@ import (
 	"company-self-hosted-runners/internal/description"
 )
 
+// randomLength is the number of random characters in the name of a runner. The
+// longest name of a slot leaves room for them.
+const randomLength = 26
+
 // JustInTime is what starts one runner for one job.
 type JustInTime struct {
 	// Name is the name of the runner on GitHub. No other runner has it.
@@ -60,7 +64,7 @@ func (r *Registrar) Register(ctx context.Context, d description.Description) (Ju
 	}
 	// The random part lets no two runners have one name, also not the runners
 	// of two computers. So a name in the record always means our own runner.
-	name := d.Name + "-" + strings.ToLower(rand.Text())
+	name := d.Name + "-" + strings.ToLower(rand.Text()[:randomLength])
 	if err := r.record.add(entry{Name: name, Place: r.placeName()}); err != nil {
 		return JustInTime{}, err
 	}

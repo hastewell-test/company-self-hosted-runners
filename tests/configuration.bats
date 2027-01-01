@@ -99,13 +99,17 @@ YAML
 }
 
 @test "a misspelled setting inside a section stops the start" {
-  file=$(minimal_configuration | sed 's/client-id/clientid/' | write_configuration)
+  file=$(minimal_configuration | sed 's/client-id/client id/' | write_configuration)
   run driver configuration "$file"
   [ "$status" -eq 1 ]
-  [[ "$output" == *'there is no setting "clientid" at this place'* ]]
+  [[ "$output" == *'there is no setting "client id" at this place'* ]]
 }
 
 @test "a setting in a wrong form stops the start and says what the setting takes" {
+  file=$( { minimal_configuration; printf 'runners:\n  labels: "two\\nlines"\n'; } | write_configuration)
+  run driver configuration "$file"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'this setting takes a list'* ]]
   file=$( { minimal_configuration; printf 'runners:\n  labels: large\n'; } | write_configuration)
   run driver configuration "$file"
   [ "$status" -eq 1 ]
@@ -217,11 +221,23 @@ YAML
   file=$(minimal_configuration | sed 's/ephemeral: 1/ephemeral: 2.5/' | write_configuration)
   run driver configuration "$file"
   [ "$status" -eq 1 ]
-  [[ "$output" == *'"2.5" is not a whole number'* ]]
+  [[ "$output" == *'takes a whole number, such as 3, without quotation marks'* ]]
   file=$( { minimal_configuration; printf '  persisted:\n    - name: build-1\n    - name: Build-1\n'; } | write_configuration)
   run driver configuration "$file"
   [ "$status" -eq 1 ]
   [[ "$output" == *'is given twice'* ]]
+  file=$( { minimal_configuration; printf '  persisted:\n    - name: " build-1"\n'; } | write_configuration)
+  run driver configuration "$file"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'starts or ends with a space'* ]]
+  file=$( { minimal_configuration; printf '  persisted:\n    - name: "a/b"\n'; } | write_configuration)
+  run driver configuration "$file"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'which GitHub takes in no runner name'* ]]
+  file=$( { minimal_configuration; printf '  persisted:\n    - name: %038d\n' 1; } | write_configuration)
+  run driver configuration "$file"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'is longer than 37 characters'* ]]
   file=$( { minimal_configuration; printf '  persisted:\n    - {}\n'; } | write_configuration)
   run driver configuration "$file"
   [ "$status" -eq 1 ]

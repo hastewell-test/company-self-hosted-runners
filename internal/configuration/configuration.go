@@ -153,8 +153,8 @@ func parse(data []byte, folder string) (Configuration, error) {
 
 // The two messages of the YAML reader that name the types of this program.
 var (
-	unknownSetting = regexp.MustCompile(`field (\S+) not found in type \S+`)
-	wrongForm      = regexp.MustCompile("cannot unmarshal !!\\S+(?: `(.*)`)? into (\\S+)")
+	unknownSetting = regexp.MustCompile(`(?s)field (.+) not found in type \S+`)
+	wrongForm      = regexp.MustCompile("(?s)cannot unmarshal !!\\S+(?: `(.*)`)? into (\\S+)")
 )
 
 // inWordsOfThePerson puts the messages of the YAML reader into words that do

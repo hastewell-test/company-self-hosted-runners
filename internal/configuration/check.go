@@ -24,6 +24,14 @@ const (
 	RunnerLabel    = "runner:"
 )
 
+// maxSlotNameLength is the longest name of a persisted slot, in characters. A
+// runner name on GitHub has at most 64, and a hyphen and 26 random characters
+// come after the name of the slot.
+const maxSlotNameLength = 64 - 1 - 26
+
+// notInRunnerNames are the characters that GitHub takes in no runner name.
+const notInRunnerNames = `"/:<>\|*?`
+
 // maxLabelLength is the longest label that GitHub takes, in characters.
 const maxLabelLength = 256
 
@@ -323,11 +331,16 @@ func checkFreeLabel(label string) error {
 	return nil
 }
 
-// checkSlotName checks the name of a persisted slot. It becomes a label that
-// only the runner of this slot carries.
+// checkSlotName checks the name of a persisted slot. It becomes the start of the
+// names of its runners on GitHub, and a label that only they carry.
 func checkSlotName(name string) error {
-	if strings.TrimSpace(name) != name {
+	switch {
+	case strings.TrimSpace(name) != name:
 		return fmt.Errorf("the name %q starts or ends with a space", name)
+	case strings.ContainsAny(name, notInRunnerNames):
+		return fmt.Errorf("the name %q holds one of the characters %s, which GitHub takes in no runner name", name, notInRunnerNames)
+	case utf8.RuneCountInString(name) > maxSlotNameLength:
+		return fmt.Errorf("the name %q is longer than %d characters", name, maxSlotNameLength)
 	}
 	return checkLabelText(RunnerLabel + name)
 }

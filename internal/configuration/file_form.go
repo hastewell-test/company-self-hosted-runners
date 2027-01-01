@@ -47,7 +47,7 @@ type wholeNumber int
 // UnmarshalYAML reads the number and refuses everything else.
 func (w *wholeNumber) UnmarshalYAML(node *yaml.Node) error {
 	if node.ShortTag() != "!!int" {
-		return fmt.Errorf("line %d: %q is not a whole number", node.Line, node.Value)
+		return fmt.Errorf("line %d: this setting takes a whole number, such as 3, without quotation marks", node.Line)
 	}
 	return node.Decode((*int)(w))
 }
