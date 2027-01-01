@@ -15,10 +15,10 @@ import (
 
 	"github.com/google/go-github/v94/github"
 
-	"github.com/hastewell/company-self-hosted-runners/internal/configuration"
-	"github.com/hastewell/company-self-hosted-runners/internal/description"
-	"github.com/hastewell/company-self-hosted-runners/internal/githubaccess"
-	"github.com/hastewell/company-self-hosted-runners/internal/registration"
+	"company-self-hosted-runners/internal/configuration"
+	"company-self-hosted-runners/internal/description"
+	"company-self-hosted-runners/internal/githubaccess"
+	"company-self-hosted-runners/internal/registration"
 )
 
 func main() {
@@ -127,7 +127,7 @@ func withGitHub(ctx context.Context, c configuration.Configuration, command stri
 		if err := os.WriteFile(rest[2], []byte(persisted.Token), 0o600); err != nil {
 			return err
 		}
-		return printJSON(map[string]any{"url": persisted.URL, "arguments": persisted.Arguments})
+		return printJSON(map[string]any{"arguments": persisted.Arguments})
 	case "set-id": // <name> <record folder> <id>
 		if err := needs(rest, 3); err != nil {
 			return err
@@ -159,15 +159,15 @@ func withGitHub(ctx context.Context, c configuration.Configuration, command stri
 			return err
 		}
 		return byID(ctx, registrar, command, id)
-	case "remove-leftovers": // <record folder>
-		if err := needs(rest, 1); err != nil {
-			return err
+	case "remove-leftovers": // <record folder> [names of the runners that are alive]
+		if len(rest) == 0 {
+			return errors.New("the command needs a record folder")
 		}
 		record, err := registration.OpenRecord(rest[0])
 		if err != nil {
 			return err
 		}
-		if err := registrar.RemoveLeftovers(ctx, record); err != nil {
+		if err := registrar.RemoveLeftovers(ctx, record, rest[1:]); err != nil {
 			return err
 		}
 		return printJSON(record.Entries())

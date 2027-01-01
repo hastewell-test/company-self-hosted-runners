@@ -10,14 +10,13 @@ import (
 	"crypto/rsa"
 	"fmt"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/go-github/v94/github"
 	"golang.org/x/oauth2"
 
-	"github.com/hastewell/company-self-hosted-runners/internal/configuration"
+	"company-self-hosted-runners/internal/configuration"
 )
 
 // A token of the installation is renewed when less than this time is left.
@@ -26,14 +25,14 @@ const renewBefore = 5 * time.Minute
 // An app token (a JWT) lives this long; GitHub takes at most 10 minutes.
 const appTokenLifetime = 9 * time.Minute
 
+// A request that GitHub does not answer in this time fails.
+const requestTimeout = 30 * time.Second
+
 // Access makes tokens for the place where the runners are registered.
 type Access struct {
 	clientID string
 	key      *rsa.PrivateKey
 	place    configuration.GitHub
-
-	mu        sync.Mutex
-	installID int64
 }
 
 // New reads the key of the app. The key file is read once, here.
@@ -52,7 +51,7 @@ func New(g configuration.GitHub) (*Access, error) {
 // Client gives a client of the GitHub REST API that speaks as the app's
 // installation at the place, with a token that is renewed as needed.
 func (a *Access) Client() (*github.Client, error) {
-	return github.NewClient(github.WithTokenSource(a))
+	return github.NewClient(github.WithTokenSource(a), github.WithTimeout(requestTimeout))
 }
 
 // Token makes a new token of the installation with the one permission that
@@ -64,7 +63,7 @@ func (a *Access) Token() (*oauth2.Token, error) {
 	if err != nil {
 		return nil, err
 	}
-	installID, err := a.installation(ctx, apps)
+	installationID, err := a.installationID(ctx, apps)
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +71,7 @@ func (a *Access) Token() (*oauth2.Token, error) {
 	if a.place.Repository.IsSet() {
 		request.Repositories = []string{a.place.Repository.Name}
 	}
-	token, _, err := apps.Apps.CreateInstallationToken(ctx, installID, request)
+	token, _, err := apps.Apps.CreateInstallationToken(ctx, installationID, request)
 	if err != nil {
 		return nil, fmt.Errorf("getting a token of the app's installation at %s: %w", a.placeName(), err)
 	}
@@ -83,6 +82,7 @@ func (a *Access) Token() (*oauth2.Token, error) {
 	}, nil
 }
 
+// permissions names the one permission that registering needs at the place.
 func (a *Access) permissions() *github.InstallationPermissions {
 	write := "write"
 	if a.place.Repository.IsSet() {
@@ -91,12 +91,8 @@ func (a *Access) permissions() *github.InstallationPermissions {
 	return &github.InstallationPermissions{OrganizationSelfHostedRunners: &write}
 }
 
-func (a *Access) installation(ctx context.Context, apps *github.Client) (int64, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.installID != 0 {
-		return a.installID, nil
-	}
+// installationID finds the installation of the app at the place.
+func (a *Access) installationID(ctx context.Context, apps *github.Client) (int64, error) {
 	var installation *github.Installation
 	var err error
 	if a.place.Repository.IsSet() {
@@ -107,10 +103,10 @@ func (a *Access) installation(ctx context.Context, apps *github.Client) (int64, 
 	if err != nil {
 		return 0, fmt.Errorf("finding the installation of the app at %s: %w", a.placeName(), err)
 	}
-	a.installID = installation.GetID()
-	return a.installID, nil
+	return installation.GetID(), nil
 }
 
+// placeName names the place in a message.
 func (a *Access) placeName() string {
 	if a.place.Repository.IsSet() {
 		return a.place.Repository.String()
@@ -130,5 +126,5 @@ func (a *Access) appClient() (*github.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("signing the app token: %w", err)
 	}
-	return github.NewClient(github.WithAuthToken(signed))
+	return github.NewClient(github.WithAuthToken(signed), github.WithTimeout(requestTimeout))
 }

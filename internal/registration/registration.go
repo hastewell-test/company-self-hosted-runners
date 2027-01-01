@@ -17,8 +17,8 @@ import (
 
 	"github.com/google/go-github/v94/github"
 
-	"github.com/hastewell/company-self-hosted-runners/internal/configuration"
-	"github.com/hastewell/company-self-hosted-runners/internal/description"
+	"company-self-hosted-runners/internal/configuration"
+	"company-self-hosted-runners/internal/description"
 )
 
 // Runner is a runner as GitHub lists it.
@@ -41,8 +41,9 @@ type JustInTime struct {
 // Persisted is what the runner application's configuration step needs to
 // register one persisted runner.
 type Persisted struct {
-	URL   string
-	Token string // the registration token; it expires after one hour
+	// Token is the registration token. It registers any runner at the place
+	// for one hour, so it must be out of reach before the first job.
+	Token string
 	// Arguments are the arguments of "config.sh" besides the token.
 	Arguments []string
 }
@@ -85,8 +86,8 @@ func (r *Registrar) RegisterEphemeral(ctx context.Context, name string, d descri
 }
 
 // RegisterPersisted gives what registers a persisted runner with the given
-// name. The runner application's update is off in both forms, because the
-// runner system brings the newest runner application itself.
+// name. The update of the runner application is off, because the runner system
+// brings the newest one itself. GitHub turns it off for an ephemeral runner.
 func (r *Registrar) RegisterPersisted(ctx context.Context, name string, d description.Description) (Persisted, error) {
 	var token *github.RegistrationToken
 	var err error
@@ -111,7 +112,7 @@ func (r *Registrar) RegisterPersisted(ctx context.Context, name string, d descri
 	if !d.GitHubDefaultLabels {
 		arguments = append(arguments, "--no-default-labels")
 	}
-	return Persisted{URL: r.url(), Token: token.GetToken(), Arguments: arguments}, nil
+	return Persisted{Token: token.GetToken(), Arguments: arguments}, nil
 }
 
 // Find gives the runner with the given name, and false when GitHub lists none.
@@ -227,6 +228,7 @@ func (r *Registrar) TakeNoNewJobs(ctx context.Context, id int64) error {
 	return nil
 }
 
+// runnerPath is the path of a runner in the REST API.
 func (r *Registrar) runnerPath(id int64) string {
 	if r.place.Repository.IsSet() {
 		return fmt.Sprintf("repos/%s/%s/actions/runners/%d", r.place.Repository.Owner, r.place.Repository.Name, id)
@@ -258,6 +260,7 @@ func (r *Registrar) runnerGroupID(ctx context.Context, name string) (int64, erro
 	}
 }
 
+// url is the address that a runner registers at.
 func (r *Registrar) url() string {
 	if r.place.Repository.IsSet() {
 		return "https://github.com/" + r.place.Repository.String()
@@ -275,6 +278,7 @@ func labelsForGitHub(d description.Description) []string {
 	return append([]string{"self-hosted", "Linux", d.GitHubProcessorLabel}, d.Labels...)
 }
 
+// fromGitHub takes from GitHub's answer what the runner system uses.
 func fromGitHub(runner *github.Runner) Runner {
 	var labels []string
 	for _, label := range runner.Labels {
@@ -289,6 +293,7 @@ func fromGitHub(runner *github.Runner) Runner {
 	}
 }
 
+// isStatus says whether GitHub refused a request with the given status.
 func isStatus(err error, status int) bool {
 	var response *github.ErrorResponse
 	return errors.As(err, &response) && response.Response != nil && response.Response.StatusCode == status

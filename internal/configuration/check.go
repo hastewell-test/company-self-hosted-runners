@@ -3,8 +3,11 @@ package configuration
 import (
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/distribution/reference"
 )
@@ -16,9 +19,16 @@ const DefaultRunnerGroup = "Default"
 // itself. A free label may not start with one of them and a colon.
 var ReservedLabelWords = []string{"owner", "kind", "processor", "runner"}
 
-// maxLabelLength is the longest label that GitHub takes.
+// maxLabelLength is the longest label that GitHub takes, in characters.
 const maxLabelLength = 256
 
+// The underscore stands in the logins of users that an enterprise manages.
+var (
+	loginPattern      = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	repositoryPattern = regexp.MustCompile(`^([A-Za-z0-9_-]+)/([A-Za-z0-9._-]+)$`)
+)
+
+// check checks the whole file. Relative paths are taken from the folder.
 func (f fileForm) check(folder string) (Configuration, error) {
 	var c Configuration
 	var err error
@@ -40,6 +50,7 @@ func (f fileForm) check(folder string) (Configuration, error) {
 	return c, nil
 }
 
+// check checks the place of the runners and the app.
 func (g *gitHubForm) check(folder string) (GitHub, error) {
 	if g == nil {
 		return GitHub{}, errors.New("the setting \"github\" is missing")
@@ -87,6 +98,7 @@ func (g *gitHubForm) check(folder string) (GitHub, error) {
 	return out, nil
 }
 
+// check checks what describes the runners.
 func (r runnersForm) check() (Runners, error) {
 	var out Runners
 	if r.Owner != nil {
@@ -107,6 +119,7 @@ func (r runnersForm) check() (Runners, error) {
 	return out, nil
 }
 
+// check checks the number of slots and the names of the persisted runners.
 func (s *slotsForm) check() (Slots, error) {
 	if s == nil {
 		return Slots{}, errors.New("the setting \"slots\" is missing")
@@ -135,17 +148,21 @@ func (s *slotsForm) check() (Slots, error) {
 		seen[key] = true
 		out.Persisted = append(out.Persisted, PersistedSlot{Name: name})
 	}
+	if out.Ephemeral == 0 && len(out.Persisted) == 0 {
+		return Slots{}, errors.New("\"slots\" needs at least one slot")
+	}
 	return out, nil
 }
 
+// check checks the behavior on the computer.
 func (c computerForm) check() (Computer, error) {
 	var out Computer
 	if c.StartWithComputer != nil {
 		out.StartWithComputer = *c.StartWithComputer
 	}
 	if c.Limits.Processors != nil {
-		if *c.Limits.Processors <= 0 {
-			return Computer{}, errors.New("\"computer.limits.processors\" must be more than 0")
+		if processors := *c.Limits.Processors; !(processors > 0) || math.IsInf(processors, 1) {
+			return Computer{}, errors.New("\"computer.limits.processors\" must be a number above 0")
 		}
 		out.Limits.Processors = *c.Limits.Processors
 	}
@@ -159,6 +176,7 @@ func (c computerForm) check() (Computer, error) {
 	return out, nil
 }
 
+// check checks the size of the cache, its logins and its named images.
 func (c cacheForm) check(folder string) (Cache, error) {
 	var out Cache
 	if c.Size != nil {
@@ -208,6 +226,7 @@ func (c cacheForm) check(folder string) (Cache, error) {
 	return out, nil
 }
 
+// check checks the name of a fetched image and takes its version apart.
 func (f fetchedImageForm) check() (FetchedImage, error) {
 	if f.Name == nil || strings.TrimSpace(*f.Name) == "" {
 		return FetchedImage{}, errors.New("the setting \"name\" is missing")
@@ -230,24 +249,22 @@ func (f fetchedImageForm) check() (FetchedImage, error) {
 	return out, nil
 }
 
+// check checks the name and the recipe of a built image.
 func (b builtImageForm) check(folder string) (BuiltImage, error) {
 	if b.Name == nil || strings.TrimSpace(*b.Name) == "" {
 		return BuiltImage{}, errors.New("the setting \"name\" is missing")
 	}
 	name := *b.Name
-	// The name of a built image must start with a registry host, so that it
-	// never means a public image of Docker Hub without the person writing it.
-	named, err := reference.ParseNamed(name)
+	named, err := reference.ParseNormalizedNamed(name)
 	if err != nil {
-		if errors.Is(err, reference.ErrNameNotCanonical) {
-			return BuiltImage{}, fmt.Errorf("%q must start with a registry host, such as \"registry.example.com/\" or \"docker.io/\"", name)
-		}
 		return BuiltImage{}, fmt.Errorf("%q is not an image name: %w", name, err)
 	}
-	if _, ok := named.(reference.NamedTagged); ok {
-		return BuiltImage{}, fmt.Errorf("%q is named with a version; a built image is named without one", name)
+	// Without a registry host, a name means a public image of Docker Hub, and
+	// a job could get that image when the cache is empty.
+	if !strings.HasPrefix(name, reference.Domain(named)+"/") {
+		return BuiltImage{}, fmt.Errorf("%q must start with a registry host, such as \"registry.example.com/\" or \"docker.io/\"", name)
 	}
-	if _, ok := named.(reference.Digested); ok {
+	if !reference.IsNameOnly(named) {
 		return BuiltImage{}, fmt.Errorf("%q is named with a version; a built image is named without one", name)
 	}
 	recipe, err := requiredPath(b.Recipe, "recipe", folder)
@@ -259,28 +276,22 @@ func (b builtImageForm) check(folder string) (BuiltImage, error) {
 
 // checkLogin checks the form of a GitHub login of a user or an organization.
 func checkLogin(login string) error {
-	if login == "" {
-		return errors.New("it is empty")
-	}
-	for _, r := range login {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
-			return fmt.Errorf("%q is not a GitHub login", login)
-		}
+	if !loginPattern.MatchString(login) {
+		return fmt.Errorf("%q is not a GitHub login", login)
 	}
 	return nil
 }
 
+// parseRepository reads a repository that is written as "owner/name".
 func parseRepository(text string) (Repository, error) {
-	owner, name, found := strings.Cut(text, "/")
-	if !found || name == "" || strings.Contains(name, "/") {
+	parts := repositoryPattern.FindStringSubmatch(text)
+	if parts == nil {
 		return Repository{}, fmt.Errorf("%q must be written as \"owner/name\"", text)
 	}
-	if err := checkLogin(owner); err != nil {
-		return Repository{}, err
-	}
-	return Repository{Owner: owner, Name: name}, nil
+	return Repository{Owner: parts[1], Name: parts[2]}, nil
 }
 
+// checkFreeLabel checks a label that the person gives to the runners.
 func checkFreeLabel(label string) error {
 	if err := checkLabelText(label); err != nil {
 		return err
@@ -301,12 +312,13 @@ func checkLabelText(label string) error {
 		return errors.New("a label is empty")
 	case strings.Contains(label, ","):
 		return fmt.Errorf("the label %q holds a comma", label)
-	case len(label) > maxLabelLength:
+	case utf8.RuneCountInString(label) > maxLabelLength:
 		return fmt.Errorf("the label %q is longer than %d characters", label, maxLabelLength)
 	}
 	return nil
 }
 
+// requiredPath checks that a path is given and makes it absolute.
 func requiredPath(value *string, setting, folder string) (string, error) {
 	if value == nil || strings.TrimSpace(*value) == "" {
 		return "", fmt.Errorf("the setting %q is missing", setting)

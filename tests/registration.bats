@@ -49,6 +49,10 @@ runner_is() { # <id> <online|offline|absent>
   [ "$(jq -r '.[0].id' "$record/registered-runners.json")" = "$id" ]
   [ "$(jq -r '.[0].kind' "$record/registered-runners.json")" = ephemeral ]
 
+  # GitHub does not write down that the update of such a runner is off.
+  settings=$(base64 -d "$BATS_TEST_TMPDIR/jit" | jq -r '.[".runner"]' | base64 -d)
+  [ "$(jq -r .DisableUpdate <<<"$settings")" = True ]
+
   folder=$(runner_folder "$name")
   start_runner "$folder" --jitconfig "$(cat "$BATS_TEST_TMPDIR/jit")"
   wait_until 120 runner_is "$id" online
@@ -142,11 +146,17 @@ runner_is() { # <id> <online|offline|absent>
   # An entry whose registration never reached GitHub.
   jq '. + [{"name":"never-registered","kind":"ephemeral","id":0}]' "$record/registered-runners.json" > "$record/new" && mv "$record/new" "$record/registered-runners.json"
 
-  run driver remove-leftovers "$file" "$record"
+  run driver remove-leftovers "$file" "$record" "$alive"
   [ "$status" -eq 0 ]
   runner_is "$left_id" absent
   runner_is "$alive_id" online
   [ "$(jq -c '[.[].name]' <<<"$output")" = "[\"$alive\"]" ]
+
+  # After a hard stop, GitHub still shows a dead runner as online for a while.
+  run driver remove-leftovers "$file" "$record"
+  [ "$status" -eq 0 ]
+  runner_is "$alive_id" absent
+  [ "$(jq -c . <<<"$output")" = '[]' ]
 }
 
 @test "a persisted runner is refused when another runner carries its own label" {

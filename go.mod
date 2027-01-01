@@ -1,4 +1,4 @@
-module github.com/hastewell/company-self-hosted-runners
+module company-self-hosted-runners
 
 go 1.27.5
 

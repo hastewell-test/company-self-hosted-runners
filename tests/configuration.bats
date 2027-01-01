@@ -202,11 +202,21 @@ YAML
   [[ "$output" == *'"name" is missing'* ]]
 }
 
+@test "one slot of either kind is the smallest configuration" {
+  file=$(minimal_configuration | sed 's/ephemeral: 1/ephemeral: 0/' | write_configuration)
+  run driver configuration "$file"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'needs at least one slot'* ]]
+  file=$( { minimal_configuration | sed 's/ephemeral: 1/ephemeral: 0/'; printf '  persisted:\n    - name: build-1\n'; } | write_configuration)
+  run driver configuration "$file"
+  [ "$status" -eq 0 ]
+}
+
 @test "the limits take a positive number of processors and a size in IEC units" {
   file=$( { minimal_configuration; printf 'computer:\n  limits: {processors: 0}\n'; } | write_configuration)
   run driver configuration "$file"
   [ "$status" -eq 1 ]
-  [[ "$output" == *'must be more than 0'* ]]
+  [[ "$output" == *'must be a number above 0'* ]]
   for size in 8GB 8 -1GiB 1.5GiB GiB; do
     file=$( { minimal_configuration; printf 'computer:\n  limits: {memory: "%s"}\n' "$size"; } | write_configuration)
     run driver configuration "$file"
@@ -226,7 +236,7 @@ YAML
     [ "$status" -eq 1 ]
     [[ "$output" == *'must start with a registry host'* ]]
   done
-  for name in docker.io/acme/tool localhost:5000/tool registry.acme.internal/tool; do
+  for name in docker.io/acme/tool docker.io/tool localhost:5000/tool registry.acme.internal/tool; do
     file=$( { minimal_configuration; printf 'cache:\n  named-images:\n    built:\n      - {name: %s, recipe: Dockerfile}\n' "$name"; } | write_configuration)
     run driver configuration "$file"
     [ "$status" -eq 0 ]

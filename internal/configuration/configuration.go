@@ -131,6 +131,7 @@ func Read(path string) (Configuration, error) {
 	return parse(data, filepath.Dir(absolute))
 }
 
+// parse reads and checks the content of a configuration file in the folder.
 func parse(data []byte, folder string) (Configuration, error) {
 	var file fileForm
 	decoder := yaml.NewDecoder(bytes.NewReader(data))

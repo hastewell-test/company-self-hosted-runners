@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
-	"github.com/hastewell/company-self-hosted-runners/internal/description"
+	"company-self-hosted-runners/internal/description"
 )
 
 // recordFile is the name of the record in the folder of the runner system.
@@ -57,11 +58,12 @@ func (r *Record) Entries() []Entry {
 	return append([]Entry(nil), r.entries...)
 }
 
-// Add writes an entry for a runner that is about to be registered.
+// Add writes an entry for a runner that is about to be registered. It takes
+// the place of an earlier entry with the same name.
 func (r *Record) Add(name string, kind description.Kind) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.entries = append(r.entries, Entry{Name: name, Kind: kind})
+	r.entries = append(r.without(name), Entry{Name: name, Kind: kind})
 	return r.save()
 }
 
@@ -82,14 +84,13 @@ func (r *Record) SetID(name string, id int64) error {
 func (r *Record) Delete(name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	kept := r.entries[:0]
-	for _, entry := range r.entries {
-		if entry.Name != name {
-			kept = append(kept, entry)
-		}
-	}
-	r.entries = kept
+	r.entries = r.without(name)
 	return r.save()
+}
+
+// without gives the entries besides the one with the given name.
+func (r *Record) without(name string) []Entry {
+	return slices.DeleteFunc(slices.Clone(r.entries), func(entry Entry) bool { return entry.Name == name })
 }
 
 // save writes the record through a new file, so that a hard stop never
@@ -110,24 +111,26 @@ func (r *Record) save() error {
 }
 
 // RemoveLeftovers removes from GitHub the ephemeral runners of the record that
-// a hard stop left behind: runners that GitHub lists as offline. An entry
-// whose runner GitHub no longer lists is dropped. An online runner is still
-// alive and stays. Persisted runners stay, because they come back as
-// themselves.
-func (r *Registrar) RemoveLeftovers(ctx context.Context, record *Record) error {
+// a hard stop left behind, which are all besides the ones in alive. GitHub
+// still shows a dead runner as online for a while, so its answer cannot tell
+// the two apart. A runner that GitHub still counts as busy cannot be removed
+// yet; its entry stays for the next start. Persisted runners stay, because
+// they come back as themselves.
+func (r *Registrar) RemoveLeftovers(ctx context.Context, record *Record, alive []string) error {
 	for _, entry := range record.Entries() {
-		if entry.Kind != description.Ephemeral {
+		if entry.Kind != description.Ephemeral || slices.Contains(alive, entry.Name) {
 			continue
 		}
 		runner, found, err := r.lookUp(ctx, entry)
 		if err != nil {
 			return err
 		}
-		if found && runner.Online {
-			continue
-		}
 		if found {
-			if err := r.Remove(ctx, runner.ID); err != nil {
+			err := r.Remove(ctx, runner.ID)
+			if errors.Is(err, ErrBusy) {
+				continue
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -165,6 +168,7 @@ func (r *Registrar) CheckOwnLabels(ctx context.Context, record *Record, persiste
 	return nil
 }
 
+// lookUp finds the runner of an entry, by its name when the id is not known.
 func (r *Registrar) lookUp(ctx context.Context, entry Entry) (Runner, bool, error) {
 	if entry.ID != 0 {
 		return r.Get(ctx, entry.ID)

@@ -12,7 +12,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/hastewell/company-self-hosted-runners/internal/configuration"
+	"company-self-hosted-runners/internal/configuration"
 )
 
 // Kind is the kind of a runner.
@@ -68,6 +68,7 @@ func OwnLabel(name string) string {
 	return "runner:" + name
 }
 
+// describe puts the labels together: the made labels first, then the free ones.
 func (d Describer) describe(kind Kind, name string) Description {
 	var labels []string
 	if owner := d.configuration.Runners.Owner; owner != "" {
