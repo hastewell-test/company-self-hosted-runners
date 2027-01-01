@@ -21,13 +21,14 @@ teardown() {
   kill "$stand_in"
 }
 
-# start_stand_in good | no-answer | failure | empty  busy | idle | unlisted
-# starts the stand-in, and the driver then talks to it. It sets $record to a new folder.
+# start_stand_in good | no-answer | failure | empty  busy | idle | unlisted | out-of-reach
+# starts the stand-in, and the driver then talks to it. It sets $record to a new
+# folder. It fails when the stand-in gives no address within 10 seconds.
 start_stand_in() {
   record=$(mktemp -d "$BATS_TEST_TMPDIR/record-XXXXXX")
   "$BATS_FILE_TMPDIR/stand-in" "$1" "$2" "$record/registered-runners.json" > "$record/address" 2>/dev/null 3>&- &
   stand_in=$!
-  until [ -s "$record/address" ]; do sleep 0.1; done
+  timeout 10 bash -c 'until [ -s "$1" ]; do sleep 0.1; done' wait "$record/address"
   STAND_IN=$(cat "$record/address")
   export STAND_IN
 }
@@ -91,11 +92,26 @@ stays_until_it_is_removed() {
   [ "$(curl -s -o /dev/null -w '%{http_code}' "${STAND_IN}orgs/acme/actions/runners/1")" = 404 ]
 }
 
+@test "a runner does not count as gone when the app does not reach the place any more" {
+  start_stand_in good out-of-reach
+  name=$(driver register "$file" "$record" "$record/jit" ephemeral | jq -r .name)
+  run driver has-job "$file" "$record" "$name"
+  [ "$status" -eq 1 ]
+  run driver remove "$file" "$record" "$name"
+  [ "$status" -eq 1 ]
+  run driver remove-leftovers "$file" "$record"
+  [ "$status" -eq 1 ]
+  [ "$(jq -r '.[0].name' "$record/registered-runners.json")" = "$name" ]
+}
+
 @test "a runner of an entry of another place is not touched" {
   start_stand_in good idle
   name=$(driver register "$file" "$record" "$record/jit" ephemeral | jq -r .name)
   sed -i 's/organization: acme/organization: other/' "$file"
   run driver remove "$file" "$record" "$name"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'is registered at acme, and not at other'* ]]
+  run driver has-job "$file" "$record" "$name"
   [ "$status" -eq 1 ]
   [[ "$output" == *'is registered at acme, and not at other'* ]]
   [ "$(driver runners-on-github "$file" | jq -r '.[0].name')" = "$name" ]

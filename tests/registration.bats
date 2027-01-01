@@ -146,9 +146,11 @@ labels_of() {
 }
 
 @test "GitHub takes the longest name that a slot may have" {
-  sed -i "s/$slot/$(printf 'x%.0s' $(seq 37))/" "$file"
-  register "$ours" persisted "$(printf 'x%.0s' $(seq 37))"
-  [ "${#name}" -eq 64 ]
+  # Letters outside ASCII and a space count as one character each.
+  long="é ビルド $(printf 'x%.0s' $(seq 31))"
+  sed -i "s/$slot/$long/" "$file"
+  register "$ours" persisted "$long"
+  [ "$(jq -n --arg name "$name" '$name | length')" -eq 64 ]
   [ -n "$(on_github "$name")" ]
 }
 

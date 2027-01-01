@@ -23,10 +23,6 @@ import (
 	"company-self-hosted-runners/internal/description"
 )
 
-// randomLength is the number of random characters in the name of a runner. The
-// longest name of a slot leaves room for them.
-const randomLength = 26
-
 // aPage is the largest page of a list that GitHub gives.
 var aPage = github.ListOptions{PerPage: 100}
 
@@ -72,7 +68,7 @@ func (r *Registrar) Register(ctx context.Context, d description.Description) (Ju
 	}
 	// The random part lets no two runners have one name, also not the runners
 	// of two computers. So a name in the record always means our own runner.
-	name := d.Name + "-" + strings.ToLower(rand.Text()[:randomLength])
+	name := d.Name + "-" + strings.ToLower(rand.Text()[:configuration.RandomLength])
 	if err := r.record.add(entry{Name: name, Place: r.placeName()}); err != nil {
 		return JustInTime{}, err
 	}
@@ -213,18 +209,18 @@ func (r *Registrar) createConfig(ctx context.Context, request github.CreateJITCo
 }
 
 // lookUp gives the runner of an entry from GitHub, and nil when GitHub has none
-// that fits the entry. It asks by the id, because the list of GitHub could be
-// behind, and by the name only when the record has no id.
+// that fits the entry. It asks by the id first, because the list of GitHub could
+// be behind. GitHub also answers "not found" when the app does not reach the
+// place any more. So a runner counts as gone only when the list answers too.
 func (r *Registrar) lookUp(ctx context.Context, e entry) (*github.Runner, error) {
 	if e.ID != 0 {
 		runner, err := r.byID(ctx, e.ID)
 		if err != nil && !isStatus(err, http.StatusNotFound) {
 			return nil, fmt.Errorf("looking for the runner %q: %w", e.Name, err)
 		}
-		if err != nil || !e.fits(runner) {
-			return nil, nil
+		if err == nil && e.fits(runner) {
+			return runner, nil
 		}
-		return runner, nil
 	}
 	for runner, err := range r.listed(ctx, &github.ListRunnersOptions{Name: &e.Name}) {
 		if err != nil {

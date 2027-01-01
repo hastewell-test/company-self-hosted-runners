@@ -27,10 +27,14 @@ const (
 // madeLabels holds all of them.
 var madeLabels = []string{OwnerLabel, KindLabel, ProcessorLabel, RunnerLabel}
 
+// RandomLength is the number of random characters at the end of the name of a
+// runner on GitHub.
+const RandomLength = 26
+
 // maxSlotNameLength is the longest name of a persisted slot, in characters. A
-// runner name on GitHub has at most 64, and a hyphen and 26 random characters
+// runner name on GitHub has at most 64, and a hyphen and the random characters
 // come after the name of the slot.
-const maxSlotNameLength = 64 - 1 - 26
+const maxSlotNameLength = 64 - 1 - RandomLength
 
 // notInRunnerNames are the characters that GitHub takes in no runner name.
 const notInRunnerNames = `"/:<>\|*?`
