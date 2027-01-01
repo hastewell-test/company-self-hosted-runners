@@ -27,12 +27,14 @@ jobs:
           git clone --quiet https://github.com/bats-core/bats-core "$RUNNER_TEMP/bats-core"
           git -C "$RUNNER_TEMP/bats-core" checkout --quiet eb7f42f8d608ac693d7a4b67474f6714ea68cfc5 # v1.14.0
           echo "$RUNNER_TEMP/bats-core/bin" >> "$GITHUB_PATH"
+      # The repository needs the secret RUNNERS_APP_PRIVATE_KEY, the key of an
+      # app for the runners of this organization, and the two variables below.
       - name: Run the tests
         env:
           APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
           TEST_ORGANIZATION: ${{ github.repository_owner }}
-          TEST_APP_CLIENT_ID: Iv23li9P2PDyIGoTQ0xm
-          TEST_RUNNER_GROUP: member-hosted
+          TEST_APP_CLIENT_ID: ${{ vars.TEST_APP_CLIENT_ID }}
+          TEST_RUNNER_GROUP: ${{ vars.TEST_RUNNER_GROUP }}
         run: |
           umask 077
           export TEST_APP_KEY_FILE="$RUNNER_TEMP/app-key.pem"
