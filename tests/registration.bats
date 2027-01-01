@@ -156,7 +156,7 @@ runner_is() { # <id> <online|offline|absent>
   run driver remove-leftovers "$file" "$record"
   [ "$status" -eq 0 ]
   runner_is "$alive_id" absent
-  [ "$(jq -c . <<<"$output")" = '[]' ]
+  [ "$(jq length <<<"$output")" -eq 0 ]
 }
 
 @test "a persisted runner is refused when another runner carries its own label" {
