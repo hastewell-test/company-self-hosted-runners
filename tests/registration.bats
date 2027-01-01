@@ -89,10 +89,14 @@ runner_is() { # <id> <online|offline|absent>
   [ "$(driver find "$file" "$name" | jq -r '.runner.ID')" = "$id" ]
 }
 
-@test "a runner that is made to take no new jobs carries no label any more" {
-  name=$(unique_name no-new-jobs)
-  run driver register-ephemeral "$file" "$name" "$record" "$BATS_TEST_TMPDIR/jit"
-  id=$(jq -r .id <<<"$output")
+@test "a persisted runner that is made to take no new jobs carries no label any more" {
+  name=$(unique_name persisted)
+  run driver register-persisted "$file" "$name" "$record" "$BATS_TEST_TMPDIR/token"
+  mapfile -t arguments < <(jq -r '.arguments[]' <<<"$output")
+  folder=$(runner_folder "$name")
+  (cd "$folder" && ACTIONS_RUNNER_INPUT_TOKEN="$(cat "$BATS_TEST_TMPDIR/token")" ./config.sh "${arguments[@]}" >"$folder.config.log" 2>&1)
+  id=$(driver find "$file" "$name" | jq -r '.runner.ID')
+  driver set-id "$file" "$name" "$record" "$id"
   run driver take-no-new-jobs "$file" "$id"
   [ "$status" -eq 0 ]
   run driver get "$file" "$id"

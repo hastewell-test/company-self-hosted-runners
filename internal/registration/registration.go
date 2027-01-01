@@ -209,10 +209,13 @@ func (r *Registrar) Remove(ctx context.Context, id int64) error {
 	return nil
 }
 
-// TakeNoNewJobs removes every label that the runner carries besides the
-// labels that GitHub keeps itself, so that no job can ask for it any more. A
-// job that the runner has goes on; a label change reaches the runner at its
-// next job.
+// TakeNoNewJobs makes a persisted runner take no new jobs: it removes every
+// label of the runner, so that no job can ask for it any more. A job that the
+// runner has goes on.
+//
+// An ephemeral runner needs no such step: it never takes a second job, and a
+// waiting one is removed. Its labels could not be removed anyway, because
+// GitHub keeps the labels of a just-in-time runner as read-only.
 func (r *Registrar) TakeNoNewJobs(ctx context.Context, id int64) error {
 	request, err := r.client.NewRequest(ctx, http.MethodDelete, r.runnerPath(id)+"/labels", nil)
 	if err != nil {
