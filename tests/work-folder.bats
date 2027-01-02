@@ -186,6 +186,7 @@ set_aside() {
   echo one > "$GITHUB_WORKSPACE/file"
   rm "$work/app/.work-folder" "$work/@named/app/issue-1/.normal-folder"
   # An ordinary user cannot move this folder, so the start ends in the middle.
+  chmod 755 "$work/@named/app/issue-1"
   sudo chown 0:0 "$work/@named/app/issue-1"
   run next_job
   [ ! -e "$GITHUB_WORKSPACE/file" ]
