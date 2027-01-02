@@ -31,9 +31,11 @@ runners to public repositories unless it is told to.
 | `go.mod`, the modules marked `indirect` | What the modules above need themselves | The tests of the modules above |
 | `go.mod`, `golang.org/x/sys` | The exchange of two folders, and the labels on them | `tests/work-folder.bats` |
 | `images/basic-environment/Dockerfile`, `FROM` | GitHub's runner image, by tag and digest | `tests/basic-environment.bats` |
+| `images/runner-system/Dockerfile`, `FROM` | The image with the docker command, by tag and digest | `tests/commands.bats` |
+| `.github/workflows/publish.yml`, the two actions and `company-isolation-blocks` | The same versions as in `tests.yml` | `tests/fixed-versions.bats` |
 | `.github/workflows/tests.yml`, `actions/checkout` | The checkout of the tests | The test workflow itself |
 | `.github/workflows/tests.yml`, `actions/setup-go` | The Go of the tests | The test workflow itself |
-| `.github/workflows/tests.yml`, `company-isolation-blocks` | The machine of every runner | `tests/runner.bats` and `tests/slots.bats` |
+| `.github/workflows/tests.yml`, `company-isolation-blocks` | The machine of every runner | `tests/runner.bats`, `tests/slots.bats`, `tests/operation.bats` and `tests/commands.bats` |
 | `.github/workflows/jobs-on-a-runner.yml`, `actions/checkout`, `busybox` and `node` | The checkout in a named folder, and the images of the jobs, by tag and digest | The workflow itself |
 | `tests/runners.bash`, `busybox` and `registry` | The images that the tests use, by tag and digest | `tests/runner.bats` |
 | `.github/workflows/tests.yml`, Bats | The test tool | The test workflow itself |

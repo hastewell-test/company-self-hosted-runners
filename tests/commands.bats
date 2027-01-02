@@ -163,11 +163,14 @@ on_github() {
   first_address=$(docker inspect --format '{{.NetworkSettings.Networks.bridge.IPAddress}}' runner-system)
   second_address=$(docker inspect --format '{{.NetworkSettings.Networks.bridge.IPAddress}}' "$second")
   inner=$(in_system runner-system inspect --format '{{.NetworkSettings.Networks.bridge.IPAddress}}' in-the-first)
-  system=$(in_system runner-system inspect --format '{{.NetworkSettings.Networks.bridge.IPAddress}}' runner-system)
-  curl -fsS --max-time 5 "http://$computer:8123/passwd" >/dev/null
+  # Every server answers on its own level.
+  curl -fsS --max-time 5 --output /dev/null "http://$computer:8123/passwd" --output /dev/null "http://$gateway:8123/passwd"
+  docker exec "$second" wget -qO /dev/null "http://$second_address:8124/passwd"
+  docker exec runner-system wget -qO /dev/null "http://$first_address:8125/passwd"
+  in_system runner-system exec in-the-first wget -qO /dev/null "http://$inner/passwd"
   reached() { in_runner_of runner-system ephemeral-1 curl -sS --max-time 5 --output /dev/null "http://$1"; }
   in_runner_of runner-system ephemeral-1 curl -fsS --max-time 20 --output /dev/null https://api.github.com/zen
-  for address in "$computer:8123" "$gateway:8123" "$second_address:8124" "$first_address:8125" "$inner:80" "$system:80"; do
+  for address in "$computer:8123" "$gateway:8123" "$second_address:8124" "$first_address:8125" "$inner:80"; do
     echo "trying $address"
     run reached "$address"
     # 7 is a refused connection, and 28 is none within the time.
@@ -187,13 +190,13 @@ on_github() {
   wait_for_runners runner-system 2
   part=$(sed -n 3p "$configuration_folder/app-key.pem")
   volume=$(docker volume inspect --format '{{.Mountpoint}}' runner-system)
-  ! sudo grep -rqF "$part" "$volume"
-  ! docker export runner-system | grep -qaF "$part"
-  ! docker inspect runner-system | grep -qF "$part"
-  ! in_system runner-system logs runner-system 2>&1 | grep -qF "$part"
+  fails sudo grep -rqF "$part" "$volume"
+  docker export runner-system | fails grep -qaF "$part"
+  docker inspect runner-system | fails grep -qF "$part"
+  in_system runner-system logs runner-system 2>&1 | fails grep -qF "$part"
   # It is in the memory of the outer machine, so the search above could have found it.
   docker exec runner-system grep -rqF "$part" /dev/shm
-  ! in_runner_of runner-system ephemeral-1 sudo grep -rqsF "$part" /dev/shm /run /opt /var/lib /home
+  fails in_runner_of runner-system ephemeral-1 sudo grep -rqsF "$part" /dev/shm /run /opt /var/lib /home
   in_runner_of runner-system ephemeral-1 sudo sh -c '[ ! -e /var/lib/runner-system ] && ! touch /opt/runner-system/file'
 }
 

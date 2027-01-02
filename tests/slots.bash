@@ -64,15 +64,10 @@ waiting() {
   grep -c "waits for a job" "$log"
 }
 
-# wait_for_log <number> <text> waits until the log holds the text so many times.
-wait_for_log() {
-  timeout 100 bash -c 'until [ "$(grep -c "$3" "$1")" -ge "$2" ]; do sleep 0.2; done' wait "$log" "$1" "$2"
-}
-
 # wait_for_runner <number> waits until the runner with this number waits for a
 # job.
 wait_for_runner() {
-  wait_for_log "$1" "waits for a job"
+  timeout 100 bash -c 'until [ "$(grep -c "waits for a job" "$1")" -ge "$2" ]; do sleep 0.2; done' wait "$log" "$1"
 }
 
 # send_job gives the script on the standard input to the waiting runner.

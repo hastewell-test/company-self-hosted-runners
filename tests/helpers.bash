@@ -5,6 +5,12 @@ repository_root() {
   cd "$BATS_TEST_DIRNAME/.." && pwd
 }
 
+# fails <command...> succeeds when the command fails. Bats does not see it when a
+# command with a plain "!" in front fails.
+fails() {
+  if "$@"; then return 1; fi
+}
+
 # build_driver builds the test driver, once for each file of tests.
 build_driver() {
   (cd "$(repository_root)" && go build -o "$BATS_FILE_TMPDIR/driver" ./tests/driver)

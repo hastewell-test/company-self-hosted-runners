@@ -24,7 +24,7 @@ import (
 
 const usage = `Usage, in the folder that holds configuration.yaml:
 
-  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/configuration" IMAGE COMMAND
+  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "${PWD}:/configuration" IMAGE COMMAND
 
 Commands:
   start            Starts the runner system.
@@ -151,7 +151,7 @@ func start(ctx context.Context, c call) error {
 		return err
 	}
 	if state == place.Running {
-		if err := c.place.Ask(ctx, io.Discard, "ready"); err != nil {
+		if err := c.place.Ask(ctx, os.Stdout, "ready"); err != nil {
 			return fmt.Errorf("the runner system is there, but it takes no commands: %w", err)
 		}
 		fmt.Println("The runner system runs already. A changed configuration counts after a stop and a start.")
@@ -161,21 +161,17 @@ func start(ctx context.Context, c call) error {
 	if err != nil {
 		return err
 	}
-	self, err := os.Hostname()
+	self, err := place.ThisContainer(ctx)
 	if err != nil {
 		return err
-	}
-	image, err := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{.Image}}", self).Output()
-	if err != nil {
-		return fmt.Errorf("finding the image of this command: %w", err)
 	}
 	input, err := json.Marshal(handed)
 	if err != nil {
 		return err
 	}
 	fmt.Println("Starting the runner system.")
-	second := exec.CommandContext(ctx, "docker", "run", "--rm", "--interactive", "--volumes-from", self,
-		"--volume", c.place.Name+":"+folder, strings.TrimSpace(string(image)), "start-in-volume", c.place.Name, folder)
+	second := exec.CommandContext(ctx, "docker", "run", "--rm", "--interactive", "--volumes-from", self.ID,
+		"--volume", c.place.Name+":"+folder, self.Image, "start-in-volume", c.place.Name, folder)
 	second.Stdin, second.Stdout, second.Stderr = strings.NewReader(string(input)), os.Stdout, os.Stderr
 	// Docker passes the signal on, and the second container cleans up.
 	second.Cancel = func() error { return second.Process.Signal(os.Interrupt) }
@@ -206,7 +202,10 @@ func readConfiguration() (place.HandOver, error) {
 // offer says which runners there are.
 func offer(slots configuration.Slots) string {
 	parts := []string{}
-	if slots.Ephemeral > 0 {
+	switch {
+	case slots.Ephemeral == 1:
+		parts = append(parts, "1 ephemeral runner")
+	case slots.Ephemeral > 1:
 		parts = append(parts, fmt.Sprintf("%d ephemeral runners", slots.Ephemeral))
 	}
 	for _, s := range slots.Persisted {
@@ -305,6 +304,11 @@ func remove(ctx context.Context, c call) error {
 	if err := c.place.Remove(ctx); err != nil {
 		return err
 	}
-	fmt.Println("Nothing of the runner system runs or is kept on this computer.")
+	fmt.Println("Nothing of the runner system runs or is kept on this computer, besides two images in its Docker. When you need them no more, remove them with:")
+	images, err := c.place.Images(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("  docker image rm %s\n", strings.Join(images, " "))
 	return nil
 }

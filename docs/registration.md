@@ -28,6 +28,8 @@ A runner that still waits for its job is removed. The runner system first asks G
 
 Removing the labels of a runner would not be enough. A job can also ask only for a runner group, and then GitHub does not look at the labels.
 
+A forced stop breaks the running jobs, and GitHub does not remove a runner that has a job. Such a runner is removed at the next start, or by GitHub itself when it was not connected for a day.
+
 ## After a hard stop
 
 When the computer loses power, GitHub goes on listing the runners for a while. To find them again, the runner system keeps its own record. It writes a runner into the record before it registers it, and it waits until the disk holds the record. So a hard stop leaves no runner out.

@@ -154,6 +154,40 @@ func (p Place) hasVolume(ctx context.Context) (bool, error) {
 	return names != "", err
 }
 
+// Container is a container of the Docker of the computer.
+type Container struct {
+	ID string
+	// Image is the id of its image, and ImageName the name that it was started
+	// with.
+	Image, ImageName string
+}
+
+// ThisContainer gives the container that this command runs in. Docker names a
+// container to itself through the name of its host.
+func ThisContainer(ctx context.Context) (Container, error) {
+	self, err := os.Hostname()
+	if err != nil {
+		return Container{}, err
+	}
+	says, err := output(docker(ctx, "inspect", "--format", "{{.Id}} {{.Image}} {{.Config.Image}}", self))
+	if err != nil {
+		return Container{}, fmt.Errorf("this command must run in a container of the Docker that it is given: %w", err)
+	}
+	parts := strings.Fields(says)
+	return Container{ID: parts[0], Image: parts[1], ImageName: parts[2]}, nil
+}
+
+// Images gives the names of the two images that the Docker of the computer has for
+// the runner system: the one of this command, and the one of the outer machine.
+func (p Place) Images(ctx context.Context) ([]string, error) {
+	self, err := ThisContainer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	machine, err := p.machineImage()
+	return []string{self.ImageName, machine}, err
+}
+
 // Remove removes the volume with everything that was kept.
 func (p Place) Remove(ctx context.Context) error {
 	there, err := p.hasVolume(ctx)
@@ -330,7 +364,7 @@ func (p Place) startSystem(ctx context.Context) error {
 		"--entrypoint", Programs+"/runner-system", image, "keep")); err != nil {
 		return err
 	}
-	if err := p.Ask(ctx, io.Discard, "ready"); err != nil {
+	if err := p.Ask(ctx, os.Stdout, "ready"); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

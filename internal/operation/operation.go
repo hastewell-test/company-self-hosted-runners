@@ -106,7 +106,6 @@ func Start(ctx context.Context, c configuration.Configuration, client *github.Cl
 		folder := folderOf(name)
 		o.add(name, slot.Slot{Name: folder, Description: describer.Persisted(name), Registrar: registrar, Data: filepath.Join(o.data, folder)})
 	}
-	o.nameUnused()
 	o.all, o.endAll = context.WithCancel(ctx)
 	o.open, o.closed = context.WithCancel(o.all)
 	for _, p := range o.places {
@@ -121,21 +120,6 @@ func (o *Operation) add(name string, s slot.Slot) {
 	s.Parts = o.parts
 	s.Parts.Output = &jobOutput{log: s.Log, slot: name}
 	o.places = append(o.places, &place{name: name, slot: s, ended: make(chan struct{}), waits: make(chan struct{})})
-}
-
-// nameUnused names the data of persisted runners that the configuration no longer
-// names. Nothing removes them by itself.
-func (o *Operation) nameUnused() {
-	entries, err := os.ReadDir(o.data)
-	if err != nil {
-		o.log.Printf("looking for the data of the persisted runners: %v", err)
-	}
-	for _, entry := range entries {
-		name, known := nameOf(entry.Name())
-		if known && o.find(name) == nil {
-			o.log.Printf("the configuration does not name the persisted runner %q any more, and its files still take space on the disk; \"reset\" with this name removes them", name)
-		}
-	}
 }
 
 // find gives the slot of the persisted runner with the given name, or nil.
@@ -194,8 +178,28 @@ func (o *Operation) Ended() <-chan struct{} {
 	return ended
 }
 
-// Stopping says whether a stop has begun.
-func (o *Operation) Stopping() bool { return o.open.Err() != nil }
+// errStopping says that a stop has begun.
+var errStopping = errors.New("the runner system is stopping; start it again when it has stopped")
+
+// Ready fails when a stop has begun. It names the data of persisted runners that
+// the configuration does not name any more, because nothing removes them by
+// itself.
+func (o *Operation) Ready(tell func(string)) error {
+	if o.open.Err() != nil {
+		return errStopping
+	}
+	entries, err := os.ReadDir(o.data)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name, known := nameOf(entry.Name())
+		if known && o.find(name) == nil {
+			tell(fmt.Sprintf("The configuration does not name the persisted runner %q any more, and its files still take space. \"reset\" with this name removes them.", name))
+		}
+	}
+	return nil
+}
 
 // Stop takes no new jobs and returns when every running job has ended. With
 // force, the running jobs are broken. It tells what it waits for.
@@ -220,9 +224,8 @@ func (o *Operation) Reset(name string, force bool, tell func(string)) error {
 	if p == nil {
 		return o.removeUnused(name)
 	}
-	stopping := errors.New("the runner system is stopping, so it resets no runner now")
-	if o.Stopping() {
-		return stopping
+	if o.open.Err() != nil {
+		return errStopping
 	}
 	r := p.beginReset(force)
 	p.wait(r.done, tell)
@@ -230,7 +233,7 @@ func (o *Operation) Reset(name string, force bool, tell func(string)) error {
 	case <-r.done:
 		return r.err
 	default:
-		return stopping
+		return errStopping
 	}
 }
 

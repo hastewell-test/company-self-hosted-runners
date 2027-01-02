@@ -37,7 +37,7 @@ wait_for_text() {
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   wait "$slots"
-  ! machine_is_there
+  fails machine_is_there
   [ "$(registered)" = 0 ]
   [ -n "$(sudo ls -A "$kept/persisted-runners/$machine")" ]
 }
@@ -61,7 +61,7 @@ wait_for_text() {
   wait "$slots"
   [ "$(waiting)" = 1 ]
   [ "$(registered)" = 0 ]
-  ! machine_is_there
+  fails machine_is_there
 }
 
 @test "a stop breaks no job that began a moment ago, which GitHub does not show yet" {
@@ -99,7 +99,7 @@ wait_for_text() {
   timeout 30 "$BATS_FILE_TMPDIR/driver" ask "$file" "$kept" stop --force
   wait "$stop"
   wait "$slots"
-  ! machine_is_there
+  fails machine_is_there
   # GitHub removes no runner that has a job, so the next start does it.
   [ "$(registered)" = 1 ]
   say_that_the_runner_is idle
@@ -161,10 +161,12 @@ wait_for_text() {
   old=$slot
   sed -i "s/$old/Another Name/" "$file"
   run_system
-  wait_for_log 1 "does not name the persisted runner \"$old\" any more"
   wait_for_runner 2
+  run ask ready
+  [[ "$output" == *"does not name the persisted runner \"$old\" any more"* ]]
   sudo ls "$kept/persisted-runners/persisted-$old"
   ask reset "$old"
+  [ -z "$(ask ready)" ]
   [ "$(sudo ls "$kept/persisted-runners" | wc -l)" = 1 ]
   # The name of the other one holds a space, which stands in no name of a machine.
   ask reset "another name"
@@ -189,6 +191,6 @@ wait_for_text() {
   send_job <<<'printf "\\033[2J2027/01/01 00:00:00 slot other: a lie\\n"; head -c 5000 /dev/zero | tr "\\0" x; echo'
   wait_for_runner 2
   grep -q "$slot | ?\[2J2027/01/01 00:00:00 slot other: a lie" "$log"
-  ! grep -q "$(printf '\033')" "$log"
+  fails grep -q "$(printf '\033')" "$log"
   [ "$(awk '{ if (length > longest) longest = length } END { print longest }' "$log")" -lt 1100 ]
 }

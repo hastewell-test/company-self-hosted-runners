@@ -99,9 +99,12 @@ JOB
   driver remove-data "$file" "$data/"
   [ ! -e "$data" ]
   # Only an absolute path is taken.
-  run driver remove-data "$file" ""
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"not an absolute path"* ]]
+  # Without a Docker, a mistake here cannot remove anything.
+  for folder in "" relative / // /..; do
+    DOCKER_HOST=unix:///nowhere run driver remove-data "$file" "$folder"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"is not an absolute path of a folder"* ]]
+  done
 }
 
 @test "nothing is left of an ephemeral runner after its job" {

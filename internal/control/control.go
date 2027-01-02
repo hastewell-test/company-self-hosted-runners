@@ -17,13 +17,10 @@ import (
 
 // Operation is what the commands act on.
 type Operation interface {
-	Stopping() bool
+	Ready(tell func(string)) error
 	Stop(force bool, tell func(string))
 	Reset(name string, force bool, tell func(string)) error
 }
-
-// ErrStopping says that a stop has begun.
-var ErrStopping = errors.New("the runner system is stopping; start it again when it has stopped")
 
 // message is one line of an answer. An answer ends with the message that is done.
 type message struct {
@@ -36,12 +33,7 @@ type message struct {
 // answers finish.
 func Serve(listener net.Listener, o Operation, ended <-chan struct{}) error {
 	commands := http.NewServeMux()
-	commands.HandleFunc("POST /ready", answer(func(*http.Request, func(string)) error {
-		if o.Stopping() {
-			return ErrStopping
-		}
-		return nil
-	}))
+	commands.HandleFunc("POST /ready", answer(func(_ *http.Request, tell func(string)) error { return o.Ready(tell) }))
 	commands.HandleFunc("POST /stop", answer(func(r *http.Request, tell func(string)) error {
 		o.Stop(r.FormValue("force") == "true", tell)
 		return nil

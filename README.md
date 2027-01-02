@@ -4,7 +4,15 @@ The runner system offers runners for the jobs of GitHub workflows, on a computer
 
 There are two kinds of runners. An ephemeral runner takes one job and is then gone, and a fresh one takes its place. A persisted runner is kept and takes job after job, like a computer that stays.
 
-The command that starts and stops the whole runner system is not part of this repository yet. What is here reads and checks the configuration, registers the runners on GitHub, builds the environment that they run in, and keeps each place for a runner filled.
+The runner system comes as one Docker image, and nothing else is installed on the computer. Everything of it runs behind one wall, inside one container of the Docker of the computer.
+
+## What you need on the computer
+
+- A processor of the kind x64 or arm64.
+- A Docker that runs Linux containers, with control groups of version 2. Linux also needs the device `/dev/net/tun`, open for every user.
+- A login of this Docker to the image store of GitHub, because the image is private. Make a token of your GitHub account with the permission `read:packages`, and log in once with `docker login ghcr.io`. Docker asks for your user name and for the token.
+
+The start can make Linux load a kernel module that it already has, for example for network rules. The module is gone after a restart of the computer.
 
 ## What you need on GitHub
 
@@ -12,6 +20,31 @@ The runner system registers its runners with the key of a GitHub App. The app is
 
 - For an organization: the organization permission "Self-hosted runners", with read and write.
 - For one repository: the repository permission "Administration", with read and write. GitHub has no narrower permission for this. It also allows deleting or transferring that repository, so protect this key with care.
+
+## Start, stop and reset
+
+Write the configuration into a file with the name `configuration.yaml`, and put the private key of the app into the same folder. Every command is typed in this folder and has the same form. Only the last words change, and `1.0.0` is the version of the runner system:
+
+```sh
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "${PWD}:/configuration" ghcr.io/hastewell/runner-system:1.0.0 start
+```
+
+| Command | What it does |
+| --- | --- |
+| `start` | Starts the runner system and returns when it runs. It also works after the computer was switched off. |
+| `stop` | Takes no new jobs, waits for the running ones, and stops. |
+| `stop --force` | Stops at once. Running jobs are broken. |
+| `reset build-1` | Throws the persisted runner `build-1` away with everything on it, and makes a fresh one. It waits for a running job. With `--force`, the job is broken. |
+| `logs` | Prints what the runner system says. The log ends with the stop. |
+| `remove` | Removes everything that a stopped runner system keeps, also the files of the persisted runners. |
+
+A changed configuration counts after a stop and a start. The same is true for a new version: stop with the old one, and start with the new one.
+
+The files of a persisted runner stay when you take its name out of the configuration. Each start then names this runner, and `reset` with its name removes the files.
+
+A second runner system on the same computer gets a name of its own, which every command for it carries: `start --name second-system`. The two share nothing.
+
+`remove` leaves the two images in the Docker of the computer, the one of the runner system and the one of the wall. It names them, and `docker image rm` removes them.
 
 ## The configuration file
 
@@ -64,7 +97,9 @@ cache:
         recipe: recipes/base-tools/Dockerfile
 ```
 
-A setting that the runner system does not know stops the start with a message that names it, so a misspelled setting never goes unnoticed. A path is taken from the folder of the configuration file, unless it is absolute.
+A setting that the runner system does not know stops the start with a message that names it, so a misspelled setting never goes unnoticed. A path is taken from the folder of the configuration file. It must lie in this folder, because a command sees nothing else of the computer.
+
+Two parts of the file are read and checked, but nothing follows from them yet: `computer.start-with-computer` and everything below `cache`.
 
 | Setting | What it says | When it is left out |
 | --- | --- | --- |
@@ -163,6 +198,7 @@ These points matter when you write a job that uses a named folder:
 
 ## More
 
+- [How the runner system runs on the computer](docs/how-the-runner-system-runs.md)
 - [How a runner works](docs/how-a-runner-works.md)
 - [How the runners are registered](docs/registration.md)
 - [Places on a fixed version](docs/fixed-versions.md)
