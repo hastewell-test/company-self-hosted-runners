@@ -24,12 +24,12 @@ const (
 	// with every further failure, up to longestWait.
 	firstWait   = time.Second
 	longestWait = time.Minute
-	// shortestRound is the least time between two registrations of a slot, also
+	// shortestPause is the least time between two registrations of a slot, also
 	// after a failure.
 	// The sign that a job has ended comes from the runner, where a job can set
 	// it. So without this time, one runner could use up the requests that
 	// GitHub allows in an hour for all of them.
-	shortestRound = 10 * time.Second
+	shortestPause = 10 * time.Second
 	// lastSteps is how long each of the last steps of a slot may take that
 	// ends.
 	lastSteps = 30 * time.Second
@@ -59,12 +59,11 @@ func (s Slot) Keep(ctx context.Context) {
 	defer k.endMachine(ctx)
 	wait := firstWait
 	for ctx.Err() == nil {
-		began := time.Now()
 		err := k.round(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		next := shortestRound - time.Since(began)
+		next := shortestPause - time.Since(k.registeredAt)
 		if err == nil {
 			wait = firstWait
 		} else {
@@ -89,6 +88,8 @@ type keeper struct {
 	Slot
 	// machine is nil while no machine runs.
 	machine *runner.Machine
+	// registeredAt is the time of the last registration.
+	registeredAt time.Time
 	// registered holds the runners that were registered and not yet removed.
 	registered []string
 }
@@ -98,6 +99,7 @@ func (k *keeper) round(ctx context.Context) error {
 	if err := k.startMachine(ctx); err != nil {
 		return err
 	}
+	k.registeredAt = time.Now()
 	justInTime, err := k.Registrar.Register(ctx, k.Description)
 	if justInTime.Name != "" {
 		k.registered = append(k.registered, justInTime.Name)
@@ -119,7 +121,7 @@ func (k *keeper) round(ctx context.Context) error {
 
 // startMachine starts the machine when none is there that can take a job.
 func (k *keeper) startMachine(ctx context.Context) error {
-	if k.machine != nil && k.machine.WaitUntilFree(ctx) == nil {
+	if k.machine != nil && k.waitUntilFree(ctx) == nil {
 		return nil
 	}
 	machine, err := k.Parts.Start(ctx, k.Name, k.Data)
@@ -128,6 +130,17 @@ func (k *keeper) startMachine(ctx context.Context) error {
 	}
 	k.machine = machine
 	return nil
+}
+
+// waitUntilFree waits until the runner can take a job, and says so in the log
+// when that takes long. It has no limit, because a job may go on for hours
+// after the connection to its runner was lost.
+func (k *keeper) waitUntilFree(ctx context.Context) error {
+	notice := time.AfterFunc(longestWait, func() {
+		k.Log.Printf("slot %s: still waits for the end of the last job on its runner", k.Name)
+	})
+	defer notice.Stop()
+	return k.machine.WaitUntilFree(ctx)
 }
 
 // endMachine ends the machine when one is there.

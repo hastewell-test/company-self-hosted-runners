@@ -234,10 +234,10 @@ func (m *Machine) End(ctx context.Context) error {
 // RemoveData removes the data folder of a persisted runner whose machine has
 // ended. Its files belong to many user numbers, so a container removes it.
 func (p Parts) RemoveData(ctx context.Context, data string) error {
-	if !filepath.IsAbs(data) {
-		return fmt.Errorf("the data folder %q is not an absolute path", data)
-	}
 	data = filepath.Clean(data)
+	if !filepath.IsAbs(data) || data == "/" {
+		return fmt.Errorf("the data folder %q is not an absolute path of a folder", data)
+	}
 	_, err := outputOf(exec.CommandContext(ctx, "docker", "run", "--rm", "--user", "0:0",
 		"--volume", filepath.Dir(data)+":/parent", "--entrypoint", "rm", p.Image,
 		"-rf", "--", "/parent/"+filepath.Base(data)))

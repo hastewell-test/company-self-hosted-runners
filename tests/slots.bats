@@ -94,6 +94,8 @@ registered() {
   in_runner "$machine" sh -c '[ -e ~/left-by-the-job ]'
   [ "$(registered)" = 1 ]
   [ "$(jq -r '.[0].name' "$record/registered-runners.json")" != "$name" ]
+  # The stand-in for GitHub gives a registration with this text.
+  [ "$(grep -c only-in-the-registration "$log")" = 0 ]
 }
 
 @test "a slot is filled again when its machine is killed, and a persisted runner keeps its files" {
@@ -121,14 +123,26 @@ registered() {
   wait_for_runner 1
   in_runner "$machine" timeout 20 sh -c 'until pgrep -f "^/bin/bash ./[r]un.sh" >/dev/null; do sleep 0.1; done'
   pkill -KILL -f "docker exec .*$machine.*take-one-job.sh"
-  # The next try comes after 1 second.
-  sleep 5
+  # The next try comes 10 seconds after the registration at the latest.
+  sleep 15
   grep -q "the connection to the runner .* is lost" "$log"
   [ "$(waiting)" = 1 ]
   [ "$(in_runner "$machine" pgrep -cf '^/bin/bash ./run.sh')" = 1 ]
   send_job <<<'touch ~/left-by-the-job'
   wait_for_runner 2
   in_runner "$machine" sh -c '[ -e ~/left-by-the-job ]'
+  [ "$(in_runner "$machine" pgrep -cf '^/bin/bash ./run.sh')" = 1 ]
+}
+
+@test "a runner whose first program is gone is started anew, and never has two runner applications" {
+  keep_slots good persisted
+  wait_for_runner 1
+  first=$(docker inspect --format '{{.Id}}' "$machine")
+  in_runner "$machine" timeout 20 sh -c 'until pgrep -f "^/bin/bash ./[r]un.sh" >/dev/null; do sleep 0.1; done'
+  in_runner "$machine" pkill -KILL -f take-one-job.sh
+  wait_for_runner 2
+  [ "$(docker inspect --format '{{.Id}}' "$machine")" != "$first" ]
+  in_runner "$machine" timeout 20 sh -c 'until pgrep -f "^/bin/bash ./[r]un.sh" >/dev/null; do sleep 0.1; done'
   [ "$(in_runner "$machine" pgrep -cf '^/bin/bash ./run.sh')" = 1 ]
 }
 
@@ -157,10 +171,8 @@ registered() {
   timeout 100 bash -c 'until grep -q "the next try is in" "$1"; do sleep 0.2; done' wait "$log"
   first=$(docker inspect --format '{{.Id}}' "$machine")
   timeout 100 bash -c 'until [ "$(grep -c "the next try is in" "$1")" -ge 5 ]; do sleep 0.2; done' wait "$log"
-  # The start of the machine is a part of the first round. Every later round is
-  # short, so 10 seconds lie between two of them, until the doubled time is
-  # longer.
-  [ "$(grep -o 'the next try is in .*' "$log" | sed -n '1s/.* //p; 5s/.* //p' | tr '\n' ' ')" = "1s 16s " ]
+  # 10 seconds lie between two registrations, until the doubled time is longer.
+  [ "$(grep -o 'the next try is in .*' "$log" | sed -n 's/.* //p' | head -5 | tr '\n' ' ')" = "10s 10s 10s 10s 16s " ]
   [ "$(docker inspect --format '{{.Id}}' "$machine")" = "$first" ]
   in_runner "$machine" docker info >/dev/null
   # What may have been registered is removed again.

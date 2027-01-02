@@ -10,7 +10,10 @@ work=/home/runner/_work
 touch "$HOME/.took-a-job"
 
 # The last job may have left a folder with a name in the place of the
-# working folder, also when it was stopped in the middle.
+# working folder, also when it was stopped in the middle. A failure of this
+# program does not surely stop the job, because the runner application goes on
+# with the steps that run in every case. So the command gives the job a new
+# folder when it does not find the normal one.
 sudo --preserve-env=GITHUB_WORKSPACE "$programs/work-folder" put-back
 
 # A job container sees only the folder of the work, and there under /__w. So

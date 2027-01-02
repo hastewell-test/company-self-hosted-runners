@@ -19,6 +19,9 @@ on:
 permissions:
   contents: read
 
+env:
+  BUSYBOX: busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+
 defaults:
   run:
     shell: bash
@@ -38,22 +41,22 @@ jobs:
         run: |
           echo first > of-the-first-job
           mkdir ../kept
-          docker run --rm --volume "$(dirname "$PWD")/kept:/kept" busybox:1.37.0 sh -c 'mkdir /kept/inside && chown -R 4321 /kept && chmod -R 700 /kept'
+          docker run --rm --volume "$(dirname "$PWD")/kept:/kept" "$BUSYBOX" sh -c 'mkdir /kept/inside && chown -R 4321 /kept && chmod -R 700 /kept'
       - name: use the rights and the Docker of the runner
         run: |
           [ "$(sudo id -u)" = 0 ]
-          docker run --detach --name web --publish 8123:80 --volume "$PWD:/site:ro" busybox:1.37.0 httpd -f -h /site
+          docker run --detach --name web --publish 8123:80 --volume "$PWD:/site:ro" "$BUSYBOX" httpd -f -h /site
           sleep 1
           [ "$(curl -fsS http://127.0.0.1:8123/of-the-first-job)" = first ]
           docker rm --force web
-          [ "$(docker run --rm --memory 64m busybox:1.37.0 cat /sys/fs/cgroup/memory.max)" = 67108864 ]
+          [ "$(docker run --rm --memory 64m "$BUSYBOX" cat /sys/fs/cgroup/memory.max)" = 67108864 ]
 
   asks-in-a-container:
     needs: asks-for-a-folder
     runs-on:
       group: ${{ inputs.runner-group }}
       labels: ["runner:${{ inputs.slot }}"]
-    container: node:24.24.0-bookworm
+    container: node:24.24.0-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f
     timeout-minutes: 10
     steps:
       - run: work-folder use "issue/1"
@@ -99,4 +102,4 @@ jobs:
           [ ! -e ~/left-by-a-job ]
           touch ~/left-by-a-job
           [ -z "$(docker images --quiet)" ]
-          docker pull --quiet busybox:1.37.0
+          docker pull --quiet "$BUSYBOX"

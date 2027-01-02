@@ -32,7 +32,11 @@ func run(arguments []string) error {
 			fmt.Fprintln(os.Stderr, "work-folder: no job can name a folder now:", err)
 			return nil
 		}
-		return place.PutBack()
+		setAside, err := place.PutBack()
+		if setAside != "" {
+			fmt.Fprintln(os.Stderr, "work-folder: an earlier job mixed up the folders of this repository on this runner. They are not given to any job any more and lie in", setAside)
+		}
+		return err
 	}
 	if err != nil {
 		return err

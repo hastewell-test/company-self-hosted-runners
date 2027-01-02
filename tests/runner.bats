@@ -10,6 +10,8 @@ load runners
 setup_file() {
   build_driver
   build_runner_parts
+  fetch_image "$BUSYBOX" "$BUSYBOX_DIGEST"
+  fetch_image "$REGISTRY" "$REGISTRY_DIGEST"
 }
 
 # teardown_file removes the image.
@@ -99,6 +101,7 @@ JOB
   # Only an absolute path is taken.
   run driver remove-data "$file" ""
   [ "$status" -eq 1 ]
+  [[ "$output" == *"not an absolute path"* ]]
 }
 
 @test "nothing is left of an ephemeral runner after its job" {
@@ -131,6 +134,14 @@ JOB
   [ "$output" = two ]
   run next_job <<<'cat file'
   [ "$output" = normal ]
+  # When a job removes the sign of the normal folder, the next one gets neither
+  # folder, also in the steps that run in every case.
+  next_job <<<'work-folder use issue-1; cd "$PWD"; rm ../../@named/repository/issue-1/.normal-folder'
+  run next_job <<<'ls -A; echo "the end"'
+  echo "$output"
+  [[ "$output" == *"mixed up"* ]]
+  [ "${lines[-1]}" = "the end" ]
+  [[ "$output" != *$'\nfile\n'* ]]
 }
 
 @test "the registration of a runner is in no output and in no command line" {
@@ -155,7 +166,7 @@ JOB
   IMAGE=missing:1 run driver start-runner "$file" "$machine.1"
   echo "$output"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"copying the image missing:1 into the machine: "* ]]
+  [[ "$output" == *"copying the image missing:1 into the machine: exit status 1: Error response from daemon"* ]]
 }
 
 @test "the runner application does not print its own log, which holds the contents of jobs" {
@@ -219,7 +230,6 @@ JOB
   address=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
   docker run --detach --name "$machine-cache" --publish 5055:5000 "$REGISTRY" >/dev/null
   timeout 30 bash -c 'until curl -fsS http://127.0.0.1:5055/v2/ >/dev/null 2>&1; do sleep 0.2; done'
-  docker pull --quiet "$BUSYBOX" >/dev/null
   docker tag "$BUSYBOX" 127.0.0.1:5055/only/in-the-cache:1
   docker push --quiet 127.0.0.1:5055/only/in-the-cache:1 >/dev/null
   docker image rm 127.0.0.1:5055/only/in-the-cache:1 >/dev/null

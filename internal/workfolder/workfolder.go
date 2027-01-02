@@ -35,13 +35,17 @@ const (
 	// longestName is the longest name of a file that Linux allows.
 	longestName = 255
 
+	// asideFolder is the folder inside <work> for what PutBack sets aside.
+	asideFolder = "@set-aside"
+
 	// While a job uses a named folder, the normal folder lies where the named
 	// one lay. So the place of the normal folder says which folder is in use,
 	// and the normal folder is found by normalMarker. A job can empty the
 	// folder that it uses, but that does not touch this marker.
 	normalMarker = ".normal-folder"
-	// nameMarker lies in every named folder and holds its name. It is the
-	// second sign: a folder with it is never taken for the normal one.
+	// nameMarker lies in every named folder and holds its name for a person.
+	// It is the second sign: a folder with it is never taken for the normal
+	// one, and a folder that waits without any sign is in doubt.
 	nameMarker = ".work-folder"
 )
 
@@ -107,42 +111,49 @@ func (p Place) Use(name Name) error {
 	if err := p.makeIfNew(name); err != nil {
 		return err
 	}
-	if err := p.expectNamed(name); err != nil {
-		return err
-	}
 	if err := p.mark(p.normal, normalMarker, ""); err != nil {
 		return err
 	}
 	return exchange(p.normal, p.folderOf(name))
 }
 
-// PutBack puts the normal folder back in its place, when a named one lies
-// there. It also repairs what a job left that was stopped in the middle of
-// this command.
-func (p Place) PutBack() error {
-	current, err := p.inUse()
+// PutBack gives the next job its normal folder, and repairs what a job left
+// that was stopped in the middle of this command.
+//
+// When the signs of the folders do not fit together, no folder is guessed to
+// be the normal one. Every folder in doubt is set aside, and the job gets a new
+// and empty one. PutBack then returns where the others lie. It does not stop
+// the job, because the runner application goes on with some steps of a job
+// that was stopped here, and they would work in the folder in doubt.
+func (p Place) PutBack() (setAside string, err error) {
+	current, doubtful, err := p.look()
 	if err != nil {
-		return err
+		return "", err
 	}
 	if current != (Name{}) {
-		// The job may have removed this marker with the other files.
-		if err := p.mark(p.normal, nameMarker, current.given); err != nil {
-			return err
-		}
-		if err := exchange(p.normal, p.folderOf(current)); err != nil {
-			return err
-		}
-		if err := os.Remove(filepath.Join(p.normal, normalMarker)); err != nil {
-			return err
+		if err := p.exchangeBack(current); err != nil {
+			return "", err
 		}
 	}
-	if there, err := exists(p.named); err != nil || !there {
-		return err
+	if len(doubtful) > 0 {
+		if setAside, err = p.setAside(doubtful); err != nil {
+			return "", err
+		}
 	}
-	if err := p.giveToOwner(filepath.Dir(p.named), p.named); err != nil {
-		return err
+	// A job that was stopped may have left this file, also as root.
+	if err := removeFile(filepath.Join(p.normal, normalMarker)); err != nil {
+		return "", err
 	}
-	return p.removeUnfinished()
+	for _, folder := range []string{filepath.Dir(p.named), p.named} {
+		if there, err := exists(folder); err != nil {
+			return "", err
+		} else if there {
+			if err := p.giveToOwner(folder); err != nil {
+				return "", err
+			}
+		}
+	}
+	return setAside, p.removeUnfinished()
 }
 
 // Remove removes a named folder with everything in it. A folder that does not
@@ -158,9 +169,6 @@ func (p Place) Remove(name Name) error {
 	if there, err := exists(p.folderOf(name)); err != nil || !there {
 		return err
 	}
-	if err := p.expectNamed(name); err != nil {
-		return err
-	}
 	// The folder moves away in one step first, so that a part of it that is
 	// left is never taken for the folder.
 	unfinished, err := p.makeUnfinished()
@@ -174,40 +182,105 @@ func (p Place) Remove(name Name) error {
 }
 
 // inUse finds the named folder that lies in the place of the working folder.
-// It is the empty name when the normal folder lies there.
+// It is the empty name when the normal folder lies there. It fails when a
+// folder is in doubt, which only a change by the job itself can bring about.
 func (p Place) inUse() (Name, error) {
-	entries, err := os.ReadDir(p.named)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return Name{}, err
-	}
-	var found []Name
-	for _, entry := range entries {
-		normal, err := exists(filepath.Join(p.named, entry.Name(), normalMarker))
-		if err != nil {
-			return Name{}, err
-		}
-		if normal {
-			given, err := url.PathUnescape(entry.Name())
-			if err != nil {
-				return Name{}, err
-			}
-			found = append(found, Name{given: given, folder: entry.Name()})
-		}
-	}
-	if len(found) > 1 {
-		return Name{}, p.mixedUp("more than one folder is marked as the normal one")
-	}
-	if len(found) == 1 {
-		return found[0], nil
-	}
-	named, err := exists(filepath.Join(p.normal, nameMarker))
+	current, doubtful, err := p.look()
 	if err != nil {
 		return Name{}, err
 	}
-	if named {
-		return Name{}, p.mixedUp("a named folder is in use, and the normal one is not found")
+	if len(doubtful) > 0 {
+		return Name{}, fmt.Errorf("the folders of this repository on this runner are mixed up, because their files %s and %s do not fit together: %s; the next job sets them aside", normalMarker, nameMarker, strings.Join(doubtful, ", "))
 	}
-	return Name{}, nil
+	return current, nil
+}
+
+// look reads the signs of the folders. It finds the named folder that is in
+// use, which is the empty name when there is none, and the paths of the folders
+// of which the signs do not say what they are.
+func (p Place) look() (current Name, doubtful []string, err error) {
+	entries, err := os.ReadDir(p.named)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Name{}, nil, err
+	}
+	var normal, unmarked []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), unfinishedStart) {
+			continue
+		}
+		folder := filepath.Join(p.named, entry.Name())
+		if there, err := exists(filepath.Join(folder, normalMarker)); err != nil {
+			return Name{}, nil, err
+		} else if there {
+			normal = append(normal, folder)
+			continue
+		}
+		if there, err := exists(filepath.Join(folder, nameMarker)); err != nil {
+			return Name{}, nil, err
+		} else if !there {
+			unmarked = append(unmarked, folder)
+		}
+	}
+	if len(normal) == 1 {
+		folder := filepath.Base(normal[0])
+		given, err := url.PathUnescape(folder)
+		return Name{given: given, folder: folder}, unmarked, err
+	}
+	named, err := exists(filepath.Join(p.normal, nameMarker))
+	if err != nil {
+		return Name{}, nil, err
+	}
+	if !named && len(normal) == 0 && len(unmarked) == 0 {
+		return Name{}, nil, nil
+	}
+	return Name{}, append(append(normal, unmarked...), p.normal), nil
+}
+
+// exchangeBack puts the normal folder back and the named one where it waits.
+func (p Place) exchangeBack(current Name) error {
+	// The job may have removed the sign of its folder with the other files. It
+	// is written only then, because a full disk must not stop this.
+	marked, err := exists(filepath.Join(p.normal, nameMarker))
+	if err != nil {
+		return err
+	}
+	if !marked {
+		if err := p.mark(p.normal, nameMarker, current.given); err != nil {
+			return err
+		}
+	}
+	if err := removeFile(filepath.Join(p.normal, normalMarker)); err != nil {
+		return err
+	}
+	return exchange(p.normal, p.folderOf(current))
+}
+
+// setAside moves folders to a place where no job gets them, and returns this
+// place. When the normal folder is among them, it makes a new one.
+func (p Place) setAside(folders []string) (string, error) {
+	parent := filepath.Join(filepath.Dir(p.normal), asideFolder)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return "", err
+	}
+	place, err := os.MkdirTemp(parent, p.repository+"-")
+	if err != nil {
+		return "", err
+	}
+	for _, folder := range folders {
+		name := filepath.Base(folder)
+		if folder == p.normal {
+			// No named folder has a name on the disk that starts with a dot.
+			name = ".in-use"
+		}
+		if err := os.Rename(folder, filepath.Join(place, name)); err != nil {
+			return "", err
+		}
+	}
+	workspace := filepath.Join(p.normal, p.repository)
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		return "", err
+	}
+	return place, p.giveToOwner(parent, place, p.normal, workspace)
 }
 
 // folderOf is where a named folder lies while no job uses it. While a job uses
@@ -298,24 +371,6 @@ func (p Place) mark(folder, marker, content string) error {
 	return p.giveToOwner(file)
 }
 
-// expectNamed fails when a folder that waits is not marked as a named one.
-func (p Place) expectNamed(name Name) error {
-	named, err := exists(filepath.Join(p.folderOf(name), nameMarker))
-	if err != nil {
-		return err
-	}
-	if !named {
-		return p.mixedUp(fmt.Sprintf("the folder %q is not marked as a named one", name.given))
-	}
-	return nil
-}
-
-// mixedUp is the error for folders that only a change from outside can bring
-// about. A guess could give a job the files of another folder.
-func (p Place) mixedUp(how string) error {
-	return fmt.Errorf("the folders of this repository on this runner are mixed up: %s; a job of another repository can look at %s and %s, and remove both if nothing in them is needed", how, p.normal, p.named)
-}
-
 // exists says whether something lies at a path.
 func exists(path string) (bool, error) {
 	_, err := os.Lstat(path)
@@ -323,6 +378,14 @@ func exists(path string) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// removeFile removes a file that may be missing.
+func removeFile(path string) error {
+	if err := os.Remove(path); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // exchange lets two folders change their places in one step.

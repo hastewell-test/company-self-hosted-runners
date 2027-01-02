@@ -1,9 +1,18 @@
 # Shared steps of the tests that start the machine of a runner. They need
 # ISOLATION, the folder with the files of company-isolation-blocks.
 
-# The images that the tests use.
+# The images that the tests use. fetch_image gets each one by its digest.
 BUSYBOX=busybox:1.37.0
+BUSYBOX_DIGEST=sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 REGISTRY=registry:3.0.0
+REGISTRY_DIGEST=sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+
+# fetch_image <image> <digest> gets an image and gives it its name without the
+# digest, which it keeps as a copy in the Docker of a runner.
+fetch_image() {
+  docker pull --quiet "$1@$2" >/dev/null
+  docker tag "$1@$2" "$1"
+}
 
 # build_runner_parts builds what every runner is made of, and sets the
 # variables that the driver reads. The image holds the stand-in for the runner
@@ -46,7 +55,6 @@ run_job() {
 # give_image <machine> <image> copies an image of the computer into the Docker
 # of a runner.
 give_image() {
-  docker image inspect "$2" >/dev/null 2>&1 || docker pull --quiet "$2" >/dev/null
   docker save "$2" | in_runner "$1" docker load >/dev/null
 }
 

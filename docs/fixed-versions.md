@@ -34,6 +34,6 @@ runners to public repositories unless it is told to.
 | `.github/workflows/tests.yml`, `actions/checkout` | The checkout of the tests | The test workflow itself |
 | `.github/workflows/tests.yml`, `actions/setup-go` | The Go of the tests | The test workflow itself |
 | `.github/workflows/tests.yml`, `company-isolation-blocks` | The machine of every runner | `tests/runner.bats` and `tests/slots.bats` |
-| `.github/workflows/jobs-on-a-runner.yml`, `actions/checkout`, `busybox` and `node` | The checkout in a named folder, and the images of the jobs | The workflow itself |
-| `tests/runners.bash`, `busybox` and `registry` | The images that the tests use, by the tag of one version | `tests/runner.bats` |
+| `.github/workflows/jobs-on-a-runner.yml`, `actions/checkout`, `busybox` and `node` | The checkout in a named folder, and the images of the jobs, by tag and digest | The workflow itself |
+| `tests/runners.bash`, `busybox` and `registry` | The images that the tests use, by tag and digest | `tests/runner.bats` |
 | `.github/workflows/tests.yml`, Bats | The test tool | The test workflow itself |

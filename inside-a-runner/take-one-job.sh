@@ -19,8 +19,10 @@ unset ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT
 # it, because a program that a job leaves running would hold it too.
 exec 9>"$HOME/.takes-a-job"
 flock 9
+touch "$HOME/.application-runs"
 
 rm -f "$HOME/.took-a-job"
 cd "$HOME"
 ./run.sh </dev/null 9>&- || true
+rm -f "$HOME/.application-runs"
 [ -e "$HOME/.took-a-job" ]

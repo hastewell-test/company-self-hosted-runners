@@ -22,7 +22,9 @@ export GITHUB_WORKSPACE=/home/runner/_work/repository/repository
 export GITHUB_PATH=/tmp/path
 : >"$GITHUB_PATH"
 mkdir -p "$GITHUB_WORKSPACE"
-"$ACTIONS_RUNNER_HOOK_JOB_STARTED"
+# The application goes on with the steps that run in every case when this
+# fails.
+"$ACTIONS_RUNNER_HOOK_JOB_STARTED" || echo "the start of the job failed"
 cd "$GITHUB_WORKSPACE"
 while read -r folder; do PATH=$folder:$PATH; done <"$GITHUB_PATH"
 export PATH

@@ -97,7 +97,7 @@ func (s *standIn) register(w http.ResponseWriter, r *http.Request) {
 	case "empty":
 		answer(w, http.StatusCreated, map[string]any{})
 	default:
-		answer(w, http.StatusCreated, map[string]any{"runner": s.runner(), "encoded_jit_config": "configuration"})
+		answer(w, http.StatusCreated, map[string]any{"runner": s.runner(), "encoded_jit_config": "only-in-the-registration"})
 	}
 }
 
