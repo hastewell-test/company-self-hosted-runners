@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // PutBackAll puts the normal folder of every repository back. It runs before
@@ -14,7 +16,7 @@ import (
 //
 // It also shows that the folders can carry a label at all.
 func PutBackAll(work string) error {
-	if err := writeLabel(work, label{kind: "work"}); err != nil {
+	if err := writeLabel(work, label{kind: whole}); err != nil {
 		return err
 	}
 	repositories, err := repositoriesIn(work)
@@ -22,40 +24,54 @@ func PutBackAll(work string) error {
 		return err
 	}
 	for _, repository := range repositories {
-		place := Place{
-			normal:     filepath.Join(work, repository),
-			repository: repository,
-			named:      filepath.Join(work, kept, repository),
-		}
-		if err := place.settle(); err != nil {
+		if err := placeIn(work, repository).settle(); err != nil {
 			return err
 		}
 	}
 	return labelAside(work)
 }
 
-// labelAside gives a place of its own to everything that a job laid next to the
-// things that were set aside. Then a cleanup finds it as well.
+// labelAside gives a place of its own to everything that lies where things are
+// set aside and has none. A job laid it there, or moveAside was stopped. Then a
+// job is told, and a cleanup finds it as well.
 func labelAside(work string) error {
-	parent := filepath.Join(work, asideFolder)
-	if there, err := exists(parent); err != nil || !there {
-		return err
-	}
-	if err := makeAsideFolder(work); err != nil {
-		return err
-	}
-	entries, err := os.ReadDir(parent)
+	// A name like this is left when makeAsideFolder was stopped.
+	entries, err := readFolder(work)
 	if err != nil {
 		return err
 	}
+	var without []string
 	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), asideFolder+"-") {
+			without = append(without, filepath.Join(work, entry.Name()))
+		}
+	}
+	parent := filepath.Join(work, asideFolder)
+	if there, err := exists(parent); err != nil {
+		return err
+	} else if there {
+		if err := makeAsideFolder(work); err != nil {
+			return err
+		}
+	}
+	places, err := readFolder(parent)
+	if err != nil {
+		return err
+	}
+	for _, entry := range places {
 		place := filepath.Join(parent, entry.Name())
 		if found, err := readLabel(place); err != nil {
 			return err
-		} else if found.kind == setAside || found.kind == toldAside {
+		} else if found.kind != setAside && found.kind != toldAside {
+			without = append(without, place)
+		}
+	}
+	for _, path := range without {
+		// An empty folder is only a leftover. This removes no other one.
+		if unix.Rmdir(path) == nil {
 			continue
 		}
-		if err := moveAside(work, "", place); err != nil {
+		if err := moveAside(work, "", path); err != nil {
 			return err
 		}
 	}
@@ -77,7 +93,7 @@ func (p Place) RemoveSetAside(age time.Duration) (removed []string, err error) {
 			err = errors.Join(err, readError)
 			continue
 		}
-		if found.kind != setAside && found.kind != toldAside || found.name != "" && found.name != p.repository {
+		if found.kind != setAside && found.kind != toldAside || found.repository != "" && found.repository != p.repository {
 			continue
 		}
 		// The last change of the place is the moment when the thing came in.
@@ -99,60 +115,79 @@ func (p Place) RemoveSetAside(age time.Duration) (removed []string, err error) {
 }
 
 // repositoriesIn finds the repositories that have a folder on this runner. It
-// sets aside what lies in the place for the named folders and is no folder.
+// sets aside what lies in the place for the named folders and belongs to none.
 func repositoriesIn(work string) ([]string, error) {
-	place := filepath.Join(work, kept)
-	if err := onlyAFolder(work, "", place); err != nil {
+	waiting := filepath.Join(work, kept)
+	if err := onlyAFolder(work, "", waiting); err != nil {
 		return nil, err
 	}
 	var repositories []string
 	known := map[string]bool{}
-	waiting, err := readFolder(place)
-	if err != nil {
-		return nil, err
-	}
-	for _, entry := range waiting {
-		if !entry.IsDir() {
-			if err := moveAside(work, "", filepath.Join(place, entry.Name())); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		known[entry.Name()] = true
-		repositories = append(repositories, entry.Name())
-	}
-	entries, err := readFolder(work)
-	if err != nil {
-		return nil, err
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if known[name] || strings.HasPrefix(name, "@") {
-			continue
-		}
-		found, err := readLabel(filepath.Join(work, name))
+	for _, parent := range []string{work, waiting} {
+		entries, err := readFolder(parent)
 		if err != nil {
 			return nil, err
 		}
-		// The folders of the runner application itself start with "_".
-		inner := false
-		if !strings.HasPrefix(name, "_") && entry.IsDir() {
-			if inner, err = isFolder(filepath.Join(work, name, name)); err != nil {
+		for _, entry := range entries {
+			name := entry.Name()
+			if known[name] {
+				continue
+			}
+			is, err := placeIn(work, name).isOfARepository()
+			if err != nil {
 				return nil, err
 			}
-		}
-		if found != (label{}) || inner {
-			repositories = append(repositories, name)
+			if is {
+				known[name] = true
+				repositories = append(repositories, name)
+			} else if parent == waiting {
+				if err := moveAside(work, "", filepath.Join(waiting, name)); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	return repositories, nil
 }
 
+// isOfARepository says whether the place belongs to a repository: a folder in it
+// has a label of this repository, or it looks as the runner application makes it.
+// The application's own folders start with "_", and the ones of this package with
+// "@".
+func (p Place) isOfARepository() (bool, error) {
+	folders := []string{p.normal}
+	if folder, err := isFolder(p.named); err != nil {
+		return false, err
+	} else if folder {
+		entries, err := os.ReadDir(p.named)
+		if err != nil {
+			return false, err
+		}
+		for _, entry := range entries {
+			folders = append(folders, filepath.Join(p.named, entry.Name()))
+		}
+	}
+	for _, folder := range folders {
+		if found, err := readLabel(folder); err != nil {
+			return false, err
+		} else if found == p.normalLabel() || p.isNamed(found) {
+			return true, nil
+		}
+	}
+	if strings.HasPrefix(p.repository, "_") || strings.HasPrefix(p.repository, "@") {
+		return false, nil
+	}
+	if folder, err := isFolder(p.normal); err != nil || !folder {
+		return false, err
+	}
+	return isFolder(p.workspace())
+}
+
 // PutBack does the same for the repository of a job that starts. The runner
 // application has made the working folder by then when it was missing. PutBack
-// returns where the things lie that were set aside and of which no job of the
+// returns the places of the things that were set aside and of which no job of the
 // repository was told yet.
-func (p Place) PutBack() (setAside []string, err error) {
+func (p Place) PutBack() (places []string, err error) {
 	if err := p.settle(); err != nil {
 		return nil, err
 	}
@@ -173,8 +208,9 @@ func (p Place) PutBack() (setAside []string, err error) {
 }
 
 // settle puts the normal folder in its place, and every named folder where it
-// waits. What has no valid label is set aside, and only an empty folder becomes
-// a new normal one. The place stays empty when there is no normal folder.
+// waits. What has no valid label of this repository is set aside, and only an
+// empty folder becomes a new normal one. The place stays empty when there is no
+// normal folder.
 //
 // Every change is one step of the kernel, and settle begins with what it finds.
 // So when it is stopped, the next one goes on.
@@ -188,13 +224,16 @@ func (p Place) settle() error {
 	if err != nil {
 		return err
 	}
-	if current != normalLabel {
+	if current != p.normalLabel() {
 		if err := p.clear(current); err != nil {
 			return err
 		}
 		if err := p.bringNormal(); err != nil {
 			return err
 		}
+	}
+	if err := onlyAFolder(p.work(), p.repository, p.workspace()); err != nil {
+		return err
 	}
 	if err := p.tidyNamed(); err != nil {
 		return err
@@ -214,13 +253,13 @@ func (p Place) settle() error {
 // clear takes away what lies in the place of the normal folder and is not the
 // normal folder. An empty folder without a label stays.
 func (p Place) clear(current label) error {
-	if name, err := ParseName(current.name); err == nil && current.kind == named {
+	if name, err := ParseName(current.name); err == nil && p.isNamed(current) {
 		home := p.folderOf(name)
 		waits, err := readLabel(home)
 		if err != nil {
 			return err
 		}
-		if waits == normalLabel {
+		if waits == p.normalLabel() {
 			return exchange(p.normal, home)
 		}
 		if err := p.moveAsideIfThere(home); err != nil {
@@ -240,7 +279,7 @@ func (p Place) clear(current label) error {
 // bringNormal brings the normal folder to its place when it waits somewhere
 // else. When there is none, an empty folder becomes the normal one.
 func (p Place) bringNormal() error {
-	if current, err := readLabel(p.normal); err != nil || current == normalLabel {
+	if current, err := readLabel(p.normal); err != nil || current == p.normalLabel() {
 		return err
 	}
 	entries, err := readFolder(p.named)
@@ -251,7 +290,7 @@ func (p Place) bringNormal() error {
 		folder := filepath.Join(p.named, entry.Name())
 		if found, err := readLabel(folder); err != nil {
 			return err
-		} else if found != normalLabel {
+		} else if found != p.normalLabel() {
 			continue
 		}
 		// Only an empty folder can lie in the place now, and only an empty one
@@ -266,11 +305,11 @@ func (p Place) bringNormal() error {
 	if there, err := exists(p.normal); err != nil || !there {
 		return err
 	}
-	return writeLabel(p.normal, normalLabel)
+	return writeLabel(p.normal, p.normalLabel())
 }
 
-// tidyNamed sets everything aside that lies among the named folders and is none
-// of them, and removes what is unfinished.
+// tidyNamed brings every named folder to the place where it waits. It sets
+// everything aside that lies there and is none, and removes what is unfinished.
 func (p Place) tidyNamed() error {
 	entries, err := readFolder(p.named)
 	if err != nil {
@@ -282,19 +321,40 @@ func (p Place) tidyNamed() error {
 		if err != nil {
 			return err
 		}
-		if found != normalLabel && strings.HasPrefix(entry.Name(), unfinishedStart) {
+		if name, err := ParseName(found.name); err == nil && p.isNamed(found) {
+			if err := p.bringHome(folder, name); err != nil {
+				return err
+			}
 			continue
 		}
-		if found.kind == named {
-			if name, err := ParseName(found.name); err == nil && name.folder == entry.Name() {
-				continue
-			}
+		if found != p.normalLabel() && strings.HasPrefix(entry.Name(), unfinishedStart) {
+			continue
 		}
 		if err := moveAside(p.work(), p.repository, folder); err != nil {
 			return err
 		}
 	}
 	return p.removeUnfinished()
+}
+
+// bringHome moves a named folder to the place where it waits. When something
+// else lies there already, the folder is set aside.
+func (p Place) bringHome(folder string, name Name) error {
+	// A link in the place of the working folder could lead a job into another
+	// folder.
+	if err := onlyAFolder(p.work(), p.repository, filepath.Join(folder, p.repository)); err != nil {
+		return err
+	}
+	home := p.folderOf(name)
+	if folder == home {
+		return nil
+	}
+	if there, err := exists(home); err != nil {
+		return err
+	} else if there {
+		return moveAside(p.work(), p.repository, folder)
+	}
+	return os.Rename(folder, home)
 }
 
 // isEmpty says whether the place of the normal folder holds nothing but an empty
@@ -334,8 +394,14 @@ func onlyAFolder(work, repository, path string) error {
 }
 
 // moveAside moves what lies at a path to a new folder of its own, where no job
-// gets it. Nothing in it is lost.
+// gets it. Nothing in it is lost. A label on it says to which repository it
+// belongs, and otherwise it belongs to the given one.
 func moveAside(work, repository, path string) error {
+	if found, err := readLabel(path); err != nil {
+		return err
+	} else if found.repository != "" {
+		repository = found.repository
+	}
 	if err := makeAsideFolder(work); err != nil {
 		return err
 	}
@@ -350,10 +416,12 @@ func moveAside(work, repository, path string) error {
 	if err := giveToOwner(work, place); err != nil {
 		return err
 	}
-	if err := writeLabel(place, label{kind: setAside, name: repository}); err != nil {
-		return err
+	if err := os.Rename(path, filepath.Join(place, filepath.Base(path))); err != nil {
+		// Otherwise every try would leave an empty place.
+		return errors.Join(err, os.Remove(place))
 	}
-	return os.Rename(path, filepath.Join(place, filepath.Base(path)))
+	// Without the label, labelAside finds it the next time.
+	return writeLabel(place, label{kind: setAside, repository: repository})
 }
 
 // makeAsideFolder makes the folder for what is set aside. Something else that a
@@ -404,10 +472,10 @@ func (p Place) untold() ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if found.kind != setAside || found.name != "" && found.name != p.repository {
+		if found.kind != setAside || found.repository != "" && found.repository != p.repository {
 			continue
 		}
-		if err := writeLabel(place, label{kind: toldAside, name: found.name}); err != nil {
+		if err := writeLabel(place, label{kind: toldAside, repository: found.repository}); err != nil {
 			return nil, err
 		}
 		places = append(places, place)

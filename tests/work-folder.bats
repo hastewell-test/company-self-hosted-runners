@@ -228,20 +228,96 @@ set_aside() {
   done
 }
 
-@test "the normal folder is found wherever it waits, and a named folder is never taken for it" {
+@test "every folder is found wherever it waits, and a named folder is never taken for the normal one" {
   next_job issue-1
   echo one > "$GITHUB_WORKSPACE/file"
-  mv "$work/@named/app/issue-1" "$work/@named/app/50%"
+  for place in "50%" ".unfinished-1"; do
+    mv "$work/@named/app/issue-1" "$work/@named/app/$place"
+    next_job
+    [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+    mv "$work/@named/app/issue-1" "$work/@named/app/$place"
+    next_job issue-1
+    [ "$(cat "$GITHUB_WORKSPACE/file")" = one ]
+  done
+  # A second normal folder is not lost, whatever its name is.
   next_job
-  [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+  mv "$work/app" "$BATS_TEST_TMPDIR/first"
+  next_job
+  mkdir -p "$work/@named/app"
+  mv "$BATS_TEST_TMPDIR/first" "$work/@named/app/.unfinished-1"
   next_job issue-1
-  [ "$(cat "$GITHUB_WORKSPACE/file")" = one ]
+  [ "$(set_aside)" = "normal " ]
   # Without the normal folder, the next job starts with an empty one.
   rm -r "$work/@named"
   next_job
   [ -z "$(ls -A "$GITHUB_WORKSPACE")" ]
   next_job issue-1
   [ "$(cat "$GITHUB_WORKSPACE/file")" = one ]
+}
+
+@test "a copy over a folder that exists brings no job into the folder of a name" {
+  next_job issue-1
+  echo one > "$GITHUB_WORKSPACE/of-issue-1"
+  # The copy carries the label of the normal folder onto the named one.
+  cp -a "$work/@named/app/issue-1/." "$work/app"
+  next_job
+  [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+  [ ! -e "$GITHUB_WORKSPACE/of-issue-1" ]
+}
+
+@test "something else in the place of the working folder itself leads no job into another folder" {
+  next_job issue-1
+  echo one > "$GITHUB_WORKSPACE/of-issue-1"
+  for name in "" issue-2; do
+    next_job $name
+    rm -r "$GITHUB_WORKSPACE"
+    ln -s "$work/@named/app/issue-1/app" "$GITHUB_WORKSPACE"
+    next_job
+    run next_job $name
+    [ "$status" -eq 0 ]
+    [ ! -e "$GITHUB_WORKSPACE/of-issue-1" ]
+  done
+  next_job issue-1
+  [ "$(cat "$GITHUB_WORKSPACE/of-issue-1")" = one ]
+}
+
+@test "a folder that a job moves to another repository is no folder of that one, and its own repository hears of it" {
+  next_job issue-1
+  echo one > "$GITHUB_WORKSPACE/file"
+  next_job
+  GITHUB_WORKSPACE="$work/other/other" next_job issue-2
+  mv "$work/@named/app/issue-1" "$work/@named/other/issue-1"
+  GITHUB_WORKSPACE="$work/other/other" run next_job issue-1
+  [ -z "$output" ]
+  [ "$(ls -A "$work/other")" = other ]
+  run next_job
+  [ "$(cat "${output##* it lies in }/issue-1/app/file")" = one ]
+}
+
+@test "a folder among the named ones that belongs to no repository is set aside, whatever its name is" {
+  next_job issue-1
+  echo one > "$GITHUB_WORKSPACE/file"
+  for stray in @set-aside @named _temp issue-9; do
+    # The runner application keeps its own folders next to the ones of the jobs.
+    mkdir -p "$work/_temp/_temp" "$work/@set-aside" "$work/@named/$stray"
+    echo note > "$work/@named/$stray/note"
+    run next_job
+    [ "$status" -eq 0 ]
+    [ "$(cat "${output##* it lies in }/$stray/note")" = note ]
+    [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+    [ -d "$work/_temp/_temp" ]
+    next_job issue-1
+    [ "$(cat "$GITHUB_WORKSPACE/file")" = one ]
+  done
+  # A job can also move the whole place of the things that were set aside.
+  mv "$work/@set-aside" "$work/@named/@set-aside"
+  echo note > "$work/@named/app/note"
+  for start in 1 2 3; do
+    next_job
+    [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+  done
+  work_folder remove-set-aside 0
+  [ -z "$(ls -A "$work/@set-aside")" ]
 }
 
 @test "a job of one repository that destroys the place of the named folders brings no job of another one into them" {
@@ -260,6 +336,7 @@ set_aside() {
   next_job issue-1
   echo one > "$GITHUB_WORKSPACE/file"
   GITHUB_WORKSPACE="$work/other/other" next_job issue-2
+  echo two > "$work/other/other/file"
   work_folder put-back "$work"
   [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
   [ -z "$(ls -A "$work/other/other")" ]
@@ -307,7 +384,7 @@ one_mistake() {
     5) find "$one" -mindepth 1 -delete ;;
     6) find "$work" -mindepth 1 -delete ;;
     7) ln -s "$other" "$one" ;;
-    8) rm -rf "$GITHUB_WORKSPACE" ;;
+    8) rm -rf "$GITHUB_WORKSPACE"; [ $((RANDOM % 2)) -eq 0 ] || ln -s "$one/app" "$GITHUB_WORKSPACE" ;;
   esac 2> /dev/null || true
 }
 
@@ -322,21 +399,26 @@ one_mistake() {
       export GITHUB_WORKSPACE="$work/$repository/$repository"
       name=$([ $((RANDOM % 2)) -eq 0 ] && echo "issue-$((RANDOM % 2 + 1))" || true)
       # No job begins at all while a file lies where its folder belongs.
-      [ -d "$work/$repository" ] || [ -d "$work/@named/$repository" ] || rm -f "$work/$repository"
+      [ ! -L "$work/$repository" ] && [ -d "$work/$repository" ] || rm -f "$work/$repository"
       before=$(contents)
       # The start can be stopped at any moment.
       if [ $((RANDOM % 2)) -eq 0 ]; then
-        work_folder put-back "$work" 3>&- &
-        sleep "0.00$((RANDOM % 4))"
+        # Without the function, the signal reaches the program itself.
+        "$BATS_FILE_TMPDIR/work-folder" put-back "$work" 3>&- &
+        sleep "0.000$((RANDOM % 10))"
         kill -KILL $! 2> /dev/null || true
         wait $! || true
       fi
       next_job $name
       [ "$(contents)" = "$before" ]
+      [ ! -L "$GITHUB_WORKSPACE" ]
+      # A start that was stopped leaves nothing behind.
+      [ -z "$(find "$work" -mindepth 1 -maxdepth 1 -name "@set-aside-*")" ]
+      [ -z "$(find "$work/@set-aside" -mindepth 1 -maxdepth 1 -empty 2> /dev/null)" ]
       for file in $(find "$work/$repository" -name "of-*"); do
-        [ "${file##*/}" = "of-${name:-normal}" ]
+        [ "${file##*/}" = "of-$repository-${name:-normal}" ]
       done
-      echo "$round $job" >> "$GITHUB_WORKSPACE/of-${name:-normal}"
+      echo "$round $job" >> "$GITHUB_WORKSPACE/of-$repository-${name:-normal}"
       for mistake in $(seq $((RANDOM % 3))); do
         one_mistake
       done

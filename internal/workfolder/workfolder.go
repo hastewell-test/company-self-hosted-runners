@@ -85,7 +85,16 @@ func PlaceOf(workspace string) (Place, error) {
 	if !filepath.IsAbs(workspace) || repository == "/" || filepath.Base(normal) != repository {
 		return Place{}, fmt.Errorf("the working folder %q does not lie at <folder>/<repository>/<repository>, as the runner application lays it out", workspace)
 	}
-	return Place{normal: normal, repository: repository, named: filepath.Join(filepath.Dir(normal), kept, repository)}, nil
+	return placeIn(filepath.Dir(normal), repository), nil
+}
+
+// placeIn is the place of a repository inside <work>.
+func placeIn(work, repository string) Place {
+	return Place{
+		normal:     filepath.Join(work, repository),
+		repository: repository,
+		named:      filepath.Join(work, kept, repository),
+	}
 }
 
 // Use puts the named folder in the place of the working folder, and makes it
@@ -96,11 +105,11 @@ func (p Place) Use(name Name) error {
 		return err
 	}
 	switch {
-	case current == namedLabel(name):
+	case current == p.namedLabel(name):
 		return nil
-	case current.kind == named:
+	case p.isNamed(current):
 		return fmt.Errorf("this job already works in the folder %q, and a job uses one named folder only", current.name)
-	case current != normalLabel:
+	case current != p.normalLabel():
 		return mixedUp(p.normal)
 	}
 	if err := p.makeIfNew(name); err != nil {
@@ -108,7 +117,7 @@ func (p Place) Use(name Name) error {
 	}
 	if waits, err := readLabel(p.folderOf(name)); err != nil {
 		return err
-	} else if waits != namedLabel(name) {
+	} else if waits != p.namedLabel(name) {
 		return mixedUp(p.folderOf(name))
 	}
 	// An earlier job may have removed the working folder itself.
@@ -133,7 +142,7 @@ func (p Place) Remove(name Name) error {
 	if err != nil {
 		return err
 	}
-	if current == namedLabel(name) {
+	if current == p.namedLabel(name) {
 		return fmt.Errorf("this job works in the folder %q, so the folder cannot be removed now", current.name)
 	}
 	if there, err := exists(p.folderOf(name)); err != nil || !there {
@@ -141,7 +150,7 @@ func (p Place) Remove(name Name) error {
 	}
 	if waits, err := readLabel(p.folderOf(name)); err != nil {
 		return err
-	} else if waits != namedLabel(name) {
+	} else if waits != p.namedLabel(name) {
 		return mixedUp(p.folderOf(name))
 	}
 	// The folder moves away in one step first, so that a part of it that is
@@ -194,7 +203,7 @@ func (p Place) makeIfNew(name Name) error {
 	if err := os.Mkdir(workspace, 0o755); err != nil {
 		return err
 	}
-	if err := writeLabel(unfinished, namedLabel(name)); err != nil {
+	if err := writeLabel(unfinished, p.namedLabel(name)); err != nil {
 		return err
 	}
 	if err := giveToOwner(p.work(), filepath.Dir(p.named), p.named, unfinished, workspace); err != nil {

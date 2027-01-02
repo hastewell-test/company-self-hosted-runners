@@ -2,7 +2,6 @@ package workfolder
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -21,26 +20,36 @@ const (
 	// named is a folder that a job asked for by its name.
 	named = "named"
 	// setAside is a folder that holds something that was set aside, and of
-	// which no job was told yet. Its name is the one of the repository, or empty
-	// when it belongs to none.
+	// which no job was told yet. Its repository is empty when it belongs to none.
 	setAside = "set-aside"
 	// toldAside is the same after a job was told.
 	toldAside = "told-aside"
+	// whole is the folder that holds the folders of all repositories.
+	whole = "whole"
 )
 
 // label says what a folder is. The empty label stands for a folder without a
 // valid label, and for everything that is no folder.
 type label struct {
-	kind string
+	kind       string
+	repository string
+	// name is the name of a named folder.
 	name string
 }
 
-// normalLabel is the label of the normal folder.
-var normalLabel = label{kind: normal}
+// normalLabel is the label of the normal folder of the repository.
+func (p Place) normalLabel() label {
+	return label{kind: normal, repository: p.repository}
+}
 
 // namedLabel is the label of the folder with this name.
-func namedLabel(name Name) label {
-	return label{kind: named, name: name.given}
+func (p Place) namedLabel(name Name) label {
+	return label{kind: named, repository: p.repository, name: name.given}
+}
+
+// isNamed says whether a label is the one of a named folder of the repository.
+func (p Place) isNamed(l label) bool {
+	return l.kind == named && l.repository == p.repository
 }
 
 // readLabel reads the label of the folder at a path.
@@ -64,11 +73,11 @@ func readLabel(path string) (label, error) {
 	if err != nil {
 		return label{}, err
 	}
-	parts := strings.SplitN(string(content[:size]), ":", 3)
-	if len(parts) != 3 || parts[1] != number {
+	parts := strings.SplitN(string(content[:size]), ":", 4)
+	if len(parts) != 4 || parts[1] != number {
 		return label{}, nil
 	}
-	return label{kind: parts[0], name: parts[2]}, nil
+	return label{kind: parts[0], repository: parts[2], name: parts[3]}, nil
 }
 
 // writeLabel puts a label on the folder at a path.
@@ -77,7 +86,8 @@ func writeLabel(path string, l label) error {
 	if err != nil {
 		return err
 	}
-	content := fmt.Sprintf("%s:%s:%s", l.kind, number, l.name)
+	// The name comes last, because only a name can hold a colon.
+	content := strings.Join([]string{l.kind, number, l.repository, l.name}, ":")
 	if err := unix.Lsetxattr(path, labelName, []byte(content), 0); err != nil {
 		return &os.PathError{Op: "put a label on", Path: path, Err: err}
 	}

@@ -47,14 +47,18 @@ The content of these folders belongs to the jobs, so the runner keeps nothing of
 
 Before the runner asks GitHub for a job, it puts the normal folder of every repository back. It does this then, and not at the end of a job, because a job that was killed has no end. When it fails, the runner takes no job. Its machine ends and starts again, the log of the runner system says why, and the runner tries again. So no job starts while the folder of a name lies in the place of the normal one.
 
-The runner gives a folder without a valid label to no job, unless it is empty. It moves it below `_work/@set-aside`, also a file that lies where only folders belong, and the log of the next job says where. Nothing in it is lost. It stays there, and takes space on the disk, until a cleanup job removes it with `work-folder remove-set-aside`, as the README shows.
+The runner gives a folder without a valid label to no job, unless it is empty. It moves it below `_work/@set-aside`, like everything else that lies where only folders of the runner belong, such as a file or a link. The log of the next job of the same repository says where it lies. Nothing in it is lost. It stays there, and takes space on the disk, until a cleanup job removes it with `work-folder remove-set-aside`, as the README shows. What belongs to a repository that was renamed or deleted stays until somebody removes it by hand.
 
 These limits stay:
 
-- When a job removes the whole folder `_work/<repository>`, its label goes too. Then the next job that names no folder starts with an empty one. The same happens with all folders when the data folder of a runner is copied, because the copies have other numbers.
+- The runner looks at the folders and not at their content. When a job copies or moves files from a named folder into the normal one, or leaves a link to them there, the later jobs find them.
+- The normal folder can be lost, and then the next job that names no folder starts with an empty one. This happens when a job removes `_work/<repository>` while it works in the normal folder, or `_work/@named` while it works in a named one. It also happens when a job copies a whole folder over the normal one with all its attributes, as `cp -a` does. Then the old content is set aside.
+- The labels do not survive a copy of the data folder of a runner, because the copies have other numbers. Then every folder is set aside.
 - A program that a job leaves running can still change the folders after the runner put them back.
-- All this protects against a mistake of a job. It does not stop a job that wants to reach the folder of another one, because a job with full rights can change everything on its runner, also a label.
-- The file system of the data folder must keep extended attributes, as ext4, XFS and Btrfs do. Without them, the runner takes no job, and the log says why.
+- When the program that runs at the start of a job fails, GitHub's runner application skips the ordinary steps, but it still runs the steps with `if: always()` or `if: failure()`. They work in the normal folder, also in a job that wanted to name another one.
+- When a job leaves a plain file at `_work/<repository>` and the repository has no named folder on this runner, every later job of this repository fails there before its first step, until somebody removes the file.
+- All this protects against a mistake of a job. It does not stop a job that wants to reach the folder of another one, because a job with full rights can change everything on its runner, also a label. What was set aside can be read by every later job too.
+- The file system below `_work` must keep extended attributes, and the numbers of its folders must stay the same after a new start. This was tried with ext4. The documentation of Linux says that XFS and Btrfs keep these attributes as well. Without them, no runner takes a job, also no ephemeral one, and the log of the runner system says why.
 
 GitHub shows the layout of `_work` in an example, and promises it nowhere. When a new version of the runner application changes it, `work-folder use` stops with a message, and the jobs that name no folder go on.
 

@@ -131,7 +131,7 @@ When a folder is not needed any more, a job on the same runner removes it with e
       - run: work-folder remove "issue-12"
 ```
 
-When a job damages these folders by mistake, the runner moves what it cannot assign to a place where no job gets it. The log of the next job names the place. The runner never removes anything by itself, so these things take space on the disk until a job removes them. That job decides how old they must be:
+When a job damages these folders by mistake, the runner moves what it cannot assign to a place where no job gets it. The log of the next job of the same repository names the place. The runner never removes these things by itself, so they take space on the disk until a job removes them. Each repository needs such a job, on every persisted runner that it uses, and the job decides how old the things must be:
 
 ```yaml
 on:
@@ -150,9 +150,9 @@ jobs:
           DAYS: ${{ inputs.days }}
 ```
 
-It removes only what belongs to the repository of the job, or to none, and prints what it removed. With `0`, it removes everything.
+It removes only what belongs to the repository of the job, or to none, and prints what it removed. With `0`, the age does not matter.
 
-These points matter when you write such a job:
+These points matter when you write a job that uses a named folder:
 
 - Name the folder in the very first step, as the last command of this step. The shell that runs the command stays in the normal folder, and so does everything that started before. Some actions have a part that runs before the first step, and that part sees the normal folder too.
 - A job uses one named folder only, and it cannot remove the folder that it uses.
