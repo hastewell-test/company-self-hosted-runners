@@ -10,7 +10,7 @@ The runner system comes as one Docker image, and nothing else is installed on th
 
 - A processor of the kind x64 or arm64.
 - A Docker that runs Linux containers, with control groups of version 2. Linux also needs the device `/dev/net/tun`, open for every user.
-- A login of this Docker to the image store of GitHub, because the image is private. Make a token of your GitHub account with the permission `read:packages`, and log in once with `docker login ghcr.io`. Docker asks for your user name and for the token.
+- A login of this Docker to the image store of GitHub, because the image is private. Everyone who may read this repository may fetch it. Make a token of your GitHub account with the permission `read:packages`, and log in once with `docker login ghcr.io`. Docker asks for your user name and for the token.
 
 The start can make Linux load a kernel module that it already has, for example for network rules. The module is gone after a restart of the computer.
 

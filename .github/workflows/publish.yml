@@ -2,6 +2,10 @@
 # A tag such as v1.2.0 starts it, and the image gets the version 1.2.0. An image
 # for each kind of processor is built on a computer of that kind, and the name with
 # the version stands for both.
+#
+# The image takes over from this repository who may fetch it. So everyone who may
+# read the repository may fetch the image, and nothing is published while the
+# repository is public.
 name: publish
 
 on:
@@ -27,6 +31,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
+      - name: Refuse to publish from a public repository
+        if: '!github.event.repository.private'
+        run: |
+          echo "This repository is public, so the image would be public too."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
