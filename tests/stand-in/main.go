@@ -7,8 +7,10 @@
 // answers a registration, the state of the runner, and the file of the record.
 // A busy runner has a job. A just-busy one got its job a moment ago, so GitHub
 // does not say so yet but refuses to remove it. An unlisted runner is missing in
-// the list, and GitHub knows it by its id. An out-of-reach runner exists, but
-// GitHub answers "not found" to every question about the runners. The stand-in
+// the list, and GitHub knows it by its id. A forgotten one is gone, but the list
+// still shows it with a job. An out-of-reach runner exists, but GitHub answers "not
+// found" to every question about the runners. A request to the path /state/<state>
+// changes the state. The stand-in
 // keeps a copy of the record as it was when a registration came in, and the
 // time of the last removal as the time of the file "removed" next to the record.
 // It prints its address and answers until it is ended.
@@ -27,7 +29,7 @@ import (
 // standIn holds how it answers, and the runner that it lists.
 type standIn struct {
 	registration string // "good", "no-answer", "failure" or "empty"
-	state        string // "busy", "just-busy", "idle", "unlisted" or "out-of-reach"
+	state        string // "busy", "just-busy", "idle", "unlisted", "forgotten" or "out-of-reach"
 	recordFile   string
 	runnerName   string
 }
@@ -35,7 +37,7 @@ type standIn struct {
 // main starts to listen and prints the address.
 func main() {
 	if len(os.Args) != 4 {
-		fmt.Fprintln(os.Stderr, "usage: stand-in good | no-answer | failure | empty  busy | just-busy | idle | unlisted | out-of-reach  <file of the record>")
+		fmt.Fprintln(os.Stderr, "usage: stand-in good | no-answer | failure | empty  busy | just-busy | idle | unlisted | forgotten | out-of-reach  <file of the record>")
 		os.Exit(1)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -55,6 +57,8 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusOK, map[string]any{"total_count": 1, "runner_groups": []any{map[string]any{"id": 1, "name": "Default"}}})
 	case strings.HasSuffix(r.URL.Path, "/generate-jitconfig"):
 		s.register(w, r)
+	case strings.HasPrefix(r.URL.Path, "/state/"):
+		s.state = filepath.Base(r.URL.Path)
 	case s.state == "out-of-reach":
 		answer(w, http.StatusNotFound, map[string]any{"message": "Not Found"})
 	case r.Method == http.MethodDelete && s.state == "just-busy":
@@ -65,7 +69,7 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			panic(err)
 		}
 		w.WriteHeader(http.StatusNoContent)
-	case strings.HasSuffix(r.URL.Path, "/runners/1") && s.runnerName != "":
+	case strings.HasSuffix(r.URL.Path, "/runners/1") && s.runnerName != "" && s.state != "forgotten":
 		answer(w, http.StatusOK, s.runner())
 	case !strings.HasSuffix(r.URL.Path, "/runners"):
 		answer(w, http.StatusNotFound, map[string]any{"message": "Not Found"})
@@ -111,7 +115,7 @@ func (s *standIn) runners() []any {
 
 // runner gives the one runner.
 func (s *standIn) runner() map[string]any {
-	return map[string]any{"id": 1, "name": s.runnerName, "status": "online", "busy": s.state == "busy"}
+	return map[string]any{"id": 1, "name": s.runnerName, "status": "online", "busy": s.state == "busy" || s.state == "forgotten"}
 }
 
 // answer sends an answer as JSON.

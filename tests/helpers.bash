@@ -60,11 +60,11 @@ build_stand_in() {
   (cd "$(repository_root)" && go build -o "$BATS_FILE_TMPDIR/stand-in" ./tests/stand-in)
 }
 
-# start_stand_in good | no-answer | failure | empty  busy | just-busy | idle | unlisted | out-of-reach
+# start_stand_in good | no-answer | failure | empty  busy | just-busy | idle | unlisted | forgotten | out-of-reach
 # starts the stand-in, and the driver then talks to it. It sets $record to a new
-# folder. It fails when the stand-in gives no address within 10 seconds.
+# folder, unless a third argument gives one. It fails when the stand-in gives no address within 10 seconds.
 start_stand_in() {
-  record=$(mktemp -d "$BATS_TEST_TMPDIR/record-XXXXXX")
+  record=${3:-$(mktemp -d "$BATS_TEST_TMPDIR/record-XXXXXX")}
   "$BATS_FILE_TMPDIR/stand-in" "$1" "$2" "$record/registered-runners.json" > "$record/address" 2>/dev/null 3>&- &
   stand_in=$!
   timeout 10 bash -c 'until [ -s "$1" ]; do sleep 0.1; done' wait "$record/address"

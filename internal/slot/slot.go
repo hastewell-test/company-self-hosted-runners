@@ -4,7 +4,8 @@
 // runner is registered for one job, it takes that job, and the next one is
 // registered. An ephemeral slot gets a new machine for every runner, and a
 // persisted slot keeps its machine. Whenever the runner of a slot is gone, for
-// whatever reason, the slot is filled again.
+// whatever reason, the slot is filled again. A slot that closes lets a running job
+// finish and takes no new one.
 package slot
 
 import (
@@ -12,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"company-self-hosted-runners/internal/connection/registration"
@@ -33,6 +35,11 @@ const (
 	// lastSteps is how long each of the last steps of a slot may take that
 	// ends.
 	lastSteps = 30 * time.Second
+	// askAgain is the time between two questions whether the runner of a slot
+	// that closes still has its job.
+	askAgain = 10 * time.Second
+	// lookUp is how long a runner without a job takes at most to say so.
+	lookUp = 3 * time.Second
 )
 
 // Slot is one place for a runner.
@@ -45,22 +52,40 @@ type Slot struct {
 	// an ephemeral slot.
 	Data string
 
+	// Registered holds the runners of the slot that GitHub still knows from an
+	// earlier Keep.
+	Registered []string
+
 	Parts     runner.Parts
 	Registrar *registration.Registrar
 	Log       *log.Logger
+	// Waits is called when the slot closes and waits for a job. It may be
+	// called more than once.
+	Waits func()
 }
 
-// Keep keeps the slot filled until the context ends. Then the registration of
-// a waiting runner is removed and the machine ends, also in the middle of a
-// job. GitHub does not remove a runner that has a job, so that one stays in the
-// record of the registrar.
-func (s Slot) Keep(ctx context.Context) {
+// Keep keeps the slot filled until the context open ends. Then the slot closes:
+// it takes no new job, a waiting runner is removed, and a running job may finish.
+//
+// When ctx ends, the slot ends at once, also in the middle of a job. GitHub does
+// not remove a runner that has a job, so that one stays in the record of the
+// registrar. The context open must come from ctx.
+//
+// At the end, the machine is gone. The data of a persisted runner stays. Keep
+// returns the runners that GitHub did not remove yet, because they had a job.
+func (s Slot) Keep(ctx, open context.Context) []string {
 	k := &keeper{Slot: s}
-	defer k.endMachine(ctx)
+	k.fill(ctx, open)
+	k.close(ctx)
+	return k.Registered
+}
+
+// fill fills the slot again and again until the context open ends.
+func (k *keeper) fill(ctx, open context.Context) {
 	wait := firstWait
-	for ctx.Err() == nil {
-		err := k.round(ctx)
-		if ctx.Err() != nil {
+	for open.Err() == nil {
+		err := k.round(ctx, open)
+		if open.Err() != nil {
 			return
 		}
 		next := shortestPause - time.Since(k.registeredAt)
@@ -68,10 +93,10 @@ func (s Slot) Keep(ctx context.Context) {
 			wait = firstWait
 		} else {
 			next = max(next, wait)
-			s.Log.Printf("slot %s: %v; the next try is in %s", s.Name, err, next.Round(time.Second))
+			k.Log.Printf("slot %s: %v; the next try is in %s", k.Name, err, next.Round(time.Second))
 			wait = min(2*wait, longestWait)
 		}
-		pause(ctx, next)
+		pause(open, next)
 	}
 }
 
@@ -90,32 +115,47 @@ type keeper struct {
 	machine *runner.Machine
 	// registeredAt is the time of the last registration.
 	registeredAt time.Time
-	// registered holds the runners that were registered and not yet removed.
-	registered []string
+}
+
+// close is the end of the slot. A job can still run when the connection to its
+// runner was lost. It may finish, unless ctx has ended.
+func (k *keeper) close(ctx context.Context) {
+	if k.machine != nil && ctx.Err() == nil {
+		// Without a job, the answer comes at once.
+		notice := time.AfterFunc(lookUp, k.Waits)
+		defer notice.Stop()
+		if err := k.waitUntilFree(ctx); err != nil && ctx.Err() == nil {
+			k.Log.Printf("slot %s: waiting for the end of the last job: %v", k.Name, err)
+		}
+	}
+	k.removeRegistered(ctx)
+	k.endMachine(ctx)
 }
 
 // round fills the slot once and returns when the job of the runner has ended.
-func (k *keeper) round(ctx context.Context) error {
-	if err := k.startMachine(ctx); err != nil {
+func (k *keeper) round(ctx, open context.Context) error {
+	if err := k.startMachine(open); err != nil {
 		return err
 	}
 	// The machine ends when this fails, because a new start can help: it ends
 	// every program that an earlier job left.
-	if err := k.machine.PutFoldersBack(ctx); err != nil {
+	if err := k.machine.PutFoldersBack(open); err != nil {
 		k.endMachine(ctx)
 		return err
 	}
+	// A registration that has begun goes on when the slot closes. So its end is
+	// always known, and the runner is removed below.
 	k.registeredAt = time.Now()
 	justInTime, err := k.Registrar.Register(ctx, k.Description)
 	if justInTime.Name != "" {
-		k.registered = append(k.registered, justInTime.Name)
+		k.Registered = append(k.Registered, justInTime.Name)
 	}
 	if err != nil {
 		k.removeRegistered(ctx)
 		return err
 	}
 	k.Log.Printf("slot %s: the runner %s waits for a job", k.Name, justInTime.Name)
-	err = k.machine.TakeOneJob(ctx, justInTime.Config)
+	err = k.takeOneJob(ctx, open, justInTime)
 	// The registration goes first. Otherwise GitHub could send a job to a
 	// runner whose machine is gone.
 	k.removeRegistered(ctx)
@@ -125,10 +165,54 @@ func (k *keeper) round(ctx context.Context) error {
 	return err
 }
 
+// takeOneJob returns when the job of the runner has ended. When the slot closes,
+// a runner that still waits for its job is removed instead.
+func (k *keeper) takeOneJob(ctx, open context.Context, justInTime registration.JustInTime) error {
+	waiting, leave := context.WithCancel(ctx)
+	defer leave()
+	ended := make(chan error, 1)
+	go func() { ended <- k.machine.TakeOneJob(waiting, justInTime.Config) }()
+	select {
+	case err := <-ended:
+		return err
+	case <-open.Done():
+	}
+	told := false
+	for ctx.Err() == nil {
+		err := k.Registrar.Remove(ctx, justInTime.Name)
+		if err == nil {
+			// GitHub knows the runner no more, so no job can come or be lost.
+			k.Registered = slices.DeleteFunc(k.Registered, func(name string) bool { return name == justInTime.Name })
+			k.endMachine(ctx)
+			leave()
+			<-ended
+			return nil
+		}
+		if !errors.Is(err, registration.ErrBusy) {
+			k.Log.Printf("slot %s: %v; the next try is in %s", k.Name, err, askAgain)
+		} else if !told {
+			k.Log.Printf("slot %s: closes when the job on its runner has ended", k.Name)
+			k.Waits()
+			told = true
+		}
+		select {
+		case err := <-ended:
+			return err
+		case <-time.After(askAgain):
+		}
+	}
+	return <-ended
+}
+
 // startMachine starts the machine when none is there that can take a job.
 func (k *keeper) startMachine(ctx context.Context) error {
-	if k.machine != nil && k.waitUntilFree(ctx) == nil {
-		return nil
+	if k.machine != nil {
+		err := k.waitUntilFree(ctx)
+		// Without the second part, a slot that closes would end a job that
+		// still runs.
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
 	}
 	machine, err := k.Parts.Start(ctx, k.Name, k.Data)
 	if err != nil {
@@ -170,7 +254,7 @@ func (k *keeper) removeRegistered(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lastSteps)
 	defer cancel()
 	var left []string
-	for _, name := range k.registered {
+	for _, name := range k.Registered {
 		if err := k.Registrar.Remove(ctx, name); err != nil {
 			left = append(left, name)
 			if !errors.Is(err, registration.ErrBusy) {
@@ -178,5 +262,5 @@ func (k *keeper) removeRegistered(ctx context.Context) {
 			}
 		}
 	}
-	k.registered = left
+	k.Registered = left
 }

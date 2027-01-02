@@ -212,6 +212,8 @@ func (r *Registrar) createConfig(ctx context.Context, request github.CreateJITCo
 // that fits the entry. It asks by the id first, because the list of GitHub could
 // be behind. GitHub also answers "not found" when the app does not reach the
 // place any more. So a runner counts as gone only when the list answers too.
+// When the list still shows a runner that was not found, the id is asked once
+// more, because the list has shown by then that the app reaches the place.
 func (r *Registrar) lookUp(ctx context.Context, e entry) (*github.Runner, error) {
 	if e.ID != 0 {
 		runner, err := r.byID(ctx, e.ID)
@@ -226,9 +228,20 @@ func (r *Registrar) lookUp(ctx context.Context, e entry) (*github.Runner, error)
 		if err != nil {
 			return nil, fmt.Errorf("looking for the runner %q: %w", e.Name, err)
 		}
-		if e.fits(runner) {
+		if !e.fits(runner) {
+			continue
+		}
+		if e.ID == 0 {
 			return runner, nil
 		}
+		runner, err := r.byID(ctx, e.ID)
+		if isStatus(err, http.StatusNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("looking for the runner %q: %w", e.Name, err)
+		}
+		return runner, nil
 	}
 	return nil, nil
 }

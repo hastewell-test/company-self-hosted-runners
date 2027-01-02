@@ -58,6 +58,10 @@ type Parts struct {
 	Programs string
 	// Image is the basic environment in the Docker that starts the machines.
 	Image string
+	// ControlGroup is set when the Docker that starts the machines is the one
+	// of a machine itself. It is the control group that this outer machine
+	// names in /run/machine-cgroup-parent.
+	ControlGroup string
 	// Caches and Openings are passed to every machine. An opening has the form
 	// of the option --open of the machine.
 	Caches   []Cache
@@ -118,6 +122,9 @@ func (m *Machine) startMachine(ctx context.Context, data string) error {
 			return err
 		}
 		arguments = append(arguments, "--data", data)
+	}
+	if m.parts.ControlGroup != "" {
+		arguments = append(arguments, "--cgroup", m.parts.ControlGroup+"/"+m.name)
 	}
 	for _, c := range m.parts.Caches {
 		arguments = append(arguments, "--cache", c.Registry+"="+c.Address)
@@ -241,12 +248,63 @@ func (m *Machine) End(ctx context.Context) error {
 	return err
 }
 
+// EndAll ends every machine that the Docker knows.
+func (p Parts) EndAll(ctx context.Context) error {
+	machines, err := p.machineProgram(ctx, "list")
+	if err != nil || machines == "" {
+		return err
+	}
+	for line := range strings.Lines(machines) {
+		if _, err := p.machineProgram(ctx, "end", strings.Fields(line)[0]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// removed is the end of the name of a data folder that is being removed.
+const removed = ".removed"
+
 // RemoveData removes the data folder of a persisted runner whose machine has
-// ended. Its files belong to many user numbers, so a container removes it.
+// ended. The folder gets another name first. So no runner starts on a part of it
+// when the removal is broken off, and FinishRemovals removes the rest.
 func (p Parts) RemoveData(ctx context.Context, data string) error {
 	data = filepath.Clean(data)
 	if !filepath.IsAbs(data) || data == "/" {
 		return fmt.Errorf("the data folder %q is not an absolute path of a folder", data)
+	}
+	if err := p.removeFolder(ctx, data+removed); err != nil {
+		return err
+	}
+	if err := os.Rename(data, data+removed); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return p.removeFolder(ctx, data+removed)
+}
+
+// FinishRemovals removes what RemoveData left in the folder that holds the data
+// of the persisted runners, when it was broken off.
+func (p Parts) FinishRemovals(ctx context.Context, folder string) error {
+	left, err := filepath.Glob(filepath.Join(folder, "*"+removed))
+	if err != nil {
+		return err
+	}
+	for _, data := range left {
+		if err := p.removeFolder(ctx, data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// removeFolder removes a folder with everything in it. Its files belong to many
+// user numbers, so a container removes it.
+func (p Parts) removeFolder(ctx context.Context, data string) error {
+	if _, err := os.Lstat(data); errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
 	_, err := outputOf(exec.CommandContext(ctx, "docker", "run", "--rm", "--user", "0:0",
 		"--volume", filepath.Dir(data)+":/parent", "--entrypoint", "rm", p.Image,

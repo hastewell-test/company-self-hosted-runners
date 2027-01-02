@@ -91,6 +91,15 @@ stays_until_it_is_removed() {
   [ "$(curl -s -o /dev/null -w '%{http_code}' "${STAND_IN}orgs/acme/actions/runners/1")" = 404 ]
 }
 
+@test "a runner that GitHub does not know any more is gone, also while the list still shows it with a job" {
+  start_stand_in good forgotten
+  name=$(driver register "$file" "$record" "$record/jit" ephemeral | jq -r .name)
+  [ "$(driver runners-on-github "$file" | jq -r '.[0].busy')" = true ]
+  run driver remove "$file" "$record" "$name"
+  [ "$status" -eq 0 ]
+  [ "$(jq length "$record/registered-runners.json")" = 0 ]
+}
+
 @test "a runner does not count as gone when the app does not reach the place any more" {
   start_stand_in good out-of-reach
   name=$(driver register "$file" "$record" "$record/jit" ephemeral | jq -r .name)

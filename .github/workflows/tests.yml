@@ -14,7 +14,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
         # Each part is a pattern for the files of its tests.
-        part: ["[!rs]*", "re*", "ru*", "s*"]
+        part: ["[!cors]*", "c*", "o*", "re*", "ru*", "s*"]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -49,7 +49,7 @@ jobs:
           bats --timing --print-output-on-failure tests/${{ matrix.part }}.bats
 
   # A job of a public repository never reaches the runners of the organization,
-  # unless its runner group allows it. So the three jobs below run while the
+  # unless its runner group allows it. So the two jobs below run while the
   # repository is private.
   offer-runners:
     if: github.event.repository.private
@@ -77,16 +77,14 @@ jobs:
           ISOLATION: ${{ runner.temp }}/isolation
           SLOT: real-${{ github.run_id }}-${{ github.run_attempt }}
           GH_TOKEN: ${{ github.token }}
-          # The job that starts when the jobs on the runners have ended.
           JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100
-          LAST: .jobs | any(.name == "jobs-have-ended")
         run: |
           umask 077
           export TEST_APP_KEY_FILE="$RUNNER_TEMP/app-key.pem"
           printf '%s\n' "$APP_KEY" > "$TEST_APP_KEY_FILE"
           unset APP_KEY
           umask 022
-          tests/offer-runners.sh bash -c 'until gh api "$JOBS" --jq "$LAST" | grep -q true; do sleep 10; done'
+          tests/offer-runners.sh
       - name: End the jobs that wait for a runner
         if: failure()
         env:
@@ -99,11 +97,3 @@ jobs:
     with:
       slot: real-${{ github.run_id }}-${{ github.run_attempt }}
       runner-group: ${{ vars.TEST_RUNNER_GROUP }}
-
-  # It says to offer-runners that no more jobs come.
-  jobs-have-ended:
-    needs: jobs-on-a-runner
-    if: always() && github.event.repository.private
-    runs-on: ubuntu-24.04
-    steps:
-      - run: echo "The jobs on the runners have ended."

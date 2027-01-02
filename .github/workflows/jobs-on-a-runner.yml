@@ -103,3 +103,32 @@ jobs:
           touch ~/left-by-a-job
           [ -z "$(docker images --quiet)" ]
           docker pull --quiet "$BUSYBOX"
+
+  # The runner system is stopped while the next two jobs run. The first one ends
+  # long before the second one, and its runner must take no other job.
+  ends-first-during-a-stop:
+    needs: [asks-for-none, on-an-ephemeral-runner]
+    runs-on:
+      group: ${{ inputs.runner-group }}
+      labels: ["kind:ephemeral", "${{ inputs.slot }}"]
+    timeout-minutes: 10
+    steps:
+      - run: sleep 60
+
+  ends-last-during-a-stop:
+    needs: [asks-for-none, on-an-ephemeral-runner]
+    runs-on:
+      group: ${{ inputs.runner-group }}
+      labels: ["runner:${{ inputs.slot }}"]
+    timeout-minutes: 10
+    steps:
+      - run: sleep 150
+
+  # It names no label, so GitHub gives it to any free runner of the group.
+  asks-only-for-the-group:
+    needs: ends-first-during-a-stop
+    runs-on:
+      group: ${{ inputs.runner-group }}
+    timeout-minutes: 10
+    steps:
+      - run: echo "A runner of the group took this job."

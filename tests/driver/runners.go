@@ -2,20 +2,21 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
-	"sync"
 	"syscall"
 
 	"company-self-hosted-runners/internal/configuration"
-	"company-self-hosted-runners/internal/description"
+	"company-self-hosted-runners/internal/control"
+	"company-self-hosted-runners/internal/operation"
 	"company-self-hosted-runners/internal/runner"
-	"company-self-hosted-runners/internal/slot"
 )
 
 // init adds the commands for the machines of the runners.
@@ -23,7 +24,8 @@ func init() {
 	commands["start-runner"] = command{"<name of the machine> [data folder]", 1, startRunner}
 	commands["take-one-job"] = command{"<name of the machine> [data folder], with the registration on the standard input", 1, takeOneJob}
 	commands["remove-data"] = command{"<data folder>", 1, removeData}
-	commands["keep-slots"] = command{"<folder of the record> <folder for the data>", 2, keepSlots}
+	commands["run"] = command{"<folder that is kept>", 1, runSystem}
+	commands["ask"] = command{"<folder that is kept> ready | stop [--force] | reset <name> [--force]", 2, ask}
 }
 
 // parts are the parts of the runners of a test, which the environment names.
@@ -74,31 +76,40 @@ func dataOf(arguments []string) string {
 	return ""
 }
 
-// keepSlots keeps the slots of the configuration until the driver gets a
-// signal to end.
-func keepSlots(ctx context.Context, c configuration.Configuration, arguments []string) error {
+// runSystem is the runner system in a folder. It takes commands at the socket of the
+// folder, and ends at once when the driver gets a signal to end.
+func runSystem(ctx context.Context, c configuration.Configuration, arguments []string) error {
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	registrar, err := newRegistrar(c, arguments[0])
+	client, err := newClient(c)
 	if err != nil {
 		return err
 	}
-	describer, err := description.NewDescriber(c)
+	o, err := operation.Start(ctx, c, client, parts(), arguments[0], log.Default())
 	if err != nil {
 		return err
 	}
-	var slots sync.WaitGroup
-	keep := func(name string, d description.Description, data string) {
-		s := slot.Slot{Name: name, Description: d, Data: data, Parts: parts(), Registrar: registrar, Log: log.Default()}
-		slots.Go(func() { s.Keep(ctx) })
+	listener, err := net.Listen("unix", socketOf(arguments[0]))
+	if err != nil {
+		return err
 	}
-	for n := range c.Slots.Ephemeral {
-		name := "test-ephemeral-" + strconv.Itoa(n+1)
-		keep(name, describer.Ephemeral(), "")
+	return control.Serve(listener, o, o.Ended())
+}
+
+// socketOf gives the path of the socket in a folder.
+func socketOf(folder string) string { return filepath.Join(folder, "socket") }
+
+// ask sends a command to the runner system in a folder.
+func ask(ctx context.Context, _ configuration.Configuration, arguments []string) error {
+	client := control.Client{Socket: socketOf(arguments[0]), Tell: func(line string) { fmt.Println(line) }}
+	force := slices.Contains(arguments, "--force")
+	switch arguments[1] {
+	case "ready":
+		return client.WaitUntilReady(ctx)
+	case "stop":
+		return client.Stop(ctx, force)
+	case "reset":
+		return client.Reset(ctx, arguments[2], force)
 	}
-	for _, s := range c.Slots.Persisted {
-		keep("test-"+s.Name, describer.Persisted(s.Name), filepath.Join(arguments[1], s.Name))
-	}
-	slots.Wait()
-	return nil
+	return fmt.Errorf("unknown command %q", arguments[1])
 }
