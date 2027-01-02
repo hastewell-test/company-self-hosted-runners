@@ -23,9 +23,17 @@ slots:
   persisted:
     - name: $SLOT
 YAML
-driver keep-slots "$BATS_FILE_TMPDIR/configuration.yaml" "$BATS_FILE_TMPDIR/record" "$BATS_FILE_TMPDIR/data" &
+output="$BATS_FILE_TMPDIR/output"
+driver keep-slots "$BATS_FILE_TMPDIR/configuration.yaml" "$BATS_FILE_TMPDIR/record" "$BATS_FILE_TMPDIR/data" >"$output" 2>&1 &
 slots=$!
 "$@" || result=$?
 kill "$slots"
 wait "$slots" || true
+# What GitHub sends for a job names the file of its workflow. The runner
+# application keeps it in its own log, which does not come out of a runner.
+if grep -q "jobs-on-a-runner.yml" "$output"; then
+  echo "the runner application printed what GitHub sent for a job"
+  exit 1
+fi
+cat "$output"
 exit "${result:-0}"

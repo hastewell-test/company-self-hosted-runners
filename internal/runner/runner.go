@@ -13,6 +13,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -130,17 +132,30 @@ func (m *Machine) startMachine(ctx context.Context, data string) error {
 // bringImage copies the basic environment into the Docker of the machine.
 func (m *Machine) bringImage(ctx context.Context) error {
 	save := exec.CommandContext(ctx, "docker", "save", m.parts.Image)
-	load := m.docker(ctx, "load")
-	pipe, err := save.StdoutPipe()
+	var saveSays bytes.Buffer
+	save.Stderr = &saveSays
+	image, err := save.StdoutPipe()
 	if err != nil {
 		return err
 	}
-	load.Stdin = pipe
+	load := m.docker(ctx, "load")
+	var loadSays bytes.Buffer
+	load.Stdin, load.Stderr = image, &loadSays
 	if err := save.Start(); err != nil {
 		return err
 	}
-	_, loadError := outputOf(load)
-	return errors.Join(loadError, save.Wait())
+	loadError := load.Start()
+	// Only the second command reads the image now. So the first one ends when
+	// the second one does, and does not wait for a reader forever.
+	image.Close()
+	if loadError == nil {
+		loadError = load.Wait()
+	}
+	err = errors.Join(explain(save.Wait(), &saveSays), explain(loadError, &loadSays))
+	if err != nil {
+		return fmt.Errorf("copying the image %s into the machine: %w", m.parts.Image, err)
+	}
+	return nil
 }
 
 // makeContainer makes the container of the runner. What a later version of the
@@ -148,7 +163,7 @@ func (m *Machine) bringImage(ctx context.Context) error {
 // mounted folders, because this container of a persisted runner stays.
 func (m *Machine) makeContainer(ctx context.Context) error {
 	_, err := m.output(ctx, "create", "--name", container, "--hostname", container,
-		// An init program removes the processes that a job leaves behind.
+		// An init program clears away the ended processes that a job leaves.
 		"--init", "--privileged", "--cgroupns=host", "--user", "0:0",
 		"--mount", "type=volume,src=work,dst=/home/runner/_work",
 		"--mount", "type=volume,src=docker,dst=/var/lib/docker",
@@ -184,23 +199,31 @@ func (m *Machine) TakeOneJob(ctx context.Context, registration string) error {
 	command := m.docker(ctx, "exec", "--interactive", "--user", "runner", container, programs+"/take-one-job.sh")
 	command.Stdin = strings.NewReader(registration)
 	command.Stdout, command.Stderr = m.parts.Output, m.parts.Output
-	if err := command.Run(); err != nil {
-		return fmt.Errorf("the runner %q ended without a job: %w", m.name, err)
+	err := command.Run()
+	var ended *exec.ExitError
+	if errors.As(err, &ended) && ended.ExitCode() == 1 {
+		return fmt.Errorf("the runner %q ended without a job", m.name)
+	}
+	if err != nil {
+		return fmt.Errorf("the connection to the runner %q is lost: %w", m.name, err)
 	}
 	return nil
 }
 
-// Runs says whether the runner can take a job: the machine, the container in
-// it and its Docker answer.
-func (m *Machine) Runs(ctx context.Context) bool {
-	_, err := m.output(ctx, "exec", container, "docker", "info")
-	return err == nil
+// WaitUntilFree waits until the runner can take a job. A runner application
+// that lost its connection to TakeOneJob goes on with its job, and the Docker
+// of a runner may be starting again. It fails when the machine is gone.
+func (m *Machine) WaitUntilFree(ctx context.Context) error {
+	if _, err := m.output(ctx, "exec", "--user", "runner", container, programs+"/wait-until-free.sh"); err != nil {
+		return err
+	}
+	return m.waitForDocker(ctx)
 }
 
 // End ends the machine at once, with everything that runs in it. The data
 // folder of a persisted runner stays.
 func (m *Machine) End(ctx context.Context) error {
-	there, err := outputOf(exec.CommandContext(ctx, "docker", "ps", "--all", "--quiet", "--filter", "name=^"+m.name+"$"))
+	there, err := outputOf(exec.CommandContext(ctx, "docker", "ps", "--all", "--quiet", "--filter", "name=^"+regexp.QuoteMeta(m.name)+"$"))
 	if err != nil || there == "" {
 		return err
 	}
@@ -211,6 +234,10 @@ func (m *Machine) End(ctx context.Context) error {
 // RemoveData removes the data folder of a persisted runner whose machine has
 // ended. Its files belong to many user numbers, so a container removes it.
 func (p Parts) RemoveData(ctx context.Context, data string) error {
+	if !filepath.IsAbs(data) {
+		return fmt.Errorf("the data folder %q is not an absolute path", data)
+	}
+	data = filepath.Clean(data)
 	_, err := outputOf(exec.CommandContext(ctx, "docker", "run", "--rm", "--user", "0:0",
 		"--volume", filepath.Dir(data)+":/parent", "--entrypoint", "rm", p.Image,
 		"-rf", "--", "/parent/"+filepath.Base(data)))
@@ -237,10 +264,19 @@ func (p Parts) machineProgram(ctx context.Context, arguments ...string) (string,
 // outputOf runs a command and returns its output. An error carries what the
 // command said about it.
 func outputOf(command *exec.Cmd) (string, error) {
+	var says bytes.Buffer
+	command.Stderr = &says
 	output, err := command.Output()
-	var failed *exec.ExitError
-	if errors.As(err, &failed) {
-		err = fmt.Errorf("%s: %w: %s", filepath.Base(command.Path), err, strings.TrimSpace(string(failed.Stderr)))
+	if err != nil {
+		err = fmt.Errorf("%s: %w", filepath.Base(command.Path), explain(err, &says))
 	}
 	return strings.TrimSpace(string(output)), err
+}
+
+// explain adds to the error of a command what the command said about it.
+func explain(err error, says *bytes.Buffer) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", err, strings.TrimSpace(says.String()))
 }

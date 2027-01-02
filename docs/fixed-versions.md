@@ -5,12 +5,20 @@ its tests rely on. Each place has a test that fails when a new version behaves
 differently from what the runner system relies on.
 
 GitHub's runner application comes with the runner image, in the version of that
-image. The runner system relies on three things in it that GitHub may change:
-the layout of its working folder, the variable
-`ACTIONS_RUNNER_HOOK_JOB_STARTED`, and the path `/__w` in a job container. The
-workflow `jobs-on-a-runner.yml` covers them with real jobs. It runs while the
-repository is private, because a runner group does not offer its runners to
-public repositories unless it is told to.
+image. The runner system relies on these things in it, which GitHub shows or
+uses but does not promise:
+
+| What | What happens when it changes | The test that covers it |
+| --- | --- | --- |
+| The variable `ACTIONS_RUNNER_INPUT_JITCONFIG` hands the registration over, in place of the documented argument `--jitconfig`, so that no command line shows it | No runner takes a job | `tests/registration.bats`: the test of the registration without a command line |
+| Without the variable `ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT`, the application does not print its own log, which holds the contents of jobs | This log comes out of the runner | The same test, and `tests/offer-runners.sh` with real jobs |
+| The working folder of a job lies at `<work>/<repository>/<repository>` | Only the jobs that ask for a folder stop | `jobs-on-a-runner.yml` |
+| The folder of the work lies at `/__w` in a job container | A job container does not find the command `work-folder` | `jobs-on-a-runner.yml` |
+
+It also relies on the variable `ACTIONS_RUNNER_HOOK_JOB_STARTED`, which GitHub
+documents. The workflow `jobs-on-a-runner.yml` covers it with real jobs. It runs
+while the repository is private, because a runner group does not offer its
+runners to public repositories unless it is told to.
 
 | Place | What is fixed | The test that covers it |
 | --- | --- | --- |
@@ -27,5 +35,5 @@ public repositories unless it is told to.
 | `.github/workflows/tests.yml`, `actions/setup-go` | The Go of the tests | The test workflow itself |
 | `.github/workflows/tests.yml`, `company-isolation-blocks` | The machine of every runner | `tests/runner.bats` and `tests/slots.bats` |
 | `.github/workflows/jobs-on-a-runner.yml`, `actions/checkout`, `busybox` and `node` | The checkout in a named folder, and the images of the jobs | The workflow itself |
-| `tests/runners.bash`, `busybox` and `registry` | The images that the tests use | `tests/runner.bats` |
+| `tests/runners.bash`, `busybox` and `registry` | The images that the tests use, by the tag of one version | `tests/runner.bats` |
 | `.github/workflows/tests.yml`, Bats | The test tool | The test workflow itself |

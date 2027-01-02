@@ -53,7 +53,7 @@ jobs:
     runs-on:
       group: ${{ inputs.runner-group }}
       labels: ["runner:${{ inputs.slot }}"]
-    container: node:24-bookworm
+    container: node:24.24.0-bookworm
     timeout-minutes: 10
     steps:
       - run: work-folder use "issue/1"

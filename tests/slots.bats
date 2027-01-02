@@ -116,10 +116,49 @@ registered() {
   [ "$(docker inspect --format '{{.Id}}' "$machine")" = "$machine_before" ]
 }
 
+@test "a runner that works on after its connection is lost gets no second runner application next to it" {
+  keep_slots good persisted
+  wait_for_runner 1
+  in_runner "$machine" timeout 20 sh -c 'until pgrep -f "^/bin/bash ./[r]un.sh" >/dev/null; do sleep 0.1; done'
+  pkill -KILL -f "docker exec .*$machine.*take-one-job.sh"
+  # The next try comes after 1 second.
+  sleep 5
+  grep -q "the connection to the runner .* is lost" "$log"
+  [ "$(waiting)" = 1 ]
+  [ "$(in_runner "$machine" pgrep -cf '^/bin/bash ./run.sh')" = 1 ]
+  send_job <<<'touch ~/left-by-the-job'
+  wait_for_runner 2
+  in_runner "$machine" sh -c '[ -e ~/left-by-the-job ]'
+  [ "$(in_runner "$machine" pgrep -cf '^/bin/bash ./run.sh')" = 1 ]
+}
+
+@test "a persisted slot keeps its machine when a job ends the Docker of the runner as its last step" {
+  keep_slots good persisted
+  wait_for_runner 1
+  first=$(docker inspect --format '{{.Id}}' "$machine")
+  send_job <<<'sudo kill "$(sudo cat /run/machine/docker.pid)"; while docker info >/dev/null 2>&1; do sleep 0.1; done'
+  wait_for_runner 2
+  [ "$(docker inspect --format '{{.Id}}' "$machine")" = "$first" ]
+  in_runner "$machine" docker info >/dev/null
+}
+
+@test "a runner that always says that a job has ended does not register without a pause" {
+  keep_slots good persisted
+  wait_for_runner 1
+  in_runner "$machine" sh -c "while true; do touch ~/.took-a-job; pkill -f '^/bin/bash ./run.sh'; sleep 0.1; done" 3>&- &
+  sleep 25
+  echo "$(waiting) registrations"
+  [ "$(waiting)" -ge 2 ]
+  [ "$(waiting)" -le 4 ]
+}
+
 @test "a slot goes on trying while GitHub registers no runner, and keeps its machine" {
   keep_slots failure persisted
+  timeout 100 bash -c 'until grep -q "the next try is in" "$1"; do sleep 0.2; done' wait "$log"
+  first=$(docker inspect --format '{{.Id}}' "$machine")
   timeout 100 bash -c 'until [ "$(grep -c "the next try is in" "$1")" -ge 3 ]; do sleep 0.2; done' wait "$log"
   [ "$(grep -o 'the next try is in .*' "$log" | head -3 | tr '\n' ' ')" = "the next try is in 1s the next try is in 2s the next try is in 4s " ]
+  [ "$(docker inspect --format '{{.Id}}' "$machine")" = "$first" ]
   in_runner "$machine" docker info >/dev/null
   # What may have been registered is removed again.
   [ "$(registered)" = 0 ]
@@ -133,4 +172,16 @@ registered() {
   [ -z "$(docker ps --all --quiet --filter "name=^$machine")" ]
   [ "$(registered)" = 0 ]
   [ -n "$(sudo ls -A "$data/$slot")" ]
+}
+
+@test "an ephemeral slot that ends removes its waiting runner first and its machine after" {
+  keep_slots good ephemeral
+  wait_for_runner 1
+  since=$(date +%s)
+  kill "$slots"
+  wait "$slots" || true
+  [ "$(registered)" = 0 ]
+  ended=$(docker events --since "$since" --until "$(date +%s)" --filter "container=$machine" --filter event=die --format '{{.TimeNano}}')
+  removed=$(date --reference "$record/removed" +%s%N)
+  [ "$removed" -lt "$ended" ]
 }

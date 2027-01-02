@@ -15,7 +15,12 @@ export ACTIONS_RUNNER_INPUT_JITCONFIG ACTIONS_RUNNER_HOOK_JOB_STARTED
 # contents of a private commit message. So the log stays inside the runner.
 unset ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT
 
+# wait-until-free.sh waits for this lock. The runner application does not get
+# it, because a program that a job leaves running would hold it too.
+exec 9>"$HOME/.takes-a-job"
+flock 9
+
 rm -f "$HOME/.took-a-job"
 cd "$HOME"
-./run.sh </dev/null || true
+./run.sh </dev/null 9>&- || true
 [ -e "$HOME/.took-a-job" ]

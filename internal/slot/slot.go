@@ -24,7 +24,13 @@ const (
 	// with every further failure, up to longestWait.
 	firstWait   = time.Second
 	longestWait = time.Minute
-	// lastSteps is how long the last steps of a slot may take that ends.
+	// shortestRound is the least time between two registrations of a slot.
+	// The sign that a job has ended comes from the runner, where a job can set
+	// it. So without this time, one runner could use up the requests that
+	// GitHub allows in an hour for all of them.
+	shortestRound = 10 * time.Second
+	// lastSteps is how long each of the last steps of a slot may take that
+	// ends.
 	lastSteps = 30 * time.Second
 )
 
@@ -43,27 +49,36 @@ type Slot struct {
 	Log       *log.Logger
 }
 
-// Keep keeps the slot filled until the context ends. Then the machine ends at
-// once, also in the middle of a job, and its registration is removed.
+// Keep keeps the slot filled until the context ends. Then the registration of
+// a waiting runner is removed and the machine ends, also in the middle of a
+// job. GitHub does not remove a runner that has a job, so that one stays in the
+// record of the registrar.
 func (s Slot) Keep(ctx context.Context) {
 	k := &keeper{Slot: s}
-	defer k.endMachine(context.WithoutCancel(ctx))
+	defer k.endMachine(ctx)
 	wait := firstWait
 	for ctx.Err() == nil {
+		began := time.Now()
 		err := k.round(ctx)
 		if err == nil {
 			wait = firstWait
+			pause(ctx, shortestRound-time.Since(began))
 			continue
 		}
 		if ctx.Err() != nil {
 			return
 		}
 		s.Log.Printf("slot %s: %v; the next try is in %s", s.Name, err, wait)
-		select {
-		case <-ctx.Done():
-		case <-time.After(wait):
-		}
+		pause(ctx, wait)
 		wait = min(2*wait, longestWait)
+	}
+}
+
+// pause waits for the given time or until the context ends.
+func pause(ctx context.Context, length time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(length):
 	}
 }
 
@@ -85,20 +100,24 @@ func (k *keeper) round(ctx context.Context) error {
 	if justInTime.Name != "" {
 		k.registered = append(k.registered, justInTime.Name)
 	}
-	if err == nil {
-		k.Log.Printf("slot %s: the runner %s waits for a job", k.Name, justInTime.Name)
-		err = k.machine.TakeOneJob(ctx, justInTime.Config)
-		if k.Data == "" {
-			k.endMachine(ctx)
-		}
+	if err != nil {
+		k.removeRegistered(ctx)
+		return err
 	}
-	k.removeRegistered(context.WithoutCancel(ctx))
+	k.Log.Printf("slot %s: the runner %s waits for a job", k.Name, justInTime.Name)
+	err = k.machine.TakeOneJob(ctx, justInTime.Config)
+	// The registration goes first. Otherwise GitHub could send a job to a
+	// runner whose machine is gone.
+	k.removeRegistered(ctx)
+	if k.Data == "" {
+		k.endMachine(ctx)
+	}
 	return err
 }
 
 // startMachine starts the machine when none is there that can take a job.
 func (k *keeper) startMachine(ctx context.Context) error {
-	if k.machine != nil && k.machine.Runs(ctx) {
+	if k.machine != nil && k.machine.WaitUntilFree(ctx) == nil {
 		return nil
 	}
 	machine, err := k.Parts.Start(ctx, k.Name, k.Data)
@@ -127,7 +146,7 @@ func (k *keeper) endMachine(ctx context.Context) {
 // never got one. What cannot be removed now is tried again after the next
 // round.
 func (k *keeper) removeRegistered(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, lastSteps)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lastSteps)
 	defer cancel()
 	var left []string
 	for _, name := range k.registered {

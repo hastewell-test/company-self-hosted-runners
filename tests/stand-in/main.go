@@ -9,8 +9,9 @@
 // does not say so yet but refuses to remove it. An unlisted runner is missing in
 // the list, and GitHub knows it by its id. An out-of-reach runner exists, but
 // GitHub answers "not found" to every question about the runners. The stand-in
-// keeps a copy of the record as it was when a registration came in. It prints
-// its address and answers until it is ended.
+// keeps a copy of the record as it was when a registration came in, and the
+// time of the last removal as the time of the file "removed" next to the record.
+// It prints its address and answers until it is ended.
 package main
 
 import (
@@ -19,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -59,6 +61,9 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusUnprocessableEntity, map[string]any{"message": "the runner is running a job"})
 	case r.Method == http.MethodDelete:
 		s.runnerName = ""
+		if err := os.WriteFile(filepath.Join(filepath.Dir(s.recordFile), "removed"), nil, 0o600); err != nil {
+			panic(err)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case strings.HasSuffix(r.URL.Path, "/runners/1") && s.runnerName != "":
 		answer(w, http.StatusOK, s.runner())

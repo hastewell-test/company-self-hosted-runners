@@ -30,8 +30,8 @@ var aPage = github.ListOptions{PerPage: 100}
 type JustInTime struct {
 	// Name is the name of the runner on GitHub. No other runner has it.
 	Name string
-	// Config is passed to the runner application with "--jitconfig". It
-	// registers this one runner and nothing else.
+	// Config is what the runner application takes as its just-in-time
+	// configuration. It registers this one runner and nothing else.
 	Config string
 }
 

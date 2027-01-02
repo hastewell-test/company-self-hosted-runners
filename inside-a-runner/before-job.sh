@@ -15,7 +15,8 @@ sudo --preserve-env=GITHUB_WORKSPACE "$programs/work-folder" put-back
 
 # A job container sees only the folder of the work, and there under /__w. So
 # the command work-folder is copied there. It is copied anew for every job,
-# because a job can change it.
-sudo rm -rf "$work/_programs"
-install -D "$programs/work-folder" "$work/_programs/work-folder"
-printf '%s\n' "$work/_programs" /__w/_programs >>"$GITHUB_PATH"
+# because a job can change it. No repository can have a name with an @, so the
+# name of this folder is free.
+sudo rm -rf "$work/@programs"
+install -D "$programs/work-folder" "$work/@programs/work-folder"
+printf '%s\n' "$work/@programs" /__w/@programs >>"$GITHUB_PATH"

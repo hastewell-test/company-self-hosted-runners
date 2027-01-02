@@ -133,9 +133,9 @@ When a folder is not needed any more, a job on the same runner removes it with e
 
 These points matter when you write such a job:
 
-- Name the folder in the very first step, as the last command of this step. The shell that runs the command stays in the normal folder, and so does everything that started before.
+- Name the folder in the very first step, as the last command of this step. The shell that runs the command stays in the normal folder, and so does everything that started before. Some actions have a part that runs before the first step, and that part sees the normal folder too.
 - A job uses one named folder only, and it cannot remove the folder that it uses.
-- A name may hold every character. Give a name that comes from outside, such as the name of a branch, to the step through `env`, as above.
+- A name may hold every character and has at most 255 bytes, counted in the form of a web address. There a slash takes three bytes and a letter such as `é` takes six. Give a name that comes from outside, such as the name of a branch, to the step through `env`, as above.
 - In a job with `container:`, the command works when the steps run as root, which is the default of most images.
 - `checkout` works in a named folder as usual. It also cleans the folder as usual: what git does not know is removed, unless you set `clean: false`.
 - The folders lie on one runner. So all jobs that share a folder name the same runner with `runner:<name>`. An ephemeral runner knows the command too, but its folders are gone after the job.

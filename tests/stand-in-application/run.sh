@@ -22,8 +22,8 @@ export GITHUB_WORKSPACE=/home/runner/_work/repository/repository
 export GITHUB_PATH=/tmp/path
 : >"$GITHUB_PATH"
 mkdir -p "$GITHUB_WORKSPACE"
-cd "$GITHUB_WORKSPACE"
 "$ACTIONS_RUNNER_HOOK_JOB_STARTED"
+cd "$GITHUB_WORKSPACE"
 while read -r folder; do PATH=$folder:$PATH; done <"$GITHUB_PATH"
 export PATH
 bash -eu /tmp/job || echo "the job failed"

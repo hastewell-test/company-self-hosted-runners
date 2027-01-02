@@ -67,7 +67,7 @@ next_job() {
   next_job issue-2
   next_job
   work_folder remove issue-1
-  [ "$(ls -A "$work/_named/app")" = issue-2 ]
+  [ "$(ls -A "$work/@named/app")" = issue-2 ]
   # A folder that does not exist is removed already.
   work_folder remove issue-1
   next_job issue-1
@@ -97,8 +97,8 @@ next_job() {
     next_job
     [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
   done
-  [ "$(ls -A "$work" | sort | tr '\n' ' ')" = "_named app outside " ]
-  [ "$(ls -A "$work/_named")" = app ]
+  [ "$(ls -A "$work" | sort | tr '\n' ' ')" = "@named app outside " ]
+  [ "$(ls -A "$work/@named")" = app ]
   for name in .. . ../.. ../../app /etc; do
     next_job "$name"
     [ "$(cat "$GITHUB_WORKSPACE/file")" = "$name" ]
@@ -118,14 +118,49 @@ next_job() {
   [[ "$output" == *"is too long"* ]]
 }
 
-@test "folders that are mixed up stop the job, and nothing is moved" {
+@test "a job that empties its named folder, with the hidden files, still leaves the normal folder to the next job" {
+  for marker in removed emptied; do
+    next_job issue-1
+    if [ "$marker" = removed ]; then
+      find "$GITHUB_WORKSPACE/.." -mindepth 1 -delete
+      mkdir "$GITHUB_WORKSPACE"
+    else
+      : > "$GITHUB_WORKSPACE/../.work-folder"
+    fi
+    echo one > "$GITHUB_WORKSPACE/file"
+    next_job
+    [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+    next_job issue-1
+    [ "$(cat "$GITHUB_WORKSPACE/file")" = one ]
+    next_job
+    work_folder remove issue-1
+    [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+  done
+}
+
+@test "folders that are mixed up stop every job, and nothing is moved or removed" {
   next_job issue-1
-  rm "$GITHUB_WORKSPACE/../.work-folder"
   echo one > "$GITHUB_WORKSPACE/file"
-  run next_job issue-1
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"mixed up"* ]]
+  rm "$work/@named/app/issue-1/.normal-folder"
+  for command in put-back "use issue-1" "remove issue-1"; do
+    run work_folder $command
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"mixed up"* ]]
+  done
   [ "$(cat "$GITHUB_WORKSPACE/file")" = one ]
+  [ "$(cat "$work/@named/app/issue-1/app/file")" = normal ]
+}
+
+@test "the start of the next job finishes what a stopped job left unfinished" {
+  next_job issue-1
+  next_job
+  # A removal that was stopped, and folders that root made in a job container.
+  sudo mkdir -p "$work/@named/app/.unfinished-1/issue-2/inside"
+  sudo chown 0:0 "$work/@named" "$work/@named/app"
+  sudo --preserve-env=GITHUB_WORKSPACE "$BATS_FILE_TMPDIR/work-folder" put-back
+  [ "$(ls -A "$work/@named/app")" = issue-1 ]
+  next_job issue-3
+  [ -z "$(ls -A "$GITHUB_WORKSPACE")" ]
 }
 
 @test "a working folder in another form than the one of the runner application stops only the jobs that ask for a folder" {
@@ -139,7 +174,7 @@ next_job() {
 
 @test "a folder that root makes, as in a job container, belongs to the user of the runner" {
   sudo --preserve-env=GITHUB_WORKSPACE "$BATS_FILE_TMPDIR/work-folder" use issue-1
-  [ "$(stat -c %u "$work/_named" "$work/_named/app" "$work/app" "$GITHUB_WORKSPACE" | sort -u)" = "$(stat -c %u "$work")" ]
+  [ "$(stat -c %u "$work/@named" "$work/@named/app" "$work/app" "$GITHUB_WORKSPACE" | sort -u)" = "$(stat -c %u "$work")" ]
   next_job
   [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
 }

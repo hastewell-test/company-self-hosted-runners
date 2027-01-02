@@ -59,7 +59,7 @@ JOB
   [ "$status" -eq 0 ]
 }
 
-@test "another machine starts on a runner, as Claude's wrapper needs it" {
+@test "another machine starts on a runner" {
   driver start-runner "$file" "$machine"
   tar -C "$ISOLATION" -cf - machine network-rule | in_runner "$machine" sh -c 'mkdir blocks && tar -C blocks -xf -'
   run in_runner "$machine" bash -eu <<'JOB'
@@ -94,8 +94,11 @@ JOB
 @test "the data of a persisted runner is removed with everything in it" {
   run_job "$machine" "$data" <<<'sudo mkdir -p of-another-user/inside; sudo chown -R 4321:4321 of-another-user; sudo chmod 700 of-another-user'
   [ -n "$(sudo ls -A "$data")" ]
-  driver remove-data "$file" "$data"
+  driver remove-data "$file" "$data/"
   [ ! -e "$data" ]
+  # Only an absolute path is taken.
+  run driver remove-data "$file" ""
+  [ "$status" -eq 1 ]
 }
 
 @test "nothing is left of an ephemeral runner after its job" {
@@ -105,6 +108,54 @@ JOB
   [[ "$output" == *"the job ran"* ]]
   [ -z "$(docker ps --all --quiet --filter "name=^$machine")" ]
   docker volume ls --quiet | sort | diff "$BATS_TEST_TMPDIR/before" -
+}
+
+@test "the jobs of a runner that is kept get the folder that they ask for, on the runner and in a container" {
+  driver start-runner "$file" "$machine" "$data"
+  give_image "$machine" "$BUSYBOX"
+  next_job() { { printf 'job:'; cat; } | in_runner "$machine" /opt/runner-system/take-one-job.sh; }
+  next_job <<<'work-folder use issue-1; cd "$PWD"; echo one > file'
+  # This job names no folder. The next one is ended in the middle.
+  run next_job <<<'ls -A; echo "the end"; echo normal > file'
+  [ "$output" = "the end" ]
+  next_job <<<'work-folder use issue-1; cd "$PWD"; cat file; echo two > file; kill -9 $PPID'
+  run next_job <<<'cat file'
+  [ "$output" = normal ]
+  # A job container has the folder of the work at /__w, and its steps are root.
+  run next_job <<JOB
+    grep -qx /__w/@programs "\$GITHUB_PATH"
+    docker run --rm -v ~/_work:/__w -e GITHUB_WORKSPACE=/__w/repository/repository $BUSYBOX sh -c '
+      /__w/@programs/work-folder use issue-1 && cat /__w/repository/repository/file'
+JOB
+  echo "$output"
+  [ "$output" = two ]
+  run next_job <<<'cat file'
+  [ "$output" = normal ]
+}
+
+@test "the registration of a runner is in no output and in no command line" {
+  driver start-runner "$file" "$machine" "$data"
+  run_job "$machine" "$data" <<<$'# only-in-the-registration\necho "the job began"; sleep 5' > "$BATS_TEST_TMPDIR/output" 2>&1 3>&- &
+  while kill -0 $! 2>/dev/null; do ps -e -ww -o args >> "$BATS_TEST_TMPDIR/command-lines"; sleep 0.2; done
+  grep -q "the job began" "$BATS_TEST_TMPDIR/output"
+  grep -q "take-one-job.sh" "$BATS_TEST_TMPDIR/command-lines"
+  run cat "$BATS_TEST_TMPDIR/output" "$BATS_TEST_TMPDIR/command-lines"
+  [[ "$output" != *only-in-the-registration* ]]
+}
+
+@test "a start ends when its machine ends while the image is copied, and a missing image is named" {
+  driver start-runner "$file" "$machine" 2> "$BATS_TEST_TMPDIR/output" 3>&- &
+  timeout 60 bash -c 'until pgrep -f "$1" >/dev/null; do sleep 0.1; done' wait "docker exec .*$machine docker [l]oad"
+  sleep 1
+  docker rm --force --volumes "$machine" >/dev/null
+  timeout 20 bash -c 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done' wait $!
+  grep -q "copying the image $IMAGE into the machine" "$BATS_TEST_TMPDIR/output"
+  # A container with a similar name is not taken for the machine.
+  docker create --name "$machine-1" "$BUSYBOX" >/dev/null
+  IMAGE=missing:1 run driver start-runner "$file" "$machine.1"
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"copying the image missing:1 into the machine"*[Nn]"o such image"* ]]
 }
 
 @test "the runner application does not print its own log, which holds the contents of jobs" {
@@ -119,7 +170,7 @@ JOB
   [[ "$output" == *"ended without a job"* ]]
 }
 
-@test "a job with all rights cannot change the programs of the runner system" {
+@test "a job with all rights cannot change the programs of the runner system on the computer" {
   # The files themselves allow it, so only the way they are handed in protects
   # them. On a computer, they may belong to the user number of the machine.
   chmod -R a+w "$PROGRAMS"

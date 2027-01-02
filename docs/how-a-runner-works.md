@@ -10,7 +10,7 @@ In the Docker of the machine runs one container, which is made from the basic en
 
 The container has full rights, and the job may become root with `sudo`. These rights end at the wall, because root in the machine is an ordinary user of the computer.
 
-## A job finds what it finds on a runner of GitHub
+## A job has the rights and the Docker that it has on a runner of GitHub
 
 - The job is the user `runner`, and `sudo` needs no password. So it can install programs.
 - The runner has a Docker of its own. A published port answers at `127.0.0.1`, every folder of the runner can be given to a container, and a limit for the memory or the processors of a container holds.
@@ -23,7 +23,7 @@ To the outside, the runner application prints only which job began and how it en
 
 ## The two kinds of runners
 
-Each place for a runner is a slot. A slot always works in the same way: its machine starts, a runner is registered for one job, it takes the job, and the next runner is registered. Whenever the runner of a slot is gone, the slot is filled again. When something fails, the slot tries again after one second, and each further failure doubles this time up to one minute.
+Each place for a runner is a slot. A slot always works in the same way: its machine starts, a runner is registered for one job, it takes the job, and the next runner is registered. Whenever the runner of a slot is gone, the slot is filled again. When something fails, the slot tries again after one second, and each further failure doubles this time up to one minute. A slot registers a new runner every 10 seconds at most, so that one slot never uses up the requests that GitHub allows for all of them.
 
 - **An ephemeral slot** gets a new machine after every job. Everything of the old one is removed first: the files, the images and the containers of the job.
 - **A persisted slot** keeps its machine. Installed programs, files, images and containers of a job are there for the next one. They lie in the data folder of the slot, so they are also there after the machine was stopped or the computer was switched off.
@@ -38,15 +38,19 @@ The runner application keeps the working folder of a repository at `_work/<repos
 
 ```
 _work/tools/                    the folder in use, with the working folder tools/ in it
-_work/_named/tools/issue-12/    a named folder that waits
+_work/@named/tools/issue-12/    a named folder that waits
 ```
 
 `work-folder use issue-12` exchanges these two. The kernel does it in one step, so a job that is stopped in the middle never leaves the place empty. Before every job, the runner exchanges them back, so each job starts with the normal folder. The runner does this at the start of a job and not at the end, because a job that was killed has no end.
 
-A named folder holds a file `.work-folder` with its name, which tells the command what lies where. When the files do not fit together, the command stops the job and moves nothing.
+While a named folder is in use, the normal folder waits in its place, with a file `.normal-folder` in it. This is how the runner finds it again. The job has nothing to do with that place. So it may empty its own folder, with the hidden files, and the next job still gets the normal one. Each named folder also holds a file `.work-folder`. When the normal folder is not found and this file says that a named one is in use, the runner stops every job of the repository before its first step and moves nothing. Then a job of another repository, or a person, has to look at the two folders that the message names.
 
-GitHub describes the layout of `_work` in no document. When a new version of the runner application changes it, `work-folder use` stops with a message, and the jobs that name no folder go on.
+All this protects against a mistake of a job. It does not stop a job that wants to reach the folder of another one, because a job with full rights can change everything on its runner.
+
+GitHub shows the layout of `_work` in an example, and promises it nowhere. When a new version of the runner application changes it, `work-folder use` stops with a message, and the jobs that name no folder go on.
 
 ## When the runner system is replaced
 
-A new version of the runner system does not replace the container of a persisted runner, because that would throw away what the jobs installed. The programs of the runner system itself are handed in from outside at every start, and a job cannot change them.
+A new version of the runner system does not replace the container of a persisted runner, because that would throw away what the jobs installed. So GitHub's runner application in this container also stays the one that it was made with, and it does not update itself. GitHub asks that such an application is renewed within 63 days after a newer version came out. Until the runner system does this itself, a persisted runner gets a newer one only when its data folder is removed.
+
+The programs of the runner system itself are handed in from outside at every start of a machine. A job cannot change them on the computer, so every other runner and every new machine gets them unchanged. Inside its own persisted runner, a job with full rights can change what the next jobs start with, until the machine starts anew.

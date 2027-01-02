@@ -116,6 +116,19 @@ labels_of() {
   record_holds "$ours" '[]'
 }
 
+@test "GitHub's runner application takes the registration without a command line, and keeps its own log to itself" {
+  register "$ours" ephemeral
+  machine=$(docker run --detach --volume "$(repository_root)/inside-a-runner:/opt/runner-system:ro" "$IMAGE" sleep infinity)
+  echo "$machine" >> "$BATS_TEST_TMPDIR/machines"
+  docker exec --interactive "$machine" /opt/runner-system/take-one-job.sh < "$jit" > "$BATS_TEST_TMPDIR/output" 2>&1 3>&- &
+  wait_until 120 is_online "$name"
+  cat "$BATS_TEST_TMPDIR/output"
+  grep -q "Listening for Jobs" "$BATS_TEST_TMPDIR/output"
+  # Every line of its own log has such a word, and the log is in a file.
+  docker exec "$machine" grep -rq " INFO " _diag
+  ! grep -q " INFO " "$BATS_TEST_TMPDIR/output"
+}
+
 @test "a persisted runner registers anew on the same machine, which keeps its files" {
   register "$ours" persisted "$slot"
   [[ "$name" == "$slot"-* ]]
