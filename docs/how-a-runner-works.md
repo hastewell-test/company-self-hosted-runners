@@ -49,7 +49,7 @@ These two signs stop fitting together only when a job changes files in `_work/@n
 
 Three limits stay:
 
-- When the start of a job fails for another reason, the folder of the last job stays in its place. GitHub's runner application marks such a job as failed and skips its ordinary steps, but it still runs the steps with `if: always()` or `if: failure()`, and they work in that folder. The start fails for example when the disk of the runner is broken, or when a job left a plain file in `_work/@named/<repository>`, where only folders belong.
+- When the start of a job fails for another reason, the folder of the last job stays in its place. GitHub's runner application marks such a job as failed and skips its ordinary steps, but it still runs the steps with `if: always()` or `if: failure()`, and they work in that folder. The start fails for example when the disk of the runner is broken.
 - A job that removes everything in `_work` also removes the signs. What it writes into its working folder after that counts as the normal folder.
 - All this protects against a mistake of a job. It does not stop a job that wants to reach the folder of another one, because a job with full rights can change everything on its runner.
 

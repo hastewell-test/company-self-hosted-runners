@@ -201,6 +201,17 @@ func (p Place) inUse() (Name, error) {
 // use, which is the empty name when there is none, and the paths of the folders
 // of which the signs do not say what they are.
 func (p Place) look() (current Name, doubtful []string, err error) {
+	// A job can leave something else where only folders belong, such as a file.
+	// It must not stop the start of the next job, so it is in doubt as well.
+	for _, place := range []string{filepath.Dir(p.named), p.named} {
+		if info, err := os.Lstat(place); errors.Is(err, fs.ErrNotExist) {
+			break
+		} else if err != nil {
+			return Name{}, nil, err
+		} else if !info.IsDir() {
+			return Name{}, []string{p.normal, place}, nil
+		}
+	}
 	entries, err := os.ReadDir(p.named)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Name{}, nil, err
@@ -211,6 +222,10 @@ func (p Place) look() (current Name, doubtful []string, err error) {
 			continue
 		}
 		folder := filepath.Join(p.named, entry.Name())
+		if !entry.IsDir() {
+			unmarked = append(unmarked, folder)
+			continue
+		}
 		if there, err := exists(filepath.Join(folder, normalMarker)); err != nil {
 			return Name{}, nil, err
 		} else if there {

@@ -181,6 +181,19 @@ set_aside() {
   done
 }
 
+@test "a file where only folders belong does not stop the next job, which gets none of the named folders" {
+  for place in app/note app .; do
+    next_job issue-1
+    echo one > "$GITHUB_WORKSPACE/of-issue-1"
+    rm -rf "$work/@named/$place" 2> /dev/null || rm -rf "$work/@named"
+    echo note > "$(realpath -m "$work/@named/$place")"
+    next_job
+    [ ! -e "$GITHUB_WORKSPACE/of-issue-1" ]
+    grep -rqx note "$work/@set-aside"
+    rm -r "$work/@set-aside"
+  done
+}
+
 @test "a start that is stopped while it sets folders aside leaves the folder of a name to no job" {
   next_job issue-1
   echo one > "$GITHUB_WORKSPACE/file"
