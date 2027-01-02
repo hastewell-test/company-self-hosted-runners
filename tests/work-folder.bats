@@ -165,7 +165,7 @@ set_aside() {
     [ "$status" -eq 0 ]
     [ -z "$(ls -A "$GITHUB_WORKSPACE")" ]
     # The log of this job says where the folder lies, and no later one does.
-    place=${output##* lies in }
+    place=${output##* it lies in }
     [ "$(cat "$place/app/app/file")" = "$content" ]
     run next_job
     [ -z "$output" ]
@@ -184,15 +184,47 @@ set_aside() {
       run next_job
       [ "$status" -eq 0 ]
       [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+      grep -rqx note "$work/@set-aside"
       if [ "$stray" != "@set-aside" ]; then
-        [ "$(cat "${output##* lies in }/${stray##*/}")" = note ]
-        rm -r "$work/@set-aside"
-      else
-        rm "$work/@set-aside"
+        [ "$(cat "${output##* it lies in }/${stray##*/}")" = note ]
       fi
+      rm -r "$work/@set-aside"
       # Nothing is left of it.
       [ "$(ls -A "$work" | tr '\n' ' ')" = "@named app " ]
     done
+  done
+}
+
+@test "a cleanup job removes what was set aside long enough ago, and nothing else" {
+  next_job issue-1
+  for age in 8 6; do
+    echo "$age" > "$work/@named/app/note"
+    run next_job
+    touch -d "$age days ago" "${output##* it lies in }"
+  done
+  # A thing of another repository stays.
+  GITHUB_WORKSPACE="$work/other/other" next_job issue-1
+  echo other > "$work/@named/other/note"
+  GITHUB_WORKSPACE="$work/other/other" next_job
+  # What a job moves to this place itself is found as well, and its time begins
+  # when the runner finds it.
+  mkdir "$work/@set-aside/old"
+  echo old > "$work/@set-aside/old/file"
+  touch -d "100 days ago" "$work/@set-aside/old"
+  next_job
+  [ "$(set_aside)" = "6 8 old other " ]
+  run work_folder remove-set-aside 7
+  [ "$status" -eq 0 ]
+  [ "$(grep -c "^removed " <<<"$output")" = 1 ]
+  [ "$(set_aside)" = "6 old other " ]
+  work_folder remove-set-aside 0
+  [ "$(set_aside)" = "other " ]
+  [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+  [ -d "$work/@named/app/issue-1" ]
+  for days in "" -1 1.5 week; do
+    run work_folder remove-set-aside "$days"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"not a whole number"* ]]
   done
 }
 

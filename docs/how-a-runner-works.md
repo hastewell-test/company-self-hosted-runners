@@ -47,7 +47,7 @@ The content of these folders belongs to the jobs, so the runner keeps nothing of
 
 Before the runner asks GitHub for a job, it puts the normal folder of every repository back. It does this then, and not at the end of a job, because a job that was killed has no end. When it fails, the runner takes no job. Its machine ends and starts again, the log of the runner system says why, and the runner tries again. So no job starts while the folder of a name lies in the place of the normal one.
 
-The runner gives a folder without a valid label to no job, unless it is empty. It moves it below `_work/@set-aside`, also a file that lies where only folders belong, and the log of the next job says where. Nothing in it is lost. It stays there, and takes space on the disk, until a job or a person removes it.
+The runner gives a folder without a valid label to no job, unless it is empty. It moves it below `_work/@set-aside`, also a file that lies where only folders belong, and the log of the next job says where. Nothing in it is lost. It stays there, and takes space on the disk, until a cleanup job removes it with `work-folder remove-set-aside`, as the README shows.
 
 These limits stay:
 

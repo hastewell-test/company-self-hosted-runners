@@ -2,6 +2,9 @@
 //
 //	work-folder use <name>      works in the folder with this name from now on
 //	work-folder remove <name>   removes the folder with everything in it
+//	work-folder remove-set-aside <days>
+//	                            removes what the runner set aside at least so
+//	                            many days ago
 //
 // The runner itself calls it with
 //
@@ -15,6 +18,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
+	"time"
 
 	"company-self-hosted-runners/internal/workfolder"
 )
@@ -42,7 +47,7 @@ func run(arguments []string) error {
 		}
 		setAside, err := place.PutBack()
 		for _, folder := range setAside {
-			fmt.Fprintln(os.Stderr, "work-folder: an earlier job mixed up the folders on this runner. What the runner could not assign is not given to any job any more and lies in", folder)
+			fmt.Fprintln(os.Stderr, "work-folder: an earlier job mixed up the folders on this runner. What the runner could not assign is not given to any job any more. Until a cleanup job removes it, it lies in", folder)
 		}
 		return err
 	}
@@ -50,7 +55,10 @@ func run(arguments []string) error {
 		return err
 	}
 	if len(arguments) != 2 {
-		return errors.New("usage: work-folder use <name> | work-folder remove <name>")
+		return errors.New("usage: work-folder use <name> | work-folder remove <name> | work-folder remove-set-aside <days>")
+	}
+	if arguments[0] == "remove-set-aside" {
+		return removeSetAside(place, arguments)
 	}
 	name, err := workfolder.ParseName(arguments[1])
 	if err != nil {
@@ -66,6 +74,22 @@ func run(arguments []string) error {
 		return place.Remove(name)
 	}
 	return fmt.Errorf("unknown command %q", arguments[0])
+}
+
+// removeSetAside removes what was set aside long enough ago, and prints it.
+func removeSetAside(place workfolder.Place, arguments []string) error {
+	days, err := strconv.ParseUint(arguments[1], 10, 16)
+	if err != nil {
+		return fmt.Errorf("the number of days is not a whole number from 0 to 65535: %q", arguments[1])
+	}
+	if os.Geteuid() != 0 {
+		return asRoot(arguments)
+	}
+	removed, err := place.RemoveSetAside(time.Duration(days) * 24 * time.Hour)
+	for _, folder := range removed {
+		fmt.Println("removed", folder)
+	}
+	return err
 }
 
 // asRoot runs this command once more as root, because a job may have left

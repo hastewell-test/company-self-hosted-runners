@@ -131,6 +131,27 @@ When a folder is not needed any more, a job on the same runner removes it with e
       - run: work-folder remove "issue-12"
 ```
 
+When a job damages these folders by mistake, the runner moves what it cannot assign to a place where no job gets it. The log of the next job names the place. The runner never removes anything by itself, so these things take space on the disk until a job removes them. That job decides how old they must be:
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Remove what was set aside at least so many days ago
+        default: "7"
+
+jobs:
+  remove-what-was-set-aside:
+    runs-on: ["runner:build-1"]
+    steps:
+      - run: work-folder remove-set-aside "$DAYS"
+        env:
+          DAYS: ${{ inputs.days }}
+```
+
+It removes only what belongs to the repository of the job, or to none, and prints what it removed. With `0`, it removes everything.
+
 These points matter when you write such a job:
 
 - Name the folder in the very first step, as the last command of this step. The shell that runs the command stays in the normal folder, and so does everything that started before. Some actions have a part that runs before the first step, and that part sees the normal folder too.

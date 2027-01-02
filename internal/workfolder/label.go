@@ -24,6 +24,8 @@ const (
 	// which no job was told yet. Its name is the one of the repository, or empty
 	// when it belongs to none.
 	setAside = "set-aside"
+	// toldAside is the same after a job was told.
+	toldAside = "told-aside"
 )
 
 // label says what a folder is. The empty label stands for a folder without a

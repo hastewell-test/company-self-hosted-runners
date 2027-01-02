@@ -5,8 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"golang.org/x/sys/unix"
+	"time"
 )
 
 // PutBackAll puts the normal folder of every repository back. It runs before
@@ -32,7 +31,71 @@ func PutBackAll(work string) error {
 			return err
 		}
 	}
+	return labelAside(work)
+}
+
+// labelAside gives a place of its own to everything that a job laid next to the
+// things that were set aside. Then a cleanup finds it as well.
+func labelAside(work string) error {
+	parent := filepath.Join(work, asideFolder)
+	if there, err := exists(parent); err != nil || !there {
+		return err
+	}
+	if err := makeAsideFolder(work); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		place := filepath.Join(parent, entry.Name())
+		if found, err := readLabel(place); err != nil {
+			return err
+		} else if found.kind == setAside || found.kind == toldAside {
+			continue
+		}
+		if err := moveAside(work, "", place); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// RemoveSetAside removes what was set aside for this repository, or for none,
+// and is at least as old as the given age. It returns what it removed.
+func (p Place) RemoveSetAside(age time.Duration) (removed []string, err error) {
+	parent := filepath.Join(p.work(), asideFolder)
+	entries, err := readFolder(parent)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		place := filepath.Join(parent, entry.Name())
+		found, readError := readLabel(place)
+		if readError != nil {
+			err = errors.Join(err, readError)
+			continue
+		}
+		if found.kind != setAside && found.kind != toldAside || found.name != "" && found.name != p.repository {
+			continue
+		}
+		// The last change of the place is the moment when the thing came in.
+		info, infoError := entry.Info()
+		if infoError != nil {
+			err = errors.Join(err, infoError)
+			continue
+		}
+		if time.Since(info.ModTime()) < age {
+			continue
+		}
+		if removeError := os.RemoveAll(place); removeError != nil {
+			err = errors.Join(err, removeError)
+			continue
+		}
+		removed = append(removed, place)
+	}
+	return removed, err
 }
 
 // repositoriesIn finds the repositories that have a folder on this runner. It
@@ -273,32 +336,10 @@ func onlyAFolder(work, repository, path string) error {
 // moveAside moves what lies at a path to a new folder of its own, where no job
 // gets it. Nothing in it is lost.
 func moveAside(work, repository, path string) error {
+	if err := makeAsideFolder(work); err != nil {
+		return err
+	}
 	parent := filepath.Join(work, asideFolder)
-	if folder, err := isFolder(parent); err != nil {
-		return err
-	} else if !folder {
-		// A job may have left something else there. It is set aside as well.
-		if there, err := exists(parent); err != nil {
-			return err
-		} else if there {
-			unfinished, err := os.MkdirTemp(work, asideFolder+"-")
-			if err != nil {
-				return err
-			}
-			if err := exchange(parent, unfinished); err != nil {
-				return err
-			}
-			if err := moveAside(work, "", unfinished); err != nil {
-				return err
-			}
-		}
-	}
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return err
-	}
-	if err := os.Chmod(parent, 0o755); err != nil {
-		return err
-	}
 	place, err := os.MkdirTemp(parent, repository+"-")
 	if err != nil {
 		return err
@@ -306,7 +347,7 @@ func moveAside(work, repository, path string) error {
 	if err := os.Chmod(place, 0o755); err != nil {
 		return err
 	}
-	if err := giveToOwner(work, parent, place); err != nil {
+	if err := giveToOwner(work, place); err != nil {
 		return err
 	}
 	if err := writeLabel(place, label{kind: setAside, name: repository}); err != nil {
@@ -315,8 +356,38 @@ func moveAside(work, repository, path string) error {
 	return os.Rename(path, filepath.Join(place, filepath.Base(path)))
 }
 
-// untold returns the places of what was set aside and not told yet, and takes
-// their label away.
+// makeAsideFolder makes the folder for what is set aside. Something else that a
+// job left at its place is set aside as well.
+func makeAsideFolder(work string) error {
+	parent := filepath.Join(work, asideFolder)
+	if folder, err := isFolder(parent); err != nil || folder {
+		return err
+	}
+	stray, err := exists(parent)
+	if err != nil {
+		return err
+	}
+	folder, err := os.MkdirTemp(work, asideFolder+"-")
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(folder, 0o755); err != nil {
+		return err
+	}
+	if err := giveToOwner(work, folder); err != nil {
+		return err
+	}
+	if !stray {
+		return os.Rename(folder, parent)
+	}
+	if err := exchange(parent, folder); err != nil {
+		return err
+	}
+	return moveAside(work, "", folder)
+}
+
+// untold returns the places of what was set aside and not told yet, and notes
+// that they are told now.
 func (p Place) untold() ([]string, error) {
 	parent := filepath.Join(p.work(), asideFolder)
 	if folder, err := isFolder(parent); err != nil || !folder {
@@ -336,8 +407,8 @@ func (p Place) untold() ([]string, error) {
 		if found.kind != setAside || found.name != "" && found.name != p.repository {
 			continue
 		}
-		if err := unix.Lremovexattr(place, labelName); err != nil {
-			return nil, &os.PathError{Op: "take the label off", Path: place, Err: err}
+		if err := writeLabel(place, label{kind: toldAside, name: found.name}); err != nil {
+			return nil, err
 		}
 		places = append(places, place)
 	}
