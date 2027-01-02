@@ -51,7 +51,8 @@ type Cache struct {
 type Parts struct {
 	// Isolation is the folder with the files of company-isolation-blocks.
 	Isolation string
-	// Programs is the folder with the programs of inside-a-runner.
+	// Programs is the folder with the programs of inside-a-runner and the
+	// command work-folder. Everyone may read and run them.
 	Programs string
 	// Image is the basic environment in the Docker that starts the machines.
 	Image string

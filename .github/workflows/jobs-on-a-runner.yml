@@ -1,0 +1,102 @@
+# Jobs that run on the runners of this runner system, with GitHub's real runner
+# application. They check what only a real job shows: what the application does
+# with its working folder, its hook and its containers.
+#
+# The caller offers a persisted runner with the name of the input "slot", and an
+# ephemeral one that carries the same name as a label.
+name: jobs-on-a-runner
+
+on:
+  workflow_call:
+    inputs:
+      slot:
+        type: string
+        required: true
+      runner-group:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  asks-for-a-folder:
+    runs-on:
+      group: ${{ inputs.runner-group }}
+      labels: ["runner:${{ inputs.slot }}"]
+    timeout-minutes: 10
+    steps:
+      - run: work-folder use "issue/1"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: fetch again with the credential that the checkout left
+        run: git fetch --quiet origin "$GITHUB_SHA"
+      - name: leave files in the folder and next to it
+        run: |
+          echo first > of-the-first-job
+          mkdir ../kept
+          docker run --rm --volume "$(dirname "$PWD")/kept:/kept" busybox:1.37.0 sh -c 'mkdir /kept/inside && chown -R 4321 /kept && chmod -R 700 /kept'
+      - name: use the rights and the Docker of the runner
+        run: |
+          [ "$(sudo id -u)" = 0 ]
+          docker run --detach --name web --publish 8123:80 --volume "$PWD:/site:ro" busybox:1.37.0 httpd -f -h /site
+          sleep 1
+          [ "$(curl -fsS http://127.0.0.1:8123/of-the-first-job)" = first ]
+          docker rm --force web
+          [ "$(docker run --rm --memory 64m busybox:1.37.0 cat /sys/fs/cgroup/memory.max)" = 67108864 ]
+
+  asks-in-a-container:
+    needs: asks-for-a-folder
+    runs-on:
+      group: ${{ inputs.runner-group }}
+      labels: ["runner:${{ inputs.slot }}"]
+    container: node:24-bookworm
+    timeout-minutes: 10
+    steps:
+      - run: work-folder use "issue/1"
+      - name: find the files of the first job
+        run: |
+          [ "$(cat of-the-first-job)" = first ]
+          [ -d ../kept/inside ]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: fetch again with the credential that the checkout left
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git fetch --quiet origin "$GITHUB_SHA"
+
+  asks-for-none:
+    needs: asks-in-a-container
+    runs-on:
+      group: ${{ inputs.runner-group }}
+      labels: ["runner:${{ inputs.slot }}"]
+    timeout-minutes: 10
+    steps:
+      - name: find nothing of the named folder
+        run: |
+          [ ! -e of-the-first-job ]
+          [ ! -e ../kept ]
+      - run: work-folder remove "issue/1"
+      - run: work-folder use "issue/1"
+      - name: find the named folder empty
+        run: |
+          [ -z "$(ls -A)" ]
+          [ ! -e ../kept ]
+
+  on-an-ephemeral-runner:
+    strategy:
+      matrix:
+        job: [1, 2]
+    runs-on:
+      group: ${{ inputs.runner-group }}
+      labels: ["kind:ephemeral", "${{ inputs.slot }}"]
+    timeout-minutes: 10
+    steps:
+      - name: find nothing of another job
+        run: |
+          [ ! -e ~/left-by-a-job ]
+          touch ~/left-by-a-job
+          [ -z "$(docker images --quiet)" ]
+          docker pull --quiet busybox:1.37.0

@@ -1,8 +1,8 @@
-// Command job-chain is what a job calls to work in the folder of its chain.
+// Command work-folder is what a job calls to work in a folder that it names.
 //
-//	job-chain use <name>      works in the folder of the chain from now on
-//	job-chain remove <name>   removes the chain with everything in its folder
-//	job-chain put-back        puts the normal folder back; runs before each job
+//	work-folder use <name>      works in the folder with this name from now on
+//	work-folder remove <name>   removes the folder with everything in it
+//	work-folder put-back        puts the normal folder back; runs before each job
 package main
 
 import (
@@ -11,25 +11,25 @@ import (
 	"os"
 	"os/exec"
 
-	"company-self-hosted-runners/internal/chain"
+	"company-self-hosted-runners/internal/workfolder"
 )
 
 // main runs the command and says why it failed.
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "job-chain:", err)
+		fmt.Fprintln(os.Stderr, "work-folder:", err)
 		os.Exit(1)
 	}
 }
 
-// run carries out one command in the working folder of the job.
+// run carries out one command for the working folder of the job.
 func run(arguments []string) error {
-	place, err := chain.PlaceOf(os.Getenv("GITHUB_WORKSPACE"))
+	place, err := workfolder.PlaceOf(os.Getenv("GITHUB_WORKSPACE"))
 	if len(arguments) == 1 && arguments[0] == "put-back" {
 		if err != nil {
-			// No chain can lie at such a place, so a job that names no chain
-			// is not stopped.
-			fmt.Fprintln(os.Stderr, "job-chain: no job can use a chain:", err)
+			// No named folder can lie at such a place, so a job that names
+			// none is not stopped.
+			fmt.Fprintln(os.Stderr, "work-folder: no job can name a folder now:", err)
 			return nil
 		}
 		return place.PutBack()
@@ -38,9 +38,9 @@ func run(arguments []string) error {
 		return err
 	}
 	if len(arguments) != 2 {
-		return errors.New("usage: job-chain use <name> | job-chain remove <name>")
+		return errors.New("usage: work-folder use <name> | work-folder remove <name>")
 	}
-	name, err := chain.ParseName(arguments[1])
+	name, err := workfolder.ParseName(arguments[1])
 	if err != nil {
 		return err
 	}

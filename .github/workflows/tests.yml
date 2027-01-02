@@ -47,3 +47,53 @@ jobs:
           printf '%s\n' "$APP_KEY" > "$TEST_APP_KEY_FILE"
           unset APP_KEY
           bats --timing --print-output-on-failure tests/${{ matrix.part }}.bats
+
+  # A job of a public repository never reaches the runners of the organization,
+  # unless its runner group allows it. So these two jobs run while the
+  # repository is private.
+  offer-runners:
+    if: github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: hastewell-test/company-isolation-blocks@7de7e5633feec345dd6f84d1b6fd916f3a440a94
+        with:
+          folder: ${{ runner.temp }}/isolation
+      - name: Offer the runners until the jobs on them have ended
+        env:
+          APP_KEY: ${{ secrets.RUNNERS_APP_PRIVATE_KEY }}
+          TEST_ORGANIZATION: ${{ github.repository_owner }}
+          TEST_APP_CLIENT_ID: ${{ vars.TEST_APP_CLIENT_ID }}
+          TEST_RUNNER_GROUP: ${{ vars.TEST_RUNNER_GROUP }}
+          ISOLATION: ${{ runner.temp }}/isolation
+          SLOT: real-${{ github.run_id }}-${{ github.run_attempt }}
+          GH_TOKEN: ${{ github.token }}
+          JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100
+        run: |
+          umask 077
+          export TEST_APP_KEY_FILE="$RUNNER_TEMP/app-key.pem"
+          printf '%s\n' "$APP_KEY" > "$TEST_APP_KEY_FILE"
+          unset APP_KEY
+          umask 022
+          tests/offer-runners.sh bash -c 'until gh api "$JOBS" --jq ".jobs | map(select(.name | startswith(\"jobs-on-a-runner\"))) | length > 0 and all(.status == \"completed\")" | grep -q true; do sleep 10; done'
+      - name: End the jobs that wait for a runner
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+
+  jobs-on-a-runner:
+    if: github.event.repository.private
+    uses: ./.github/workflows/jobs-on-a-runner.yml
+    with:
+      slot: real-${{ github.run_id }}-${{ github.run_attempt }}
+      runner-group: ${{ vars.TEST_RUNNER_GROUP }}

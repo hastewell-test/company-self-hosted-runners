@@ -28,4 +28,23 @@ Each place for a runner is a slot. A slot always works in the same way: its mach
 
 On a persisted runner, one job can also leave a program running. The runner application ends the programs of a job that it finds, but a job with full rights can hide one from it. Such a program can read what the next job does, with its secrets. So let only jobs share a persisted runner that may know each other's secrets.
 
+## How jobs share a working folder
+
+The [README](../README.md#jobs-that-share-a-working-folder) says how a job uses a named folder. This is what happens on the runner.
+
+The runner application keeps the working folder of a repository at `_work/<repository>/<repository>`. The path is the same for every job, and the application hands it to the steps, the actions and the job containers before the first step runs. So a named folder does not get a path of its own. It takes the place of the folder above the working folder:
+
+```
+_work/tools/                    the folder in use, with the working folder tools/ in it
+_work/_named/tools/issue-12/    a named folder that waits
+```
+
+`work-folder use issue-12` exchanges these two. The kernel does it in one step, so a job that is stopped in the middle never leaves the place empty. Before every job, the runner exchanges them back, so each job starts with the normal folder. The runner does this at the start of a job and not at the end, because a job that was killed has no end.
+
+A named folder holds a file `.work-folder` with its name, which tells the command what lies where. When the files do not fit together, the command stops the job and moves nothing.
+
+GitHub describes the layout of `_work` in no document. When a new version of the runner application changes it, `work-folder use` stops with a message, and the jobs that name no folder go on.
+
+## When the runner system is replaced
+
 A new version of the runner system does not replace the container of a persisted runner, because that would throw away what the jobs installed. The programs of the runner system itself are handed in from outside at every start, and a job cannot change them.

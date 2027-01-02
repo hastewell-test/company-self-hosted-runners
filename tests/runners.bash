@@ -13,7 +13,9 @@ build_runner_parts() {
   export PROGRAMS="$BATS_FILE_TMPDIR/programs"
   install -d "$PROGRAMS"
   install -m 755 "$(repository_root)"/inside-a-runner/*.sh "$PROGRAMS"
-  (cd "$(repository_root)" && CGO_ENABLED=0 go build -o "$PROGRAMS/job-chain" ./cmd/job-chain)
+  (cd "$(repository_root)" && CGO_ENABLED=0 go build -o "$PROGRAMS/work-folder" ./cmd/work-folder)
+  # On a runner, the files belong to nobody that it knows.
+  chmod 755 "$PROGRAMS/work-folder"
   build_basic_environment
   [ "${1:-}" != real ] || return 0
   docker build --quiet --tag "$IMAGE" --build-arg BASIC_ENVIRONMENT="$IMAGE" "$(repository_root)/tests/stand-in-application" >/dev/null

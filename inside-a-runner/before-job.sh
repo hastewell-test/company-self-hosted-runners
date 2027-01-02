@@ -9,13 +9,13 @@ work=/home/runner/_work
 
 touch "$HOME/.took-a-job"
 
-# The last job may have left the folder of its chain at the place of the
+# The last job may have left a folder with a name in the place of the
 # working folder, also when it was stopped in the middle.
-sudo --preserve-env=GITHUB_WORKSPACE "$programs/job-chain" put-back
+sudo --preserve-env=GITHUB_WORKSPACE "$programs/work-folder" put-back
 
 # A job container sees only the folder of the work, and there under /__w. So
-# the command for the chains is copied there. It is copied anew for every job,
+# the command work-folder is copied there. It is copied anew for every job,
 # because a job can change it.
 sudo rm -rf "$work/_programs"
-install -D "$programs/job-chain" "$work/_programs/job-chain"
+install -D "$programs/work-folder" "$work/_programs/work-folder"
 printf '%s\n' "$work/_programs" /__w/_programs >>"$GITHUB_PATH"

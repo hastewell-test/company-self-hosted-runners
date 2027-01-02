@@ -93,7 +93,7 @@ JOB
 
 @test "the data of a persisted runner is removed with everything in it" {
   run_job "$machine" "$data" <<<'sudo mkdir -p of-another-user/inside; sudo chown -R 4321:4321 of-another-user; sudo chmod 700 of-another-user'
-  [ -n "$(ls -A "$data")" ]
+  [ -n "$(sudo ls -A "$data")" ]
   driver remove-data "$file" "$data"
   [ ! -e "$data" ]
 }

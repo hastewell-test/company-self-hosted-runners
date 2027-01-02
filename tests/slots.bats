@@ -132,5 +132,5 @@ registered() {
   wait "$slots" || true
   [ -z "$(docker ps --all --quiet --filter "name=^$machine")" ]
   [ "$(registered)" = 0 ]
-  [ -n "$(ls -A "$data/$slot")" ]
+  [ -n "$(sudo ls -A "$data/$slot")" ]
 }

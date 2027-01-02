@@ -106,7 +106,42 @@ runs-on: ["owner:octocat", "kind:ephemeral"]
 
 Your own labels stand next to them. A label of your own may not start with `owner:`, `kind:`, `processor:` or `runner:`.
 
+## Jobs that share a working folder
+
+Jobs that run on the same persisted runner can share a working folder, for example all jobs that work on one issue. Such a job names the folder in its first step:
+
+```yaml
+jobs:
+  work-on-the-issue:
+    runs-on: ["runner:build-1"]
+    steps:
+      - run: work-folder use "$FOLDER"
+        env:
+          FOLDER: issue-${{ github.event.issue.number }}
+      - run: git status
+```
+
+From the next step on, the working folder of the job is the named folder. It is new and empty at first, and each later job that names it finds everything there as the last one left it. That includes what a job laid next to the working folder, for example in `../`. The path of the working folder does not change.
+
+A job that names no folder gets the normal working folder of the repository, as on every runner. Jobs of another repository get another folder, also for the same name.
+
+When a folder is not needed any more, a job on the same runner removes it with everything in it:
+
+```yaml
+      - run: work-folder remove "issue-12"
+```
+
+These points matter when you write such a job:
+
+- Name the folder in the very first step, as the last command of this step. The shell that runs the command stays in the normal folder, and so does everything that started before.
+- A job uses one named folder only, and it cannot remove the folder that it uses.
+- A name may hold every character. Give a name that comes from outside, such as the name of a branch, to the step through `env`, as above.
+- In a job with `container:`, the command works when the steps run as root, which is the default of most images.
+- `checkout` works in a named folder as usual. It also cleans the folder as usual: what git does not know is removed, unless you set `clean: false`.
+- The folders lie on one runner. So all jobs that share a folder name the same runner with `runner:<name>`. An ephemeral runner knows the command too, but its folders are gone after the job.
+
 ## More
 
+- [How a runner works](docs/how-a-runner-works.md)
 - [How the runners are registered](docs/registration.md)
 - [Places on a fixed version](docs/fixed-versions.md)
