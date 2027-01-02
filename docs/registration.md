@@ -24,7 +24,7 @@ The random part lets no two runners have the same name, also when two computers 
 
 A stop waits for the running jobs, and no new job may start meanwhile. Because each registration is for one job, a runner that has a job gets no second one. The runner system then makes no new registration for it.
 
-A runner that still waits for its job is removed. The runner system first asks GitHub whether the runner has a job. GitHub also refuses to remove a runner that has a job, so a job that came in the same moment is not lost.
+A runner that still waits for its job is removed. The runner system first asks GitHub whether the runner has a job. A job can still come in the moment after this answer. GitHub protects it today, because it refuses to remove a runner that has a job, but its documentation does not promise this.
 
 Removing the labels of a runner would not be enough. A job can also ask only for a runner group, and then GitHub does not look at the labels.
 
