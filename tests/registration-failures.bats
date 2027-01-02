@@ -21,7 +21,7 @@ teardown() {
   kill "$stand_in"
 }
 
-# start_stand_in good | no-answer | failure | empty  busy | idle | unlisted | out-of-reach
+# start_stand_in good | no-answer | failure | empty  busy | just-busy | idle | unlisted | out-of-reach
 # starts the stand-in, and the driver then talks to it. It sets $record to a new
 # folder. It fails when the stand-in gives no address within 10 seconds.
 start_stand_in() {
@@ -79,6 +79,17 @@ stays_until_it_is_removed() {
   [[ "$output" == *'the runner has a job'* ]]
   run driver remove-leftovers "$file" "$record"
   [ "$status" -eq 0 ]
+  [ "$(jq -r '.[0].name' "$record/registered-runners.json")" = "$name" ]
+  # The stand-in would have removed it, so the runner system did not ask for it.
+  [ "$(driver runners-on-github "$file" | jq -r '.[0].name')" = "$name" ]
+}
+
+@test "a runner that got its job a moment ago is not removed and stays in the record" {
+  start_stand_in good just-busy
+  name=$(driver register "$file" "$record" "$record/jit" ephemeral | jq -r .name)
+  run driver remove "$file" "$record" "$name"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'the runner has a job'* ]]
   [ "$(jq -r '.[0].name' "$record/registered-runners.json")" = "$name" ]
 }
 

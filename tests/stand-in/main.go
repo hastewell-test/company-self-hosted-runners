@@ -5,10 +5,12 @@
 // It knows one organization with one runner group and one runner, which has
 // the id 1 and the name of the last registration. Its arguments are how it
 // answers a registration, the state of the runner, and the file of the record.
-// An unlisted runner is missing in the list, and GitHub knows it by its id. An
-// out-of-reach runner exists, but GitHub answers "not found" to every question
-// about the runners. The stand-in keeps a copy of the record as it was when a
-// registration came in. It prints its address and answers until it is ended.
+// A busy runner has a job. A just-busy one got its job a moment ago, so GitHub
+// does not say so yet but refuses to remove it. An unlisted runner is missing in
+// the list, and GitHub knows it by its id. An out-of-reach runner exists, but
+// GitHub answers "not found" to every question about the runners. The stand-in
+// keeps a copy of the record as it was when a registration came in. It prints
+// its address and answers until it is ended.
 package main
 
 import (
@@ -23,7 +25,7 @@ import (
 // standIn holds how it answers, and the runner that it lists.
 type standIn struct {
 	registration string // "good", "no-answer", "failure" or "empty"
-	state        string // "busy", "idle", "unlisted" or "out-of-reach"
+	state        string // "busy", "just-busy", "idle", "unlisted" or "out-of-reach"
 	recordFile   string
 	runnerName   string
 }
@@ -31,7 +33,7 @@ type standIn struct {
 // main starts to listen and prints the address.
 func main() {
 	if len(os.Args) != 4 {
-		fmt.Fprintln(os.Stderr, "usage: stand-in good | no-answer | failure | empty  busy | idle | unlisted | out-of-reach  <file of the record>")
+		fmt.Fprintln(os.Stderr, "usage: stand-in good | no-answer | failure | empty  busy | just-busy | idle | unlisted | out-of-reach  <file of the record>")
 		os.Exit(1)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -53,7 +55,7 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.register(w, r)
 	case s.state == "out-of-reach":
 		answer(w, http.StatusNotFound, map[string]any{"message": "Not Found"})
-	case r.Method == http.MethodDelete && s.state == "busy":
+	case r.Method == http.MethodDelete && s.state == "just-busy":
 		answer(w, http.StatusUnprocessableEntity, map[string]any{"message": "the runner is running a job"})
 	case r.Method == http.MethodDelete:
 		s.runnerName = ""

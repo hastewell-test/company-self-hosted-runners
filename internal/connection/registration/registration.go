@@ -254,8 +254,13 @@ func (r *Registrar) listed(ctx context.Context, options *github.ListRunnersOptio
 }
 
 // removeFromGitHub removes a runner from GitHub. A runner that is gone by then
-// is no failure. GitHub refuses to remove a runner that has a job.
+// is no failure. A runner that has a job is not removed. GitHub also refuses to
+// remove it, which covers a job that came a moment ago, but GitHub does not
+// document this refusal.
 func (r *Registrar) removeFromGitHub(ctx context.Context, runner *github.Runner) error {
+	if runner.GetBusy() {
+		return fmt.Errorf("removing the runner %q: %w", runner.GetName(), ErrBusy)
+	}
 	var err error
 	if r.place.Repository.IsSet() {
 		_, err = r.client.Actions.RemoveRunner(ctx, r.place.Repository.Owner, r.place.Repository.Name, runner.GetID())
