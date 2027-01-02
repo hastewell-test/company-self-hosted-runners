@@ -116,7 +116,11 @@ JOB
 @test "the jobs of a runner that is kept get the folder that they ask for, on the runner and in a container" {
   driver start-runner "$file" "$machine" "$data"
   give_image "$machine" "$BUSYBOX"
-  next_job() { { printf 'job:'; cat; } | in_runner "$machine" /opt/runner-system/take-one-job.sh; }
+  # next_job runs the job on the standard input, as a slot does it.
+  next_job() {
+    in_machine "$machine" exec --user 0:0 runner /opt/runner-system/put-folders-back.sh </dev/null &&
+      { printf 'job:'; cat; } | in_runner "$machine" /opt/runner-system/take-one-job.sh
+  }
   next_job <<<'work-folder use issue-1; cd "$PWD"; echo one > file'
   # This job names no folder. The next one is ended in the middle.
   run next_job <<<'ls -A; echo "the end"; echo normal > file'
@@ -134,9 +138,9 @@ JOB
   [ "$output" = two ]
   run next_job <<<'cat file'
   [ "$output" = normal ]
-  # When a job removes the sign of the normal folder, the next one gets neither
-  # folder, also in the steps that run in every case.
-  next_job <<<'work-folder use issue-1; cd "$PWD"; rm ../../@named/repository/issue-1/.normal-folder'
+  # When a job puts a copy of a named folder in the place of the normal one, the
+  # next job gets neither, and its log says so.
+  next_job <<<'cd ../..; rm -r repository; cp -a @named/repository/issue-1 repository'
   run next_job <<<'ls -A; echo "the end"'
   echo "$output"
   [[ "$output" == *"mixed up"* ]]

@@ -2,7 +2,12 @@
 //
 //	work-folder use <name>      works in the folder with this name from now on
 //	work-folder remove <name>   removes the folder with everything in it
-//	work-folder put-back        puts the normal folder back; runs before each job
+//
+// The runner itself calls it with
+//
+//	work-folder put-back <work>   puts the normal folder of every repository
+//	                              back, before the runner asks for a job
+//	work-folder put-back          does it for the repository of a job that starts
 package main
 
 import (
@@ -24,6 +29,9 @@ func main() {
 
 // run carries out one command for the working folder of the job.
 func run(arguments []string) error {
+	if len(arguments) == 2 && arguments[0] == "put-back" {
+		return workfolder.PutBackAll(arguments[1])
+	}
 	place, err := workfolder.PlaceOf(os.Getenv("GITHUB_WORKSPACE"))
 	if len(arguments) == 1 && arguments[0] == "put-back" {
 		if err != nil {
@@ -33,8 +41,8 @@ func run(arguments []string) error {
 			return nil
 		}
 		setAside, err := place.PutBack()
-		if setAside != "" {
-			fmt.Fprintln(os.Stderr, "work-folder: an earlier job mixed up the folders of this repository on this runner. What was in doubt is not given to any job any more and lies in", setAside)
+		for _, folder := range setAside {
+			fmt.Fprintln(os.Stderr, "work-folder: an earlier job mixed up the folders on this runner. What the runner could not assign is not given to any job any more and lies in", folder)
 		}
 		return err
 	}

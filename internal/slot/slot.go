@@ -99,6 +99,12 @@ func (k *keeper) round(ctx context.Context) error {
 	if err := k.startMachine(ctx); err != nil {
 		return err
 	}
+	// The machine ends when this fails, because a new start can help: it ends
+	// every program that an earlier job left.
+	if err := k.machine.PutFoldersBack(ctx); err != nil {
+		k.endMachine(ctx)
+		return err
+	}
 	k.registeredAt = time.Now()
 	justInTime, err := k.Registrar.Register(ctx, k.Description)
 	if justInTime.Name != "" {

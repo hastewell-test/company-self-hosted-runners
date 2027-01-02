@@ -41,17 +41,20 @@ _work/tools/                    the folder in use, with the working folder tools
 _work/@named/tools/issue-12/    a named folder that waits
 ```
 
-`work-folder use issue-12` exchanges these two. The kernel does it in one step, so a job that is stopped in the middle never leaves the place empty. Before every job, the runner exchanges them back, so each job starts with the normal folder. The runner does this at the start of a job and not at the end, because a job that was killed has no end.
+`work-folder use issue-12` exchanges these two. The kernel does it in one step, so a job that is stopped in the middle never leaves the place empty.
 
-While a named folder is in use, the normal folder waits in its place, with a file `.normal-folder` in it. This is how the runner finds it again. The job has nothing to do with that place. So it may empty its own folder, with the hidden files, and the next job still gets the normal one. Each named folder also holds a file `.work-folder`.
+The content of these folders belongs to the jobs, so the runner keeps nothing of its own in it. What a folder is stands in a label on the folder itself, an extended attribute of the file system (`user.work-folder`). The normal folder has one too. A job can empty a folder, with the hidden files, and the label stays. A label names the number of its folder, so it is not valid on a copy.
 
-These two signs stop fitting together only when a job changes files in `_work/@named`, or puts a file `.work-folder` next to the normal working folder. Then the runner does not guess which folder is the normal one. At the start of the next job it sets every folder in doubt aside, below `_work/@set-aside`, and the job gets a new and empty folder. The log of the job says where the others lie. Nothing in them is lost, and no job gets them again. They stay there, and take space on the disk, until a job or a person removes them.
+Before the runner asks GitHub for a job, it puts the normal folder of every repository back. It does this then, and not at the end of a job, because a job that was killed has no end. When it fails, the runner takes no job. Its machine ends and starts again, the log of the runner system says why, and the runner tries again. So no job starts while the folder of a name lies in the place of the normal one.
 
-Three limits stay:
+The runner gives a folder without a valid label to no job, unless it is empty. It moves it below `_work/@set-aside`, also a file that lies where only folders belong, and the log of the next job says where. Nothing in it is lost. It stays there, and takes space on the disk, until a job or a person removes it.
 
-- When the start of a job fails for another reason, the folder of the last job stays in its place. GitHub's runner application marks such a job as failed and skips its ordinary steps, but it still runs the steps with `if: always()` or `if: failure()`, and they work in that folder. The start fails for example when the disk of the runner is broken.
-- A job that removes everything in `_work` also removes the signs. What it writes into its working folder after that counts as the normal folder.
-- All this protects against a mistake of a job. It does not stop a job that wants to reach the folder of another one, because a job with full rights can change everything on its runner.
+These limits stay:
+
+- When a job removes the whole folder `_work/<repository>`, its label goes too. Then the next job that names no folder starts with an empty one. The same happens with all folders when the data folder of a runner is copied, because the copies have other numbers.
+- A program that a job leaves running can still change the folders after the runner put them back.
+- All this protects against a mistake of a job. It does not stop a job that wants to reach the folder of another one, because a job with full rights can change everything on its runner, also a label.
+- The file system of the data folder must keep extended attributes, as ext4, XFS and Btrfs do. Without them, the runner takes no job, and the log says why.
 
 GitHub shows the layout of `_work` in an example, and promises it nowhere. When a new version of the runner application changes it, `work-folder use` stops with a message, and the jobs that name no folder go on.
 

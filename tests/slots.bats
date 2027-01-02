@@ -98,6 +98,21 @@ registered() {
   [ "$(grep -c only-in-the-registration "$log")" = 0 ]
 }
 
+@test "a runner takes no job while the folder of a name lies in the place of the normal one" {
+  keep_slots good persisted
+  wait_for_runner 1
+  first=$(docker inspect --format '{{.Id}}' "$machine")
+  send_job <<<'echo normal > file'
+  wait_for_runner 2
+  # The mount holds the folder in its place. It ends with the machine.
+  send_job <<<'work-folder use issue-1; cd "$PWD"; echo one > file; sudo mount --bind ~/_work/repository ~/_work/repository'
+  wait_for_runner 3
+  grep -B 1 "waits for a job" "$log" | tail -2 | grep -q "putting the working folders of the runner .* back"
+  [ "$(docker inspect --format '{{.Id}}' "$machine")" != "$first" ]
+  # The normal folder is back before the next job comes.
+  [ "$(in_runner "$machine" cat _work/repository/repository/file)" = normal ]
+}
+
 @test "a slot is filled again when its machine is killed, and a persisted runner keeps its files" {
   keep_slots good persisted
   wait_for_runner 1

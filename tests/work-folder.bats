@@ -11,11 +11,12 @@ setup_file() {
 }
 
 # setup lays out the working folder of the repository "app", as the runner
-# application does it, with one file in it.
+# application does it, with one file in it that a job left.
 setup() {
   work="$BATS_TEST_TMPDIR/work"
+  mkdir "$work"
   export GITHUB_WORKSPACE="$work/app/app"
-  mkdir -p "$GITHUB_WORKSPACE"
+  next_job
   echo normal > "$GITHUB_WORKSPACE/file"
 }
 
@@ -24,14 +25,19 @@ work_folder() {
   "$BATS_FILE_TMPDIR/work-folder" "$@"
 }
 
-# next_job [name] does what happens at the start of a job.
+# next_job [name] does what happens before and at the start of a job.
 next_job() {
+  work_folder put-back "$work" || return
+  # The runner application makes the working folder when it is missing.
+  mkdir -p "$GITHUB_WORKSPACE"
   work_folder put-back || return
   [ $# -eq 0 ] || work_folder use "$1"
 }
 
 # next_job_as_root is the start of a job on a runner, where it runs as root.
 next_job_as_root() {
+  sudo "$BATS_FILE_TMPDIR/work-folder" put-back "$work"
+  sudo mkdir -p "$GITHUB_WORKSPACE"
   sudo --preserve-env=GITHUB_WORKSPACE "$BATS_FILE_TMPDIR/work-folder" put-back
 }
 
@@ -60,7 +66,6 @@ next_job_as_root() {
   next_job issue-1
   echo one > "$GITHUB_WORKSPACE/file"
   GITHUB_WORKSPACE="$work/other/other"
-  mkdir -p "$GITHUB_WORKSPACE"
   next_job issue-1
   [ -z "$(ls -A "$GITHUB_WORKSPACE")" ]
 }
@@ -124,104 +129,187 @@ next_job_as_root() {
 }
 
 @test "a job that empties its named folder, with the hidden files, still leaves the normal folder to the next job" {
-  for marker in removed emptied; do
-    next_job issue-1
-    if [ "$marker" = removed ]; then
-      find "$GITHUB_WORKSPACE/.." -mindepth 1 -delete
-      mkdir "$GITHUB_WORKSPACE"
-    else
-      : > "$GITHUB_WORKSPACE/../.work-folder"
-    fi
-    echo one > "$GITHUB_WORKSPACE/file"
-    next_job
-    [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
-    next_job issue-1
-    [ "$(cat "$GITHUB_WORKSPACE/file")" = one ]
-    next_job
-    work_folder remove issue-1
-    [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
-  done
+  next_job issue-1
+  find "$GITHUB_WORKSPACE/.." -mindepth 1 -delete
+  mkdir "$GITHUB_WORKSPACE"
+  echo one > "$GITHUB_WORKSPACE/file"
+  next_job
+  [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+  next_job issue-1
+  [ "$(cat "$GITHUB_WORKSPACE/file")" = one ]
+  next_job
+  work_folder remove issue-1
+  [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
 }
 
-# set_aside <what the last run printed> prints the files in the folders that
-# the start of the job set aside.
+# set_aside prints the files that were set aside.
 set_aside() {
-  local place=${1##* lies in }
-  [ -d "$place" ]
-  find "$place" -name file -exec cat {} + | sort | tr '\n' ' '
+  find "$work/@set-aside" -type f -exec cat {} + | sort | tr '\n' ' '
 }
 
-@test "folders whose signs are gone are given to no job, and nothing in them is lost" {
-  waits="$work/@named/app/issue-1"
-  used="$work/app"
-  for gone in "$waits/.normal-folder" "$waits/.normal-folder $used/.work-folder" "$used/.work-folder"; do
-    next_job issue-1
-    echo one > "$GITHUB_WORKSPACE/file"
-    rm $gone
-    [ "$gone" != "$used/.work-folder" ] || cp "$work/@named/app/issue-1/.normal-folder" "$used/"
-    run next_job
-    [ "$status" -eq 0 ]
-    if [ "$gone" = "$used/.work-folder" ]; then
-      # The normal folder keeps its sign, so there is no doubt.
-      [ -z "$output" ]
-      [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
-      run next_job
-      [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
-    else
-      [[ "$output" == *"mixed up"* ]]
-      [ "$(set_aside "$output")" = "normal one " ]
-      [ -z "$(ls -A "$GITHUB_WORKSPACE")" ]
-      # The next jobs work as always.
-      echo normal > "$GITHUB_WORKSPACE/file"
-      next_job issue-1
-      [ -z "$(ls -A "$GITHUB_WORKSPACE")" ]
-      next_job
-      [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
-    fi
-  done
-}
-
-@test "a file where only folders belong does not stop the next job, which gets none of the named folders" {
-  for place in app/note app .; do
-    next_job issue-1
-    echo one > "$GITHUB_WORKSPACE/of-issue-1"
-    rm -rf "$work/@named/$place" 2> /dev/null || rm -rf "$work/@named"
-    echo note > "$(realpath -m "$work/@named/$place")"
-    next_job
-    [ ! -e "$GITHUB_WORKSPACE/of-issue-1" ]
-    grep -rqx note "$work/@set-aside"
-    rm -r "$work/@set-aside"
-  done
-}
-
-@test "a start that is stopped while it sets folders aside leaves the folder of a name to no job" {
+@test "a folder without a valid label is given to no job, and nothing in it is lost" {
   next_job issue-1
   echo one > "$GITHUB_WORKSPACE/file"
-  rm "$work/app/.work-folder" "$work/@named/app/issue-1/.normal-folder"
-  # An ordinary user cannot move this folder, so the start ends in the middle.
-  chmod 755 "$work/@named/app/issue-1"
-  sudo chown 0:0 "$work/@named/app/issue-1"
-  run next_job
-  [ ! -e "$GITHUB_WORKSPACE/file" ]
-  # The runner application makes the working folder before every job.
-  mkdir -p "$GITHUB_WORKSPACE"
-  next_job_as_root
+  next_job
+  # A folder that was removed and made again, and a copy with everything that
+  # belongs to a folder.
+  for content in new one; do
+    rm -rf "$work/app"
+    if [ "$content" = new ]; then
+      mkdir -p "$GITHUB_WORKSPACE"
+      echo new > "$GITHUB_WORKSPACE/file"
+    else
+      cp -a "$work/@named/app/issue-1" "$work/app"
+    fi
+    run next_job
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$GITHUB_WORKSPACE")" ]
+    # The log of this job says where the folder lies, and no later one does.
+    place=${output##* lies in }
+    [ "$(cat "$place/app/app/file")" = "$content" ]
+    run next_job
+    [ -z "$output" ]
+  done
+  [ "$(set_aside)" = "new one " ]
+  next_job issue-1
+  [ "$(cat "$GITHUB_WORKSPACE/file")" = one ]
+}
+
+@test "what lies where only folders belong is set aside, and the next job gets the normal folder" {
+  next_job issue-1
+  for before in "" issue-1; do
+    for stray in "@named/app/note" "@named/app/50%" "@named/app/.in-use" "@named/note" "@set-aside"; do
+      next_job $before
+      echo note > "$work/$stray"
+      run next_job
+      [ "$status" -eq 0 ]
+      [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+      if [ "$stray" != "@set-aside" ]; then
+        [ "$(cat "${output##* lies in }/${stray##*/}")" = note ]
+        rm -r "$work/@set-aside"
+      else
+        rm "$work/@set-aside"
+      fi
+      # Nothing is left of it.
+      [ "$(ls -A "$work" | tr '\n' ' ')" = "@named app " ]
+    done
+  done
+}
+
+@test "the normal folder is found wherever it waits, and a named folder is never taken for it" {
+  next_job issue-1
+  echo one > "$GITHUB_WORKSPACE/file"
+  mv "$work/@named/app/issue-1" "$work/@named/app/50%"
+  next_job
+  [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+  next_job issue-1
+  [ "$(cat "$GITHUB_WORKSPACE/file")" = one ]
+  # Without the normal folder, the next job starts with an empty one.
+  rm -r "$work/@named"
+  next_job
   [ -z "$(ls -A "$GITHUB_WORKSPACE")" ]
-  # The folder of the test can be removed again.
-  sudo chown -R "$(id -u):$(id -g)" "$work"
+  next_job issue-1
+  [ "$(cat "$GITHUB_WORKSPACE/file")" = one ]
+}
+
+@test "a job of one repository that destroys the place of the named folders brings no job of another one into them" {
+  next_job issue-1
+  find "$GITHUB_WORKSPACE/.." -mindepth 1 -delete
+  mkdir "$GITHUB_WORKSPACE"
+  echo one > "$GITHUB_WORKSPACE/file"
+  rm -r "$work/@named"
+  echo note > "$work/@named"
+  GITHUB_WORKSPACE="$work/other/other" next_job
+  next_job
+  [ -z "$(ls -A "$GITHUB_WORKSPACE")" ]
+}
+
+@test "the folders are back before the runner asks for a job" {
+  next_job issue-1
+  echo one > "$GITHUB_WORKSPACE/file"
+  GITHUB_WORKSPACE="$work/other/other" next_job issue-2
+  work_folder put-back "$work"
+  [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+  [ -z "$(ls -A "$work/other/other")" ]
+  # What cannot be put back is an error, so that the runner takes no job.
+  work_folder use issue-1
+  sudo chattr +i "$work/@named/app"
+  run work_folder put-back "$work"
+  sudo chattr -i "$work/@named/app"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not permitted"* || "$output" == *"denied"* ]]
 }
 
 @test "a job that mixes up the folders cannot use or remove one any more" {
   next_job issue-1
   next_job
-  rm "$work/@named/app/issue-1/.work-folder"
-  for command in "use issue-1" "use issue-2" "remove issue-1"; do
+  cp -a "$work/@named/app/issue-1" "$work/@named/app/issue-2"
+  rm -r "$work/@named/app/issue-1"
+  mkdir "$work/@named/app/issue-1"
+  for command in "use issue-1" "use issue-2" "remove issue-1" "remove issue-2"; do
     run work_folder $command
     [ "$status" -eq 1 ]
     [[ "$output" == *"mixed up"* ]]
   done
-  [ -d "$work/@named/app/issue-1/app" ]
+  [ -d "$work/@named/app/issue-2/app" ]
   [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+}
+
+# contents prints what stands in all files, also in those that wait or were set
+# aside.
+contents() {
+  find "$work" -type f -exec cat {} + | sort
+}
+
+# one_mistake does one thing that a job can do by mistake to the folders.
+one_mistake() {
+  local places=(app other @named @named/app @named/other @named/app/issue-1 @named/app/issue-2
+    @named/other/issue-1 @named/app/stray @set-aside)
+  local one="$work/${places[RANDOM % ${#places[@]}]}" other="$work/${places[RANDOM % ${#places[@]}]}"
+  case $((RANDOM % 9)) in
+    0) rm -rf "$one" ;;
+    1) rm -rf "$one"; mkdir -p "${one%/*}"; echo "stray $RANDOM" > "$one" ;;
+    2) mkdir -p "$one"; echo "stray $RANDOM" > "$one/stray" ;;
+    3) mv -T "$one" "$other" ;;
+    4) [ -e "$other" ] || cp -aT "$one" "$other" ;;
+    5) find "$one" -mindepth 1 -delete ;;
+    6) find "$work" -mindepth 1 -delete ;;
+    7) ln -s "$other" "$one" ;;
+    8) rm -rf "$GITHUB_WORKSPACE" ;;
+  esac 2> /dev/null || true
+}
+
+@test "no order of mistakes brings a job into the folder of another name, and nothing is lost when the folders are put back" {
+  for round in {1..40}; do
+    RANDOM=$round
+    echo "round $round"
+    rm -rf "$work"
+    mkdir "$work"
+    for job in {1..8}; do
+      repository=$([ $((RANDOM % 4)) -eq 0 ] && echo other || echo app)
+      export GITHUB_WORKSPACE="$work/$repository/$repository"
+      name=$([ $((RANDOM % 2)) -eq 0 ] && echo "issue-$((RANDOM % 2 + 1))" || true)
+      # No job begins at all while a file lies where its folder belongs.
+      [ -d "$work/$repository" ] || [ -d "$work/@named/$repository" ] || rm -f "$work/$repository"
+      before=$(contents)
+      # The start can be stopped at any moment.
+      if [ $((RANDOM % 2)) -eq 0 ]; then
+        work_folder put-back "$work" 3>&- &
+        sleep "0.00$((RANDOM % 4))"
+        kill -KILL $! 2> /dev/null || true
+        wait $! || true
+      fi
+      next_job $name
+      [ "$(contents)" = "$before" ]
+      for file in $(find "$work/$repository" -name "of-*"); do
+        [ "${file##*/}" = "of-${name:-normal}" ]
+      done
+      echo "$round $job" >> "$GITHUB_WORKSPACE/of-${name:-normal}"
+      for mistake in $(seq $((RANDOM % 3))); do
+        one_mistake
+      done
+    done
+  done
 }
 
 @test "the start of the next job finishes what a stopped job left unfinished" {
@@ -229,11 +317,9 @@ set_aside() {
   next_job
   # A removal that was stopped, and what root made in a job container.
   sudo mkdir -p "$work/@named/app/.unfinished-1/issue-2/inside"
-  sudo touch "$work/app/.normal-folder"
-  sudo chown 0:0 "$work/@named" "$work/@named/app" "$work/app" "$GITHUB_WORKSPACE" "$work/app/.normal-folder"
+  sudo chown 0:0 "$work/@named" "$work/@named/app" "$work/app" "$GITHUB_WORKSPACE"
   next_job_as_root
   [ "$(ls -A "$work/@named/app")" = issue-1 ]
-  [ ! -e "$work/app/.normal-folder" ]
   owner=$(stat -c %u "$work")
   [ "$(stat -c %u "$work/@named" "$work/@named/app" "$work/app" "$GITHUB_WORKSPACE" | sort -u)" = "$owner" ]
   next_job issue-3
@@ -242,7 +328,6 @@ set_aside() {
   # The next job can be one of another repository, which has no named folder.
   sudo chown 0:0 "$work/@named"
   GITHUB_WORKSPACE="$work/other/other"
-  mkdir -p "$GITHUB_WORKSPACE"
   next_job_as_root
   [ "$(stat -c %u "$work/@named")" = "$owner" ]
 }

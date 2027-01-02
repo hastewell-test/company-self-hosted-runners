@@ -11,11 +11,11 @@ work=/home/runner/_work
 # follows.
 touch "$HOME/.took-a-job" || true
 
-# The last job may have left a folder with a name in the place of the
-# working folder, also when it was stopped in the middle. A failure of this
-# program does not surely stop the job, because the runner application goes on
-# with the steps that run in every case. So the command gives the job a new
-# folder when it does not find the normal one.
+# The normal folder already lies in its place, because put-folders-back.sh ran
+# before the runner asked for this job. Here the folder of a repository that is
+# new on this runner becomes its normal one, and the log of the job says what was
+# set aside. A failure of this program does not stop the whole job, because the
+# runner application goes on with the steps that run in every case.
 sudo --preserve-env=GITHUB_WORKSPACE "$programs/work-folder" put-back
 
 # A job container sees only the folder of the work, and there under /__w. So

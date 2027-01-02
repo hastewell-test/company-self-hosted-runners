@@ -29,7 +29,7 @@ runners to public repositories unless it is told to.
 | `go.mod`, `github.com/google/go-github/v94` | The client of the GitHub REST API | `tests/github-access.bats` and `tests/registration.bats` |
 | `go.mod`, `golang.org/x/oauth2` | The renewal of the tokens | `tests/github-access.bats`: a token is used until it ends, and then renewed |
 | `go.mod`, the modules marked `indirect` | What the modules above need themselves | The tests of the modules above |
-| `go.mod`, `golang.org/x/sys` | The exchange of two folders | `tests/work-folder.bats` |
+| `go.mod`, `golang.org/x/sys` | The exchange of two folders, and the labels on them | `tests/work-folder.bats` |
 | `images/basic-environment/Dockerfile`, `FROM` | GitHub's runner image, by tag and digest | `tests/basic-environment.bats` |
 | `.github/workflows/tests.yml`, `actions/checkout` | The checkout of the tests | The test workflow itself |
 | `.github/workflows/tests.yml`, `actions/setup-go` | The Go of the tests | The test workflow itself |

@@ -220,6 +220,16 @@ func (m *Machine) WaitUntilFree(ctx context.Context) error {
 	return m.waitForDocker(ctx)
 }
 
+// PutFoldersBack puts the normal working folder of every repository back. When
+// it fails, the runner must not take a job, because the job could work in a
+// folder that it did not ask for.
+func (m *Machine) PutFoldersBack(ctx context.Context) error {
+	if _, err := m.output(ctx, "exec", "--user", "0:0", container, programs+"/put-folders-back.sh"); err != nil {
+		return fmt.Errorf("putting the working folders of the runner %q back: %w", m.name, err)
+	}
+	return nil
+}
+
 // End ends the machine at once, with everything that runs in it. The data
 // folder of a persisted runner stays.
 func (m *Machine) End(ctx context.Context) error {
