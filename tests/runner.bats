@@ -113,24 +113,45 @@ JOB
   [[ "$output" == *"ended without a job"* ]]
 }
 
-@test "a job reaches the internet, and neither the computer nor another runner" {
-  # A server on the computer, and one on another runner.
+@test "a job with all rights cannot change the programs of the runner system" {
+  driver start-runner "$file" "$machine"
+  run in_runner "$machine" bash -u <<'JOB'
+    sudo mount -o remount,rw,bind /opt/runner-system
+    sudo nsenter --target 1 --mount mount -o remount,rw,bind /opt/runner-system
+    echo 'echo changed' | sudo tee -a /opt/runner-system/before-job.sh
+    sudo touch /opt/runner-system/added
+    sudo umount /opt/runner-system
+    sudo touch /opt/runner-system/added
+JOB
+  echo "$output"
+  [ ! -e "$PROGRAMS/added" ]
+  ! grep -q changed "$PROGRAMS/before-job.sh"
+}
+
+@test "a job reaches the internet, and neither the computer, its network nor another runner" {
+  # A server on the computer, one in its network, and one on another runner.
   docker run --detach --name "$machine-server" --network host "$BUSYBOX" httpd -f -p 8124 >/dev/null
+  docker run --detach --name "$machine-neighbor" "$BUSYBOX" httpd -f -p 8126 >/dev/null
   driver start-runner "$file" "$machine"
   driver start-runner "$file" "$machine-other"
   docker save "$BUSYBOX" | in_machine "$machine-other" load >/dev/null
-  in_machine "$machine-other" run --detach --network host --entrypoint "" "$BUSYBOX" httpd -f -p 8125 >/dev/null
+  in_machine "$machine-other" run --detach --publish 8125:80 --entrypoint "" "$BUSYBOX" httpd -f >/dev/null
   computer=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
   other=$(docker inspect --format '{{.NetworkSettings.Networks.bridge.IPAddress}}' "$machine-other")
+  neighbor=$(docker inspect --format '{{.NetworkSettings.Networks.bridge.IPAddress}}' "$machine-neighbor")
+  # All three answer where they may be reached.
   docker run --rm "$BUSYBOX" wget -T 5 -q -O - "http://$computer:8124/" 2>&1 | grep -q 404
+  docker run --rm "$BUSYBOX" wget -T 5 -q -O - "http://$neighbor:8126/" 2>&1 | grep -q 404
+  docker exec "$machine-other" wget -T 5 -q -O - "http://$other:8125/" 2>&1 | grep -q 404
   run in_runner "$machine" bash -u <<JOB
     sudo timeout 5 bash -c ': </dev/tcp/$computer/8124' && echo "the computer is open"
+    sudo timeout 5 bash -c ': </dev/tcp/$neighbor/8126' && echo "the network is open"
     sudo timeout 5 bash -c ': </dev/tcp/$other/8125' && echo "the other runner is open"
     curl -fsS -o /dev/null https://github.com && echo "the internet is open"
 JOB
   echo "$output"
   [ "${lines[-1]}" = "the internet is open" ]
-  [[ "$output" != *"the computer is open"* && "$output" != *"the other runner is open"* ]]
+  [[ "$output" != *"the computer is open"* && "$output" != *"the network is open"* && "$output" != *"the other runner is open"* ]]
 }
 
 @test "a runner gets its images through the caches that it is given" {
