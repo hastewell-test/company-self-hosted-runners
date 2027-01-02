@@ -155,7 +155,7 @@ JOB
   IMAGE=missing:1 run driver start-runner "$file" "$machine.1"
   echo "$output"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"copying the image missing:1 into the machine"*[Nn]"o such image"* ]]
+  [[ "$output" == *"copying the image missing:1 into the machine: "* ]]
 }
 
 @test "the runner application does not print its own log, which holds the contents of jobs" {

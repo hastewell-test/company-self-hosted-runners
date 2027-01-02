@@ -24,7 +24,8 @@ const (
 	// with every further failure, up to longestWait.
 	firstWait   = time.Second
 	longestWait = time.Minute
-	// shortestRound is the least time between two registrations of a slot.
+	// shortestRound is the least time between two registrations of a slot, also
+	// after a failure.
 	// The sign that a job has ended comes from the runner, where a job can set
 	// it. So without this time, one runner could use up the requests that
 	// GitHub allows in an hour for all of them.
@@ -60,17 +61,18 @@ func (s Slot) Keep(ctx context.Context) {
 	for ctx.Err() == nil {
 		began := time.Now()
 		err := k.round(ctx)
-		if err == nil {
-			wait = firstWait
-			pause(ctx, shortestRound-time.Since(began))
-			continue
-		}
 		if ctx.Err() != nil {
 			return
 		}
-		s.Log.Printf("slot %s: %v; the next try is in %s", s.Name, err, wait)
-		pause(ctx, wait)
-		wait = min(2*wait, longestWait)
+		next := shortestRound - time.Since(began)
+		if err == nil {
+			wait = firstWait
+		} else {
+			next = max(next, wait)
+			s.Log.Printf("slot %s: %v; the next try is in %s", s.Name, err, next.Round(time.Second))
+			wait = min(2*wait, longestWait)
+		}
+		pause(ctx, next)
 	}
 }
 

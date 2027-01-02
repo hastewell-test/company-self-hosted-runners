@@ -156,8 +156,11 @@ registered() {
   keep_slots failure persisted
   timeout 100 bash -c 'until grep -q "the next try is in" "$1"; do sleep 0.2; done' wait "$log"
   first=$(docker inspect --format '{{.Id}}' "$machine")
-  timeout 100 bash -c 'until [ "$(grep -c "the next try is in" "$1")" -ge 3 ]; do sleep 0.2; done' wait "$log"
-  [ "$(grep -o 'the next try is in .*' "$log" | head -3 | tr '\n' ' ')" = "the next try is in 1s the next try is in 2s the next try is in 4s " ]
+  timeout 100 bash -c 'until [ "$(grep -c "the next try is in" "$1")" -ge 5 ]; do sleep 0.2; done' wait "$log"
+  # The start of the machine is a part of the first round. Every later round is
+  # short, so 10 seconds lie between two of them, until the doubled time is
+  # longer.
+  [ "$(grep -o 'the next try is in .*' "$log" | sed -n '1s/.* //p; 5s/.* //p' | tr '\n' ' ')" = "1s 16s " ]
   [ "$(docker inspect --format '{{.Id}}' "$machine")" = "$first" ]
   in_runner "$machine" docker info >/dev/null
   # What may have been registered is removed again.
