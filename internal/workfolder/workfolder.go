@@ -192,7 +192,7 @@ func (p Place) inUse() (Name, error) {
 		return Name{}, err
 	}
 	if len(doubtful) > 0 {
-		return Name{}, fmt.Errorf("the folders of this repository on this runner are mixed up, because their files %s and %s do not fit together: %s; the next job sets them aside", normalMarker, nameMarker, strings.Join(doubtful, ", "))
+		return Name{}, fmt.Errorf("the folders of this repository on this runner are mixed up, because the files %s and %s do not say what these are: %s; the next job sets them aside", normalMarker, nameMarker, strings.Join(doubtful, ", "))
 	}
 	return current, nil
 }

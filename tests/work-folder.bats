@@ -146,7 +146,7 @@ next_job_as_root() {
 # set_aside <what the last run printed> prints the files in the folders that
 # the start of the job set aside.
 set_aside() {
-  local place=${1##* lie in }
+  local place=${1##* lies in }
   [ -d "$place" ]
   find "$place" -name file -exec cat {} + | sort | tr '\n' ' '
 }
