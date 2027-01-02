@@ -26,7 +26,7 @@ work_folder() {
 
 # next_job [name] does what happens at the start of a job.
 next_job() {
-  work_folder put-back
+  work_folder put-back || return
   [ $# -eq 0 ] || work_folder use "$1"
 }
 
@@ -181,6 +181,22 @@ set_aside() {
   done
 }
 
+@test "a start that is stopped while it sets folders aside leaves the folder of a name to no job" {
+  next_job issue-1
+  echo one > "$GITHUB_WORKSPACE/file"
+  rm "$work/app/.work-folder" "$work/@named/app/issue-1/.normal-folder"
+  # An ordinary user cannot move this folder, so the start ends in the middle.
+  sudo chown 0:0 "$work/@named/app/issue-1"
+  run next_job
+  [ ! -e "$GITHUB_WORKSPACE/file" ]
+  # The runner application makes the working folder before every job.
+  mkdir -p "$GITHUB_WORKSPACE"
+  next_job_as_root
+  [ -z "$(ls -A "$GITHUB_WORKSPACE")" ]
+  # The folder of the test can be removed again.
+  sudo chown -R "$(id -u):$(id -g)" "$work"
+}
+
 @test "a job that mixes up the folders cannot use or remove one any more" {
   next_job issue-1
   next_job
@@ -200,12 +216,12 @@ set_aside() {
   # A removal that was stopped, and what root made in a job container.
   sudo mkdir -p "$work/@named/app/.unfinished-1/issue-2/inside"
   sudo touch "$work/app/.normal-folder"
-  sudo chown 0:0 "$work/@named" "$work/@named/app" "$work/app/.normal-folder"
+  sudo chown 0:0 "$work/@named" "$work/@named/app" "$work/app" "$GITHUB_WORKSPACE" "$work/app/.normal-folder"
   next_job_as_root
   [ "$(ls -A "$work/@named/app")" = issue-1 ]
   [ ! -e "$work/app/.normal-folder" ]
   owner=$(stat -c %u "$work")
-  [ "$(stat -c %u "$work/@named" "$work/@named/app" | sort -u)" = "$owner" ]
+  [ "$(stat -c %u "$work/@named" "$work/@named/app" "$work/app" "$GITHUB_WORKSPACE" | sort -u)" = "$owner" ]
   next_job issue-3
   [ -z "$(ls -A "$GITHUB_WORKSPACE")" ]
   next_job

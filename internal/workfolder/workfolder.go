@@ -118,7 +118,7 @@ func (p Place) Use(name Name) error {
 }
 
 // PutBack gives the next job its normal folder, and repairs what a job left
-// that was stopped in the middle of this command.
+// that was stopped in the middle of this command. It runs as root on a runner.
 //
 // When the signs of the folders do not fit together, no folder is guessed to
 // be the normal one. Every folder in doubt is set aside, and the job gets a new
@@ -144,7 +144,9 @@ func (p Place) PutBack() (setAside string, err error) {
 	if err := removeFile(filepath.Join(p.normal, normalMarker)); err != nil {
 		return "", err
 	}
-	for _, folder := range []string{filepath.Dir(p.named), p.named} {
+	// What root made belongs to the user of the runner, also when a job was
+	// stopped before it was given away.
+	for _, folder := range []string{filepath.Dir(p.named), p.named, p.normal, filepath.Join(p.normal, p.repository)} {
 		if there, err := exists(folder); err != nil {
 			return "", err
 		} else if there {
@@ -233,7 +235,9 @@ func (p Place) look() (current Name, doubtful []string, err error) {
 	if !named && len(normal) == 0 && len(unmarked) == 0 {
 		return Name{}, nil, nil
 	}
-	return Name{}, append(append(normal, unmarked...), p.normal), nil
+	// The folder in use is the first one that PutBack sets aside. So a stop in
+	// the middle never leaves it alone, without a sign that it is in doubt.
+	return Name{}, append([]string{p.normal}, append(normal, unmarked...)...), nil
 }
 
 // exchangeBack puts the normal folder back and the named one where it waits.
@@ -280,7 +284,7 @@ func (p Place) setAside(folders []string) (string, error) {
 	if err := os.MkdirAll(workspace, 0o755); err != nil {
 		return "", err
 	}
-	return place, p.giveToOwner(parent, place, p.normal, workspace)
+	return place, p.giveToOwner(parent, place)
 }
 
 // folderOf is where a named folder lies while no job uses it. While a job uses

@@ -7,7 +7,9 @@ set -euo pipefail
 programs=$(dirname "$0")
 work=/home/runner/_work
 
-touch "$HOME/.took-a-job"
+# When this fails, the slot only thinks that no job began. It must not stop what
+# follows.
+touch "$HOME/.took-a-job" || true
 
 # The last job may have left a folder with a name in the place of the
 # working folder, also when it was stopped in the middle. A failure of this
