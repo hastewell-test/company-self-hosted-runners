@@ -31,7 +31,7 @@ The key of the app lies only in the memory of the outer machine. No runner gets 
 ## What the commands do
 
 - **`start`** checks the configuration, makes the outer machine, and returns when the program inside has talked to GitHub. When something fails, it says why and ends the outer machine again. When the program ends later by a failure of its own, the Docker of the outer machine starts it again. It then ends the machines of the runners that it finds, because it lost the connection to them, and fills its slots anew.
-- **`stop`** closes every slot. A runner that waits for a job is removed from GitHub first, and then its machine ends. A runner that has a job may finish it. The stop has no end of its own, so it can take as long as the longest job. It goes on when you leave the command, and a second `stop` waits for the same end.
+- **`stop`** closes every slot. A runner that waits for a job is removed from GitHub first, and then its machine ends. A runner that has a job may finish it. The stop has no end of its own, so it can take as long as the longest job. It also waits while GitHub does not answer, because it cannot know then whether a runner has a job, and the log says so. It goes on when you leave the command, and a second `stop` waits for the same end.
 - **`stop --force`** ends everything at once. When the program inside does not answer within a minute, the outer machine ends all the same.
 - **`reset`** closes one slot in the same way, removes the files of its runner, and fills the slot again.
 
