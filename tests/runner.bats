@@ -120,6 +120,9 @@ JOB
 }
 
 @test "a job with all rights cannot change the programs of the runner system" {
+  # The files themselves allow it, so only the way they are handed in protects
+  # them. On a computer, they may belong to the user number of the machine.
+  chmod -R a+w "$PROGRAMS"
   driver start-runner "$file" "$machine"
   run in_runner "$machine" bash -u <<'JOB'
     sudo mount -o remount,rw,bind /opt/runner-system
