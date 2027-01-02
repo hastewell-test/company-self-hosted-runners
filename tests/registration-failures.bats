@@ -8,7 +8,7 @@ load helpers
 # setup_file builds the test driver and the stand-in once for all tests.
 setup_file() {
   build_driver
-  (cd "$(repository_root)" && go build -o "$BATS_FILE_TMPDIR/stand-in" ./tests/stand-in)
+  build_stand_in
 }
 
 # setup makes a configuration.
@@ -19,18 +19,6 @@ setup() {
 # teardown ends the stand-in.
 teardown() {
   kill "$stand_in"
-}
-
-# start_stand_in good | no-answer | failure | empty  busy | just-busy | idle | unlisted | out-of-reach
-# starts the stand-in, and the driver then talks to it. It sets $record to a new
-# folder. It fails when the stand-in gives no address within 10 seconds.
-start_stand_in() {
-  record=$(mktemp -d "$BATS_TEST_TMPDIR/record-XXXXXX")
-  "$BATS_FILE_TMPDIR/stand-in" "$1" "$2" "$record/registered-runners.json" > "$record/address" 2>/dev/null 3>&- &
-  stand_in=$!
-  timeout 10 bash -c 'until [ -s "$1" ]; do sleep 0.1; done' wait "$record/address"
-  STAND_IN=$(cat "$record/address")
-  export STAND_IN
 }
 
 # stays_until_it_is_removed <answer> registers a runner with this answer of

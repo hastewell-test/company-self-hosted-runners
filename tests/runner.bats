@@ -1,0 +1,149 @@
+#!/usr/bin/env bats
+# The machine of a runner: what a job finds in it, what a persisted runner
+# keeps, what ends with the machine, and what a job cannot reach. A stand-in
+# takes the place of the runner application, so no test needs GitHub.
+
+load helpers
+load runners
+
+# setup_file builds the parts of a runner once.
+setup_file() {
+  build_driver
+  build_runner_parts
+}
+
+# teardown_file removes the image.
+teardown_file() {
+  remove_basic_environment
+}
+
+# setup names the machine and the data folder of the test.
+setup() {
+  file=$(minimal_configuration | write_configuration)
+  machine="test-runner-$$-$BATS_TEST_NUMBER"
+  data="$BATS_TEST_TMPDIR/data"
+}
+
+# teardown ends the machines of the test and removes the data, which belongs
+# to many user numbers.
+teardown() {
+  end_test_machines "$machine"
+  [ ! -d "$data" ] || driver remove-data "$file" "$data"
+}
+
+@test "a job has sudo, and a Docker of its own with the folders, the ports and the limits of a job on GitHub's runners" {
+  driver start-runner "$file" "$machine"
+  give_image "$machine" "$BUSYBOX"
+  run in_runner "$machine" bash -eu <<JOB
+    [ "\$(id -un)" = runner ]
+    [ "\$(sudo id -u)" = 0 ]
+    mkdir ~/site && echo hello > ~/site/index.html
+    docker run -d -p 8123:80 -v ~/site:/site:ro $BUSYBOX httpd -f -h /site >/dev/null
+    sleep 1
+    [ "\$(curl -fsS http://127.0.0.1:8123/)" = hello ]
+    docker run --rm --memory 64m $BUSYBOX cat /sys/fs/cgroup/memory.max
+JOB
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = 67108864 ]
+}
+
+@test "the Docker of a runner starts again when it ends, and the job goes on" {
+  driver start-runner "$file" "$machine"
+  run in_runner "$machine" bash -eu <<'JOB'
+    sudo kill "$(sudo cat /run/machine/docker.pid)"
+    until ! docker info >/dev/null 2>&1; do sleep 0.1; done
+    timeout 30 bash -c 'until docker info >/dev/null 2>&1; do sleep 0.2; done'
+JOB
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "another machine starts on a runner, as Claude's wrapper needs it" {
+  driver start-runner "$file" "$machine"
+  tar -C "$ISOLATION" -cf - machine network-rule | in_runner "$machine" sh -c 'mkdir blocks && tar -C blocks -xf -'
+  run in_runner "$machine" bash -eu <<'JOB'
+    blocks/machine/machine.sh start inner --cgroup "$(cat /run/machine-cgroup-parent)/inner"
+    docker exec -e DOCKER_HOST=unix:///run/user/1000/docker.sock inner docker info --format '{{.SecurityOptions}}'
+JOB
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *rootless* ]]
+}
+
+@test "a persisted runner finds everything again after its machine was killed, with the programs of today" {
+  driver start-runner "$file" "$machine" "$data"
+  in_runner "$machine" bash -eu <<'JOB'
+    sudo touch /usr/local/bin/installed-by-a-job
+    echo note > ~/_work/note
+    docker volume create kept-by-a-job
+JOB
+  docker kill "$machine" >/dev/null
+  echo changed > "$PROGRAMS/changed"
+  driver start-runner "$file" "$machine" "$data"
+  run in_runner "$machine" bash -eu <<'JOB'
+    ls /usr/local/bin/installed-by-a-job /opt/runner-system/changed
+    cat ~/_work/note
+    docker volume ls --quiet
+JOB
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'/opt/runner-system/changed\n/usr/local/bin/installed-by-a-job\nnote\nkept-by-a-job' ]
+}
+
+@test "the data of a persisted runner is removed with everything in it" {
+  run_job "$machine" "$data" <<<'sudo mkdir -p of-another-user/inside; sudo chown -R 4321:4321 of-another-user; sudo chmod 700 of-another-user'
+  [ -n "$(ls -A "$data")" ]
+  driver remove-data "$file" "$data"
+  [ ! -e "$data" ]
+}
+
+@test "nothing is left of an ephemeral runner after its job" {
+  docker volume ls --quiet | sort > "$BATS_TEST_TMPDIR/before"
+  run run_job "$machine" <<<'docker volume create left; echo "the job ran"'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"the job ran"* ]]
+  [ -z "$(docker ps --all --quiet --filter "name=^$machine")" ]
+  docker volume ls --quiet | sort | diff "$BATS_TEST_TMPDIR/before" -
+}
+
+@test "a runner that ends without a job is a failure" {
+  run driver take-one-job "$file" "$machine" <<<none
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"ended without a job"* ]]
+}
+
+@test "a job reaches the internet, and neither the computer nor another runner" {
+  # A server on the computer, and one on another runner.
+  docker run --detach --name "$machine-server" --network host "$BUSYBOX" httpd -f -p 8124 >/dev/null
+  driver start-runner "$file" "$machine"
+  driver start-runner "$file" "$machine-other"
+  docker save "$BUSYBOX" | in_machine "$machine-other" load >/dev/null
+  in_machine "$machine-other" run --detach --network host --entrypoint "" "$BUSYBOX" httpd -f -p 8125 >/dev/null
+  computer=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+  other=$(docker inspect --format '{{.NetworkSettings.Networks.bridge.IPAddress}}' "$machine-other")
+  docker run --rm "$BUSYBOX" wget -T 5 -q -O - "http://$computer:8124/" 2>&1 | grep -q 404
+  run in_runner "$machine" bash -u <<JOB
+    sudo timeout 5 bash -c ': </dev/tcp/$computer/8124' && echo "the computer is open"
+    sudo timeout 5 bash -c ': </dev/tcp/$other/8125' && echo "the other runner is open"
+    curl -fsS -o /dev/null https://github.com && echo "the internet is open"
+JOB
+  echo "$output"
+  [ "${lines[-1]}" = "the internet is open" ]
+  [[ "$output" != *"the computer is open"* && "$output" != *"the other runner is open"* ]]
+}
+
+@test "a runner gets its images through the caches that it is given" {
+  # A registry on the computer holds an image that exists nowhere else.
+  address=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+  docker run --detach --name "$machine-cache" --publish 5055:5000 "$REGISTRY" >/dev/null
+  timeout 30 bash -c 'until curl -fsS http://127.0.0.1:5055/v2/ >/dev/null 2>&1; do sleep 0.2; done'
+  docker pull --quiet "$BUSYBOX" >/dev/null
+  docker tag "$BUSYBOX" 127.0.0.1:5055/only/in-the-cache:1
+  docker push --quiet 127.0.0.1:5055/only/in-the-cache:1 >/dev/null
+  docker image rm 127.0.0.1:5055/only/in-the-cache:1 >/dev/null
+  CACHE="registry.test=http://$address:5055" OPENINGS="tcp:5055@$address" driver start-runner "$file" "$machine"
+  run in_runner "$machine" docker run --rm registry.test/only/in-the-cache:1 echo "from the cache"
+  echo "$output"
+  [ "${lines[-1]}" = "from the cache" ]
+}

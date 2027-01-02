@@ -13,6 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        # Each part is a pattern for the files of its tests.
+        part: ["[!rs]*", "r*", "s*"]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -22,6 +24,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - uses: hastewell-test/company-isolation-blocks@7de7e5633feec345dd6f84d1b6fd916f3a440a94
+        with:
+          folder: ${{ runner.temp }}/isolation
       - name: Install Bats
         run: |
           git clone --quiet https://github.com/bats-core/bats-core "$RUNNER_TEMP/bats-core"
@@ -35,9 +40,10 @@ jobs:
           TEST_ORGANIZATION: ${{ github.repository_owner }}
           TEST_APP_CLIENT_ID: ${{ vars.TEST_APP_CLIENT_ID }}
           TEST_RUNNER_GROUP: ${{ vars.TEST_RUNNER_GROUP }}
+          ISOLATION: ${{ runner.temp }}/isolation
         run: |
           umask 077
           export TEST_APP_KEY_FILE="$RUNNER_TEMP/app-key.pem"
           printf '%s\n' "$APP_KEY" > "$TEST_APP_KEY_FILE"
           unset APP_KEY
-          bats --print-output-on-failure tests/
+          bats --timing --print-output-on-failure tests/${{ matrix.part }}.bats

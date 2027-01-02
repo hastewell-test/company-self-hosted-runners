@@ -8,6 +8,7 @@ require (
 	github.com/google/go-github/v94 v94.0.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/oauth2 v0.38.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
