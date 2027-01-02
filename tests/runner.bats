@@ -107,6 +107,12 @@ JOB
   docker volume ls --quiet | sort | diff "$BATS_TEST_TMPDIR/before" -
 }
 
+@test "the runner application does not print its own log, which holds the contents of jobs" {
+  run run_job "$machine" <<<'echo "printed:${ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT-no}"'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"printed:no"* ]]
+}
+
 @test "a runner that ends without a job is a failure" {
   run driver take-one-job "$file" "$machine" <<<none
   [ "$status" -eq 1 ]

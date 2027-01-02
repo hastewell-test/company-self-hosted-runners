@@ -19,6 +19,8 @@ The container has full rights, and the job may become root with `sudo`. These ri
 
 The Docker of the runner is started from the programs of the machine around it, so its version is named in one place, `company-isolation-blocks`. When this Docker ends, the job goes on, and the Docker starts again.
 
+To the outside, the runner application prints only which job began and how it ended. Its own detailed log holds what GitHub sends for a job, so it stays inside the runner.
+
 ## The two kinds of runners
 
 Each place for a runner is a slot. A slot always works in the same way: its machine starts, a runner is registered for one job, it takes the job, and the next runner is registered. Whenever the runner of a slot is gone, the slot is filled again. When something fails, the slot tries again after one second, and each further failure doubles this time up to one minute.

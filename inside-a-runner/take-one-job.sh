@@ -10,6 +10,10 @@ set -euo pipefail
 ACTIONS_RUNNER_INPUT_JITCONFIG=$(</dev/stdin)
 ACTIONS_RUNNER_HOOK_JOB_STARTED=$(dirname "$0")/before-job.sh
 export ACTIONS_RUNNER_INPUT_JITCONFIG ACTIONS_RUNNER_HOOK_JOB_STARTED
+# The image of GitHub sets this variable. With it, the application would also
+# print its own log, which holds what GitHub sends for the job, such as the
+# contents of a private commit message. So the log stays inside the runner.
+unset ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT
 
 rm -f "$HOME/.took-a-job"
 cd "$HOME"
