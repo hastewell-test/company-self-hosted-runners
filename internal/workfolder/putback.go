@@ -10,9 +10,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// PutBackAll puts the normal folder of every repository back. It runs before
-// the runner asks for a job. When it fails, the runner must take none, because
-// a folder with a name may lie in the place of a normal one.
+// PutBackAll puts the normal folder of every repository back that it recognizes.
+// It runs before the runner asks for a job. When it fails, the runner must take
+// none, because a folder with a name may lie in the place of a normal one.
 //
 // It also shows that the folders can carry a label at all.
 func PutBackAll(work string) error {
@@ -150,37 +150,50 @@ func repositoriesIn(work string) ([]string, error) {
 	return repositories, nil
 }
 
-// isOfARepository says whether the place belongs to a repository: a folder in it
-// has a label of this repository, or it looks as the runner application makes it.
-// The application's own folders start with "_", and the ones of this package with
-// "@".
+// isOfARepository says whether the place belongs to a repository. The folders of
+// this package itself start with "@", and the ones of the runner application with
+// "_".
 func (p Place) isOfARepository() (bool, error) {
-	folders := []string{p.normal}
-	if folder, err := isFolder(p.named); err != nil {
+	if strings.HasPrefix(p.repository, "@") {
+		return false, nil
+	}
+	// Only the folder of a repository gets a label. When it is the label of
+	// another repository, a job moved the folder here, and it must go.
+	if current, err := readLabel(p.normal); err != nil || current != (label{}) {
+		return err == nil, err
+	}
+	waiting, err := isFolder(p.named)
+	if err != nil {
 		return false, err
-	} else if folder {
+	}
+	empty := false
+	if waiting {
 		entries, err := os.ReadDir(p.named)
 		if err != nil {
 			return false, err
 		}
 		for _, entry := range entries {
-			folders = append(folders, filepath.Join(p.named, entry.Name()))
+			if found, err := readLabel(filepath.Join(p.named, entry.Name())); err != nil {
+				return false, err
+			} else if found == p.normalLabel() || p.isNamed(found) {
+				return true, nil
+			}
 		}
+		empty = len(entries) == 0
 	}
-	for _, folder := range folders {
-		if found, err := readLabel(folder); err != nil {
-			return false, err
-		} else if found == p.normalLabel() || p.isNamed(found) {
-			return true, nil
-		}
-	}
-	if strings.HasPrefix(p.repository, "_") || strings.HasPrefix(p.repository, "@") {
+	if strings.HasPrefix(p.repository, "_") {
 		return false, nil
+	}
+	// An empty folder is left when the last named folder was removed.
+	if empty {
+		return true, nil
 	}
 	if folder, err := isFolder(p.normal); err != nil || !folder {
 		return false, err
 	}
-	return isFolder(p.workspace())
+	// The runner application makes the working folder there, and a job can have
+	// left something else in its place.
+	return exists(p.workspace())
 }
 
 // PutBack does the same for the repository of a job that starts. The runner
@@ -337,8 +350,8 @@ func (p Place) tidyNamed() error {
 	return p.removeUnfinished()
 }
 
-// bringHome moves a named folder to the place where it waits. When something
-// else lies there already, the folder is set aside.
+// bringHome moves a named folder to the place where it waits. When another
+// folder of the repository lies there already, the folder is set aside.
 func (p Place) bringHome(folder string, name Name) error {
 	// A link in the place of the working folder could lead a job into another
 	// folder.
@@ -349,10 +362,13 @@ func (p Place) bringHome(folder string, name Name) error {
 	if folder == home {
 		return nil
 	}
-	if there, err := exists(home); err != nil {
+	if waits, err := readLabel(home); err != nil {
 		return err
-	} else if there {
+	} else if waits == p.normalLabel() || p.isNamed(waits) {
 		return moveAside(p.work(), p.repository, folder)
+	}
+	if err := p.moveAsideIfThere(home); err != nil {
+		return err
 	}
 	return os.Rename(folder, home)
 }

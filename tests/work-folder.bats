@@ -239,6 +239,16 @@ set_aside() {
     next_job issue-1
     [ "$(cat "$GITHUB_WORKSPACE/file")" = one ]
   done
+  # A file in the place where a folder waits does not keep the folder away.
+  next_job
+  for place in "50%" "stray"; do
+    mv "$work/@named/app/issue-1" "$work/@named/app/$place"
+    echo note > "$work/@named/app/issue-1"
+    next_job issue-1
+    [ "$(cat "$GITHUB_WORKSPACE/file")" = one ]
+    next_job
+  done
+  work_folder remove-set-aside 0
   # A second normal folder is not lost, whatever its name is.
   next_job
   mv "$work/app" "$BATS_TEST_TMPDIR/first"
@@ -292,6 +302,51 @@ set_aside() {
   [ "$(ls -A "$work/other")" = other ]
   run next_job
   [ "$(cat "${output##* it lies in }/issue-1/app/file")" = one ]
+}
+
+@test "a folder of a name that a job moves to the place of another repository is gone before the runner asks for a job" {
+  for repository in other _other; do
+    next_job issue-1
+    echo one > "$GITHUB_WORKSPACE/file"
+    next_job
+    mv "$work/@named/app/issue-1" "$work/$repository"
+    work_folder put-back "$work"
+    [ ! -e "$work/$repository" ]
+    run next_job
+    [ "$(cat "${output##* it lies in }/$repository/app/file")" = one ]
+  done
+}
+
+@test "a link or a file in the place of a repository leads no job into another folder, and stops none" {
+  next_job issue-1
+  echo one > "$GITHUB_WORKSPACE/file"
+  next_job
+  mv "$work/app" "$work/@named/app/stray"
+  ln -s "$work/@named/app/issue-1" "$work/app"
+  work_folder put-back "$work"
+  [ "$(cat "$GITHUB_WORKSPACE/file")" = normal ]
+  # The same for a repository that is new on this runner. Its folder has no label.
+  mkdir "$work/other"
+  ln -s "$work/@named/app/issue-1/app" "$work/other/other"
+  work_folder put-back "$work"
+  [ ! -e "$work/other/other" ]
+  # A file, after the last named folder was removed.
+  work_folder remove issue-1
+  rm -r "$work/app"
+  echo note > "$work/app"
+  next_job
+}
+
+@test "what a stopped start left in the place of the things set aside is told to a job, and a cleanup removes it" {
+  mkdir -p "$work/@set-aside-1" "$work/@set-aside-2" "$work/@set-aside/app-3" "$work/@set-aside/app-4"
+  echo note > "$work/@set-aside-1/note"
+  echo note > "$work/@set-aside/app-3/note"
+  run next_job
+  [ "$(grep -c " it lies in " <<< "$output")" -eq 2 ]
+  [ "$(ls -A "$work")" = "$(printf '%s\n' @set-aside app)" ]
+  [ "$(cat "$work/@set-aside"/*/*/note)" = "$(printf '%s\n' note note)" ]
+  run work_folder remove-set-aside 0
+  [ -z "$(ls -A "$work/@set-aside")" ]
 }
 
 @test "a folder among the named ones that belongs to no repository is set aside, whatever its name is" {
@@ -398,8 +453,9 @@ one_mistake() {
       repository=$([ $((RANDOM % 4)) -eq 0 ] && echo other || echo app)
       export GITHUB_WORKSPACE="$work/$repository/$repository"
       name=$([ $((RANDOM % 2)) -eq 0 ] && echo "issue-$((RANDOM % 2 + 1))" || true)
-      # No job begins at all while a file lies where its folder belongs.
-      [ ! -L "$work/$repository" ] && [ -d "$work/$repository" ] || rm -f "$work/$repository"
+      # No job begins at all while a file, or a link to nothing, lies where its
+      # folder belongs.
+      [ -d "$work/$repository" ] || rm -f "$work/$repository"
       before=$(contents)
       # The start can be stopped at any moment.
       if [ $((RANDOM % 2)) -eq 0 ]; then
@@ -409,12 +465,15 @@ one_mistake() {
         kill -KILL $! 2> /dev/null || true
         wait $! || true
       fi
-      next_job $name
-      [ "$(contents)" = "$before" ]
-      [ ! -L "$GITHUB_WORKSPACE" ]
+      work_folder put-back "$work"
       # A start that was stopped leaves nothing behind.
       [ -z "$(find "$work" -mindepth 1 -maxdepth 1 -name "@set-aside-*")" ]
       [ -z "$(find "$work/@set-aside" -mindepth 1 -maxdepth 1 -empty 2> /dev/null)" ]
+      # What the link led to may have moved.
+      [ -d "$work/$repository" ] || [ ! -L "$work/$repository" ] || rm "$work/$repository"
+      next_job $name
+      [ "$(contents)" = "$before" ]
+      [ ! -L "$GITHUB_WORKSPACE" ]
       for file in $(find "$work/$repository" -name "of-*"); do
         [ "${file##*/}" = "of-$repository-${name:-normal}" ]
       done

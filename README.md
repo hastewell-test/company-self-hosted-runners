@@ -131,7 +131,7 @@ When a folder is not needed any more, a job on the same runner removes it with e
       - run: work-folder remove "issue-12"
 ```
 
-When a job damages these folders by mistake, the runner moves what it cannot assign to a place where no job gets it. The log of the next job of the same repository names the place. The runner never removes these things by itself, so they take space on the disk until a job removes them. Each repository needs such a job, on every persisted runner that it uses, and the job decides how old the things must be:
+When a job damages these folders by mistake, the runner moves what it cannot assign to a place where no job gets it. The log of the next job of the same repository names the place, or the log of the next job of any repository when a thing belongs to none. The runner never removes these things by itself, so they take space on the disk until a job removes them. Each repository needs such a job, on every persisted runner that it uses, and the job decides how old the things must be:
 
 ```yaml
 on:
